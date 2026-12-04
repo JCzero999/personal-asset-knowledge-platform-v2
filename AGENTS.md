@@ -25,8 +25,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
    - 轻量：只允许三行输出（目标 / 改动 / 验证），禁止完整角色流程。  
    - 标准/复杂：走 SAVSP 四角色防呆卡。
 
-2. **阶段 0 禁止修改业务代码**  
-   阶段 0 禁止修改 `src/` 下任何业务实现或测试。进入阶段 1 须用户确认阶段 0 完成。确认前不得开始阶段 1，也不得提前改生命周期自动化或 monetize-export 的实现。
+2. **阶段 0 已完成**  
+   阶段 0 已于 2026-12-04 由用户确认。该阶段禁止改 `src/` 的约束已经结束。阶段 2（agent-tools）及以后尚未开始，不要提前实现。
 
 3. **文档即状态**  
    状态变了才写。声称更新文档时必须指明「哪个文件、哪类条目」。无变化时明确说「本次无需更新文档」。
@@ -51,7 +51,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## 当前阶段特殊约束
 
 - 增强路径以根目录 `goal.md`、`plan.md` 与 `docs/03_DECISIONS.md` 的 **ADR-048** 为准。`docs/00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 是既有阶段记录，不得覆盖这三份。
-- 阶段顺序以 `plan.md` 为准：阶段 1 优先内容生命周期最小自动化 + monetize-export 最小变现出口；agent-tools 在阶段 2。
+- 阶段顺序以 `plan.md` 为准：阶段 1（内容生命周期最小自动化 + monetize-export）已落地，见 ADR-049；agent-tools 仍在阶段 2，不要提前做。
 - 原有已验证功能的回归条目在 `docs/REGRESSION_CHECKLIST.md`。每阶段结束后执行相关项。
 - 不做 Kiri 或其他容器运行时替换。
 - 任何与原有行为不一致的改动，必须先升维报告并获得用户确认。

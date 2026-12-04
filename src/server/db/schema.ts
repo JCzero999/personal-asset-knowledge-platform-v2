@@ -658,3 +658,43 @@ export type ImportJobRow = typeof importJobs.$inferSelect;
 export type NewImportJobRow = typeof importJobs.$inferInsert;
 export type ImportItemRow = typeof importItems.$inferSelect;
 export type NewImportItemRow = typeof importItems.$inferInsert;
+
+/**
+ * 生命周期 outbox（ADR-049）。
+ *
+ * 只排队「给未打分外库资产跑现有六维打分」。认领、退避、活跃去重与
+ * `sync_jobs` 同一套做法，但不往 sync_jobs 里加动作——那张表的 CHECK
+ * 与活跃唯一索引是内容同步契约。
+ *
+ * 不排队实践结算、人工复核或等级改写。对象删除时任务一起消失。
+ */
+export const lifecycleJobs = sqliteTable(
+  "lifecycle_jobs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    objectId: text("object_id")
+      .notNull()
+      .references(() => objects.id, { onDelete: "cascade" }),
+    action: text("action").notNull(),
+    state: text("state").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    availableAt: text("available_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("lifecycle_jobs_action_check", sql`action in ('score')`),
+    check("lifecycle_jobs_state_check", sql`state in ('pending', 'running', 'done', 'failed')`),
+    check("lifecycle_jobs_attempts_check", sql`attempts >= 0`),
+    uniqueIndex("lifecycle_jobs_active_uq")
+      .on(table.objectId, table.action)
+      .where(sql`state in ('pending', 'running')`),
+    index("lifecycle_jobs_due_idx").on(table.state, table.availableAt),
+    index("lifecycle_jobs_owner_idx").on(table.ownerSub, table.state),
+  ],
+);
+
+export type LifecycleJobRow = typeof lifecycleJobs.$inferSelect;
+export type NewLifecycleJobRow = typeof lifecycleJobs.$inferInsert;

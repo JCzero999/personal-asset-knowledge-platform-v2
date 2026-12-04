@@ -11563,6 +11563,34 @@ a.object-main:hover small {
   gap: var(--sp-2);
 }
 
+.lifecycle-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.lifecycle-actions.is-stack {
+  align-items: stretch;
+  flex-direction: column;
+  width: 100%;
+}
+
+.galaxy-lifecycle {
+  margin-top: var(--sp-2);
+}
+
+.lifecycle-actions-note {
+  color: var(--text-2);
+  flex: 1 1 100%;
+  font-size: var(--fs-12);
+  margin: 0;
+}
+
+.lifecycle-actions-note.is-error {
+  color: var(--danger-fg);
+}
+
 .view-switch {
   align-items: center;
   border: 1px solid var(--line);

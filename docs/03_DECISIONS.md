@@ -2703,7 +2703,8 @@ v2.0 把「资产怎么进内库」钉死了，但进库之后是静态的：`us
 | ADR-045 | 稠密作品簇按成员数等比缩小点径，并放大最大簇的包围半径 | 已采纳·已实施（2026-11-15） | `objectClusterRadius = min(104, 12 + 5.2·N^0.45)`（587 成员 → 103.6，改前 `min(64, 12 + 5.2·∛N)` → 55.5）；新增 `clusterNodeScale(N) = N < 24 ? 1 : max(0.7, (24/N)^0.45)`，布局输出 `nodeScale: Float32Array`，`object-scene` 的实例缩放与拾取半径都乘它；`OBJECT_CLUSTER_NODE_MIN = 0.7` 是实测下限（0.2 → 1px 灰雾、0.4 → 1.95px，0.7 → 4.0px 默认 / 10.9px @2.16×，拾取半径 9–20px）。实测大簇三维最近邻中位 3.38 → 6.31、间距 ÷ 直径 0.11 → 1.02、相邻点相叠 100% → 48%；锥体常量、587/587 朝前、保险丝 0、逐字节确定性全部不变。已知边界：相机按整场包围球取景，默认视图点径受此上限约束，再放大需改 `SceneCamera` 内容取景（未做） |
 | ADR-046 | 首页入口卡与搜索框统一为左栏同款透明玻璃；批量导入页只留上传，宽度随窗口自适应 | 已采纳·已实施（2026-11-15） | 首页 `.galaxy-flow-card` 删掉 `@supports` 里的 `backdrop-filter: blur(16px) saturate(130%)`，与 `.galaxy-rail-item` 完全同款（`--cosmic-glass` + 1px `--cosmic-hairline` + `--r-lg` + `--cosmic-inset` + 悬停 `--cosmic-hover`）；`.galaxy-search` 由 `--cosmic-glass-solid`（0.82）换成 `--cosmic-glass`（0.46），静止态只留 `--cosmic-inset`，悬停换 `--cosmic-hover`，聚焦环不变。批量导入分区去掉右侧整列（作业标签 + 作业详情 + 提炼这批 + 汇总 + 逐条进度），只留目录 + 选择文件 + 导入选项；作业状态、提炼进度与失败计数只在批量提炼分区读；`.import-grid` / `.import-col` 换成 `.import-form`（`repeat(auto-fit, minmax(min(100%, 420px), 1fr))`），导入页左内边距由 `--sp-12` 收到 `--sp-6`、上限 1480，目录随之外移。`ImportJobView` 组件删除，`ImportStateNote` / `jobTones` / `ImportPhase` 移到 `import-shared.tsx`。用户口径：「首页我圈出来的这几个卡片也改成透明的，效果和左侧的四个卡片效果一样……这个批量导入的详情页不需要提炼相关的内容……把左侧的目录稍微往左拉一下，然后去掉提炼的那个我框选的区域……宽度做成自适应的那种」 |
 | ADR-047 | 批量提炼从「黑盒按钮」改成四步可解释流程：显式提炼会打开自动提炼，停下带原因与下一步，逐条进度按需展开 | 已采纳·已实施（2026-11-15） | `queueExtractBatch` 在 CAS 里同时写 `auto_extract = 1` 并清空上一批 `stopReason / stopCode`，`auto_off` 门槛只约束后台自动推进；`summary_json` 新增结构化 `stopCode`（`auto_off` / `per_batch` / `daily` / `no_model`），由 `beginExtract` 停机处写入，前端按 code 生成「为什么停 + 下一步」；批次面板新增 `.import-batch-next`，渲染「继续提炼 N 篇」或「去设置 → 大模型」；作业行加「看逐条 / 收起逐条」，`ExtractItemsPanel` 按需调 `GET /api/import/jobs/{id}`，四档筛选（进行中 / 未提炼 / 失败 / 全部）、最多 200 行、展开时才每 4 秒轮询；顶部加四步说明（入队 → 后台逐篇处理 → 逐篇落地 → 停下与继续）。ADR-046 删掉的常驻详情没有回来。用户口径：「我点击一键提炼这个按钮之外，我的操作太粗糙我不知道具体的处理细节，而且这个界面之后我不知道再怎么操作，像一个黑盒子」 |
-| ADR-048 | 在现有项目基础上采用 AI-Native 增量增强 | 已采纳·已于 2026-12-04 由用户确认锁定 | 不推倒重来，不更换 RAGFlow / LightRAG。阶段 1 优先内容生命周期最小自动化 + monetize-export；agent-tools 在阶段 2。权威文件是根目录 `goal.md`、`plan.md` 与本 ADR。阶段 0 只落地文档与 `docs/REGRESSION_CHECKLIST.md`，禁止改 `src/`；阶段 1 须用户确认阶段 0 完成后再开始。不改写 `00_SCOPE.md` |
+| ADR-048 | 在现有项目基础上采用 AI-Native 增量增强 | 已采纳·已于 2026-12-04 由用户确认锁定 | 不推倒重来，不更换 RAGFlow / LightRAG。阶段 1 优先内容生命周期最小自动化 + monetize-export；agent-tools 在阶段 2。权威文件是根目录 `goal.md`、`plan.md` 与本 ADR。阶段 0 已确认完成。阶段 1 的实现见 ADR-049。不改写 `00_SCOPE.md` |
+| ADR-049 | 生命周期评分队列与只读知识包 | 已采纳·已实施（2026-12-04） | 新增 `lifecycle_jobs`，只对未打分外库资产调用现有 `scoreExternalAsset`；不改六维 / 五维 / 实践结算。`GET /api/export/knowledge-pack` 只读导出等级不低于 A 的内库资产与子图（Markdown + 元数据），不计费、不上架 |
 
 ## ADR-031：工作台「作品星系」视图（列表之外的第二形态）
 
@@ -3256,9 +3257,46 @@ v2.0 把「资产怎么进内库」钉死了，但进库之后是静态的：`us
 
 ### 后续动作
 
-- 阶段 0：落地哲学 Skill、`goal.md`、`plan.md`、`AGENTS.md`、本 ADR 与 `docs/REGRESSION_CHECKLIST.md`（本次变更）。阶段 0 禁止修改 `src/`。
-- 阶段 1 仍待用户确认阶段 0 完成后再开始。确认前不得实现生命周期自动化或 monetize-export。
+- 阶段 0：落地哲学 Skill、`goal.md`、`plan.md`、`AGENTS.md`、本 ADR 与 `docs/REGRESSION_CHECKLIST.md`。阶段 0 已于 2026-12-04 确认，该阶段没有改 `src/`。
+- 阶段 1 的实现见 ADR-049。阶段 2（agent-tools）仍未开始。
 - 所有后续架构 / 行为变更必须新增 ADR 或更新本文件。
+
+---
+
+## ADR-049：生命周期评分队列与只读知识包
+
+- **状态**：已采纳·已实施（2026-12-04）
+- **日期**：2026-12-04
+- **决策者**：项目所有者（确认阶段 0 后授权阶段 1）+ AI 协作
+- **存放**：本文件
+
+### 背景
+
+ADR-048 把阶段 1 定为两件事：让内容生命周期少一些人工点击，以及能导出可卖的知识包。现有六维打分、75 / 60 分档、五维等级和实践结算都已验证。导入流水线在提炼成功时会当场打分；打分失败或手工建出的外库资产会停在 `unscored`，要人逐条点「开始打分」。批量 Markdown 导出已有，但那是「勾选哪些就导出哪些」，不是按价值筛出来的可售包。
+
+`sync_jobs` 是内容同步 outbox，动作只有 `upsert` / `delete`。把评分塞进这张表会改已验证的同步契约。
+
+### 决策
+
+1. **新队列，旧打分。** 新增 `lifecycle_jobs`（迁移 `0018`）。认领、活跃去重、指数退避与 `sync_jobs` 相同，动作只有 `score`。消费时只调用现有 `scoreExternalAsset`。不新增评分维度、不改阈值、不改等级算法。
+2. **不自动实践，不自动复核。** 队列只发现 `type=asset AND library=external AND ai_status=unscored` 且未归档、未删除的资产。`needs_review` 仍要人点通过或拒绝。已发布作品不会被推进到 `practiced`。
+3. **两条触发。** 后台 worker 每轮入队至多 20 条并评分恰好 1 条（`LIFECYCLE_SCORE_ENABLED=false` 可关，不依赖 RAGFlow）。`POST /api/lifecycle/score`（`object:write`）把当前用户失败任务放回队列并最多评 5 条，其余留在队列。模型失败最多 3 次，之后停在 `failed`，避免空转烧调用。
+4. **审计主体与导入 worker 相同。** 自动评分写出的 `object.ai.score` 仍记资产所有者。手动一轮另记 `lifecycle.score.run`。
+5. **知识包只读。** `GET /api/export/knowledge-pack`（`object:export`）导出当前用户未归档内库资产中等级不低于 `minLevel`（默认 A，含 S）的条目，上限 200。正文用已有快照或描述，不回 RAGFlow。Markdown 内嵌 JSON 元数据，`readonly: true`、`billing: false`。库内子图是「资产 → 来源作品」。LightRAG 邻域仅在配置了 `LIGHTRAG_BASE_URL` 或传入 `graphLabel` 时尝试，失败只写入元数据，导出仍成功，且不把 `file_path` 放进包里。`graph=local` 可显式跳过外部图谱。
+6. **不做。** 不计费、不支付、不上架。不暴露 agent-tools。不改实践结算、复核、使用度复核和内容同步的行为。
+
+### 后果
+
+- 未打分外库资产可以不再逐条点击；≥75 / 60–74 / <60 的去向与以前相同。
+- 高价值内库资产可以一次下载成带元数据的 Markdown。导出不写对象、内容引用、同步队列或价值历史。
+- 多一张队列表。对象删除时任务级联删除。
+- 未绑定大模型时，自动评分会失败并在三次后停止，不影响其他页面。
+
+### 替代方案（已排除）
+
+- 把 `score` 加进 `sync_jobs.action`：会改内容同步的 CHECK 与活跃唯一索引。
+- 自动把已发布作品标成已实践：那是行为变更，本阶段明确不做。
+- 导出时回 RAGFlow 取全文或强制连接 LightRAG：会让「可卖的包」依赖当时不在线的服务，也可能把导出做成写路径。
 
 ---
 

@@ -1,6 +1,7 @@
 import { AdminActions } from "@/components/admin-actions";
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import { Icon } from "@/components/icon";
+import { LifecycleActions } from "@/components/lifecycle-actions";
 import { UsageReviewPanel } from "@/components/usage-review-panel";
 import { formatDateTime, formatFileSize } from "@/lib/content-format";
 import { hasPermission } from "@/server/authz";
@@ -136,6 +137,12 @@ export default async function AdminSystemPage() {
         lastRun={usageReviewLastRun}
         autoEnabled={process.env.USAGE_REVIEW_ENABLED !== "false"}
         triggerLabel={reviewTriggerLabel(usageReviewHour)}
+      />
+
+      <LifecycleActions
+        variant="panel"
+        canScore={hasPermission(session, "object:write")}
+        canExport={hasPermission(session, "object:export")}
       />
 
       <section className="panel" id="admin-owners" aria-labelledby="admin-owners-heading">
