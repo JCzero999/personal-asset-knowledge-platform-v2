@@ -8,7 +8,7 @@ import {
 /**
  * RAGFlow HTTP API 客户端（v0.20.5 实测契约）。
  *
- * 只覆盖当前阶段需要的三个动作：列 dataset、上传 document、删除 document。
+ * 方法与本文件一致：列 / 建 dataset，上传、列出、下载、解析、改 meta、改名、删除 document，列出分块，检索。
  * 不在这里做业务映射、重试或 outbox；那些属于 server/services。
  *
  * 鉴权：`Authorization: Bearer <token>`，token 取自 `api_token.token`（`ragflow-` 前缀），

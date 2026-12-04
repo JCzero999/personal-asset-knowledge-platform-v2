@@ -4,7 +4,9 @@
 
 技术栈：Next.js 16 App Router + React 19 + TypeScript + SQLite（Drizzle ORM）；登录用自托管 Logto；知识图谱用 LightRAG。
 
-当前处于 **Phase 6（图谱 2D 聚焦 + 3D 星河的默认入口、Worker、抽稀与自适应降档已落地）**：资产 / 工作流主链路、RAGFlow 内容链路、内容检索页、对象详情页、管理后台与知识图谱均已可用，Logto 真实登录已端到端验证。阶段口径见 [docs/02_PHASES.md](docs/02_PHASES.md)。
+原产品轨道处于 **Phase 6（图谱 2D 聚焦 + 3D 星河的默认入口、Worker、抽稀与自适应降档已落地）**：资产 / 工作流主链路、RAGFlow 内容链路、内容检索页、对象详情页、管理后台与知识图谱均已可用，Logto 真实登录已端到端验证。该轨道的阶段记录见 [docs/02_PHASES.md](docs/02_PHASES.md)。
+
+> **增强轨道**（2026-12-04，阶段 0–5 已合入）以根目录 [plan.md](plan.md)、[goal.md](goal.md) 与 [docs/03_DECISIONS.md](docs/03_DECISIONS.md) 的 ADR-048 为准。阶段 5 的清理与验收见 ADR-053。上面的「Phase 6」不是增强计划里的阶段 4。质量门的最新计数见 [docs/REGRESSION_CHECKLIST.md](docs/REGRESSION_CHECKLIST.md) 文末，不以下文 2026-11-13 的数字为当前结果。需要真实 RAGFlow、LightRAG、Logto 或浏览器点选图谱的回归项仍未勾，不是已知失败。没有阶段 6。
 
 > **第一次使用？** 直接看 [docs/09_USER_GUIDE.md](docs/09_USER_GUIDE.md)（新手使用手册，不需要懂代码）。
 
@@ -14,7 +16,7 @@
 
 | 能力 | 说明 |
 |------|------|
-| 持久化 | SQLite + Drizzle，`drizzle/` 下 9 个迁移；首次访问自动建库并迁移，默认文件 `data/app.db`（可 `DATABASE_PATH` 覆盖） |
+| 持久化 | SQLite + Drizzle，`drizzle/` 下 19 个迁移（`0000`–`0018`，含 `0018_lifecycle_jobs`）；首次访问自动建库并迁移，默认文件 `data/app.db`（可 `DATABASE_PATH` 覆盖） |
 | 对象 CRUD | 资产 / 作品统一模型，软删除、`revision` 乐观锁、分类 / 标签 / 优先级；列表支持 `q / type / library / status / tag / sort / archived` 筛选与分页 |
 | 形态与标签词表 | 作品形态**内置 6 种，可自定义**（`work_formats`，`objects.format` 外键）；标签是全站共用词表（`tags` + `object_tags`，每对象最多 10 个、单个 ≤ 20 字），改名与合并全站立即生效；`GET /api/vocabulary` 是唯一读取入口，8 条写接口仅管理员（ADR-016 / ADR-019） |
 | 作品工作流 | `draft → finished → published → practiced` 状态机；内库 / 外库迁移与迁移审计；归档 / 取消归档；已归档作品推进状态返回 `409` |
@@ -28,7 +30,7 @@
 | 词表管理 | `/admin/vocabulary/formats`、`/admin/vocabulary/tags`（ADR-019）：新增 / 改名 / 排序 / 停用形态，删除被引用形态前先迁移；标签新增 / 改名 / 合并 / 删除（可选从内容上移除）；入口在第二列目录底部的「管理」分组，仅管理员可见 |
 | 知识图谱 | LightRAG 1.5.7 本机进程：实体列表、两层邻域、图问答与手动同步；读侧按账号归属过滤（ADR-011）。`/graph` 三种视图：**2D 聚焦阅读**（SVG 力导向，选中 / 邻域 / 最短路径 / 列表）、**3D 星系**（three.js，节点 / 边 / 标签都各一次 instanced 绘制，超过 300 节点自动进 Worker 布局）、列表；桌面默认 3D，移动端与无 WebGL / reduced-motion 回落 2D。三档画质（low / balanced / high）按预算抽稀节点并限制标签与 DPR，连续两个慢窗口自动降一档且只降不升 |
 | 身份 | `AUTH_MODE=mock`（开发默认，固定本地身份）/ `AUTH_MODE=logto`（三条 `/api/logto/*` 跳转路由）；登录后侧栏底部有「退出登录」，顶部显示当前账号 |
-| HTTP API | 31 个 `route.ts` 路径、按「方法 × 路径」共 36 条接口：33 条业务 / 系统 + 3 条 Logto 跳转；另有 2 条 308 兼容跳转的旧词表路径。契约见 [docs/06_API.md](docs/06_API.md) |
+| HTTP API | 58 个 `route.ts`、按「方法 × 路径」共 67 条接口：64 条业务 / 系统 + 3 条 Logto 跳转；另有 2 条 308 兼容跳转的旧词表路径。契约见 [docs/06_API.md](docs/06_API.md)（2026-12-04 核对，含 `/api/agent-tools`） |
 
 ### 验证状态
 
@@ -36,7 +38,7 @@
 - **Logto 1.46.0**：容器、控制台、OIDC discovery 与 sign-in 重定向已实测；**浏览器内完整登录已用测试账号 `pakp_test` 端到端验证**（回调 307 → `/workspace 200`），操作过程见 [docs/08_RUN_LOG.md](docs/08_RUN_LOG.md)。
 - **检索页 / 详情页**：`AUTH_MODE=mock` + 本机 RAGFlow 下用真实数据跑通。检索页提交「内容复盘」得到 1 条结果（相似度 70%），摘要按 `<mark>` 高亮且不含原始 HTML；详情页显示解析状态「已解析」，下载与上传接口可用；不存在的对象展示 404 页面。
 - 同步投递 / 解析轮询的失败重试与退避目前只有假网关单测覆盖，真实 RAGFlow 上验证的是成功路径。
-- **质量门全绿**（2026-11-13 实跑）：`tsc --noEmit` 退出 0、`eslint .` 0 error、`vitest run --maxWorkers=2` 46 个测试文件 675 项（672 通过 / 3 项基准跳过）、`check:theme` 129 名 0 失败、`check:contrast` 37/37。
+- **质量门**（2026-11-13 当天实跑，不是当前计数）：`tsc --noEmit` 退出 0、`eslint .` 0 error、`vitest run --maxWorkers=2` 46 个测试文件 675 项（672 通过 / 3 项基准跳过）、`check:theme` 129 名 0 失败、`check:contrast` 37/37。当前结果以回归清单最近一次阶段记录为准。
 - **图谱 3D 已在生产运行时（`next start`）复验**：桌面默认入口进 3D、`?maxNodes=600` 走真 Worker、低档抽稀计数与画布一致、24× CPU 降速下真实降档且不回升；截图见 `docs/screenshots/phase6d-3d-*-prod.png`。仍跑在 mock LightRAG 夹具与无头 SwiftShader 上，真实 LightRAG + 真实 Logto 会话未复测。
 
 ### 未实现
@@ -74,11 +76,13 @@ GET /api/health
 ```bash
 npm run lint
 npm run typecheck
-node ./node_modules/vitest/vitest.mjs run --maxWorkers=2   # 46 个测试文件 / 675 项（672 通过、3 项基准跳过）
-npm run check:theme        # 主题令牌契约：四块 98 名相等、129 名汇总
-npm run check:contrast     # 四套主题的对比度：37/37 组
+node ./node_modules/vitest/vitest.mjs run --maxWorkers=2
+npm run check:theme
+npm run check:contrast
 npm run build
 ```
+
+通过标准与最近一次计数见 [docs/REGRESSION_CHECKLIST.md](docs/REGRESSION_CHECKLIST.md)。lint 的既有基线是 0 error / 16 条 warning。主题现为八套，对比度以脚本输出为准（早先记录过 37/37，其后是每套 41/41）。
 
 > 本机内存偏紧，Vitest 默认 worker 池会 OOM；测试一律带 `--maxWorkers=2`。
 
@@ -102,26 +106,29 @@ npm run build
 ## 目录
 
 ```text
-src/app/api/               31 个 route.ts（对象、内容、检索、同步 / 解析、词表、管理员、图谱、Logto、health）
+src/app/api/               58 个 route.ts（对象、内容、检索、同步 / 解析、导入、词表、管理员、图谱、agent-tools、Logto、health）
 src/app/workspace/         工作台与对象详情页（服务端筛选 / 读取）
 src/app/search/            内容检索页（URL 保存检索条件）
 src/app/graph/             知识图谱页：2D 聚焦 / 3D 星系 / 列表
 src/components/            工作台、检索、图谱与后台 UI
 src/components/graph/      3D 场景：星场、节点、边、标签层
-src/lib/                   前端筛选参数与展示辅助；图谱模型 / 画质档位 / 选择器 / 2D·3D 布局
+src/core/                  零业务壳：导航组装、路由归属、事件总线、模块注册、Skills
+src/modules/               content / asset / graph / admin 的服务实现
+src/lib/                   前端筛选与图谱辅助；`lifecycle-score.ts`、`knowledge-pack.ts`、`nav-items.ts` 是旧路径重新导出
 src/workers/               图谱 3D 布局 Web Worker
-src/server/adapters/       RAGFlow 与 Logto 会话适配器
+src/server/adapters/       RAGFlow、LightRAG 与 Logto 会话适配器
 src/server/db/             SQLite 连接与 Drizzle schema
 src/server/repositories/   对象仓储、内容引用仓储
-src/server/services/       对象、内容、同步、解析、检索、图谱服务
+src/server/services/       兼容重新导出，以及仍留在此处的导入、词表、用户、审计、模型设置
+src/server/agent-tools/    只读工具目录与调用（不另开 HTTP 路径）
 src/server/http/           响应信封与错误映射
 src/server/ports/          会话 / 存储端口接口
-drizzle/                   SQL 迁移文件
+drizzle/                   SQL 迁移文件（19 个）
 infra/                     Logto / RAGFlow 本地 Docker 编排
 scripts/                   主题 / 对比度 / 各阶段截图验收与迁移演练脚本
-tests/                     单元测试（46 个文件）
+tests/                     单元测试（文件数见回归清单）
 docs/                      范围、架构、决策、阶段、集成、API、手册、变更日志
-agents/                    CrewAI 文档进度 Agent（非业务应用）
+agents/                    CrewAI 文档进度 Agent（非业务应用；写入前备份到 `agents/backups/`）
 ```
 
 ## 文档
@@ -134,7 +141,7 @@ agents/                    CrewAI 文档进度 Agent（非业务应用）
 | [docs/03_DECISIONS.md](docs/03_DECISIONS.md) | ADR 决策记录 |
 | [docs/04_INTEGRATION.md](docs/04_INTEGRATION.md) | Logto / RAGFlow / LightRAG 集成事实（只写实测值） |
 | [docs/05_CHANGELOG.md](docs/05_CHANGELOG.md) | 变更日志 |
-| [docs/06_API.md](docs/06_API.md) | HTTP API 参考（31 个路由文件 / 36 条方法×路径） |
+| [docs/06_API.md](docs/06_API.md) | HTTP API 参考（58 个 `route.ts`，含 2 个 308 跳转文件；67 条方法×路径） |
 | [docs/07_PLAYBOOK.md](docs/07_PLAYBOOK.md) | 开发流程与问题沉淀 |
 | [docs/08_RUN_LOG.md](docs/08_RUN_LOG.md) | 真实登录联调与验收的操作实录 |
 | [docs/09_USER_GUIDE.md](docs/09_USER_GUIDE.md) | 新手使用手册（面向使用者） |
