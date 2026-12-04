@@ -7,6 +7,8 @@ export type IconName =
   | "arrow-right"
   | "book"
   | "check"
+  | "chevron-down"
+  | "chevron-up"
   | "clock"
   | "copy"
   | "database"
@@ -37,6 +39,8 @@ const paths: Record<IconName, ReactNode> = {
   "arrow-right": <><path d="M5 12h14m-5-5 5 5-5 5"/></>,
   book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v17H6.5A2.5 2.5 0 0 0 4 22V5.5ZM20 5.5A2.5 2.5 0 0 0 17.5 3H13v17h4.5A2.5 2.5 0 0 1 20 22V5.5Z"/></>,
   check: <><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></>,
+  "chevron-down": <><path d="m6 9.5 6 6 6-6"/></>,
+  "chevron-up": <><path d="m6 14.5 6-6 6 6"/></>,
   clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
   copy: <><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6a3 3 0 0 0-3 3v6.5A2.5 2.5 0 0 0 5.5 15"/></>,
   eye: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></>,

@@ -29,6 +29,7 @@ import type {
   CreateObjectInput,
   LibraryChangeEvent,
   ListObjectsQuery,
+  ObjectSummary,
   UpdateObjectInput,
   ValueHistoryItem,
 } from "../ports/object-repository";
@@ -592,6 +593,17 @@ export async function listObjects(
   query: ListObjectsQuery = {},
 ): Promise<BusinessObject[]> {
   return new SqliteObjectRepository(db).list(query);
+}
+
+/**
+ * 工作台计数与分页总数：与 `listObjects` 同一套筛选条件，忽略 limit / offset。
+ * 侧栏数字必须走这里，不能拿「最近 200 条」再 filter——那样只会得到截断后的假数。
+ */
+export async function summarizeObjects(
+  db: AppDatabase,
+  query: ListObjectsQuery = {},
+): Promise<ObjectSummary> {
+  return new SqliteObjectRepository(db).summarize(query);
 }
 
 export async function getObject(

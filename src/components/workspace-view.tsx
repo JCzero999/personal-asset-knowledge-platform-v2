@@ -7,7 +7,6 @@ import { statusLabels } from "@/lib/object-labels";
 import {
   hasLifecycleFilters,
   lifecycleChips,
-  readAiStatus,
   reviewStatusFilterLabels,
   withLifecycleParams,
   type LifecycleFilters,
@@ -19,12 +18,14 @@ import {
   defaultWorkspaceFilters,
   hasActiveFilters,
   LIST_LIMIT,
+  pageCountFor,
   sortLabels,
   type WorkspaceFilters,
 } from "@/lib/workspace-filters";
 import { hasPermission } from "@/server/authz";
 import type { Session } from "@/server/ports/session";
 import type { VocabularySnapshot } from "@/domain/vocabulary";
+import type { GalaxyObject } from "@/lib/object-galaxy";
 import { CreateObjectButton } from "./create-object-dialog";
 import { WorkspaceDirectory, type WorkspaceCounts } from "./directory";
 import { Icon, type IconName } from "./icon";
@@ -34,6 +35,7 @@ import { ObjectDetail } from "./object-detail";
 import { ObjectFilters } from "./object-filters";
 import { PreviewProvider } from "./preview-provider";
 import { RecordList } from "./record-list";
+import { WorkspaceGalaxy } from "./workspace-galaxy";
 
 /**
  * 工作台三列布局：图标栏 → 目录 → 列表，右侧是概览或选中内容的详情。
@@ -89,27 +91,22 @@ function CompositionRow({
 
 function Overview({
   session,
-  allObjects,
   counts,
+  weeklyCount,
+  needsReviewCount,
   now,
   vocabulary,
 }: {
   session: Session;
-  allObjects: BusinessObject[];
   counts: WorkspaceCounts;
+  weeklyCount: number;
+  needsReviewCount: number;
   now: Date;
   vocabulary: VocabularySnapshot;
 }) {
-  const weekAgo = now.getTime() - 7 * 86_400_000;
-  const weeklyCount = allObjects.filter(
-    (object) => Date.parse(object.createdAt) >= weekAgo,
-  ).length;
-  const total = allObjects.length;
+  const total = counts.total;
   const percentOf = (count: number) => (total === 0 ? 0 : Math.round((count / total) * 100));
 
-  const needsReview = allObjects.filter(
-    (object) => object.type === "asset" && readAiStatus(object) === "needs_review",
-  ).length;
   const reviewHref = withLifecycleParams(
     buildWorkspaceHref(defaultWorkspaceFilters, { type: "asset", library: "external" }),
     { aiStatus: "needs_review", valueLevel: null },
@@ -146,7 +143,7 @@ function Overview({
       icon: "clock",
       href: buildWorkspaceHref(defaultWorkspaceFilters, { added: "7d" }),
     },
-    { label: "待人工复核", value: needsReview, icon: "alert", href: reviewHref },
+    { label: "待人工复核", value: needsReviewCount, icon: "alert", href: reviewHref },
   ];
 
   const todayLabel = `${now.getMonth() + 1}月${now.getDate()}日 · ${now.toLocaleDateString("zh-CN", { weekday: "long" })}`;
@@ -310,10 +307,13 @@ export function WorkspaceView({
   session,
   signOutHref = null,
   objects,
-  allObjects,
-  archivedObjects,
+  counts,
+  weeklyCount,
+  needsReviewCount,
+  listTotal,
   filters,
   lifecycle = { aiStatus: null, valueLevel: null },
+  galaxyObjects = [],
   selected,
   selectedRefs,
   vocabulary,
@@ -321,11 +321,19 @@ export function WorkspaceView({
   session: Session;
   signOutHref?: string | null;
   objects: BusinessObject[];
-  allObjects: BusinessObject[];
-  archivedObjects: BusinessObject[];
+  /** 侧栏 / 概览计数的唯一来源：服务端 SQL 聚合，与服务端分页同口径。 */
+  counts: WorkspaceCounts;
+  /** 近 7 天新增（全量口径，不受当前筛选影响）。 */
+  weeklyCount: number;
+  /** 待人工复核（全量口径）。 */
+  needsReviewCount: number;
+  /** 当前筛选下的总条数，用于「共 N 条 · 第 x / y 页」。 */
+  listTotal: number;
   filters: WorkspaceFilters;
   /** 复核状态 / 价值等级筛选，与主筛选共用 URL。 */
   lifecycle?: LifecycleFilters;
+  /** 星系视图用的轻量投影；列表视图为空数组。 */
+  galaxyObjects?: GalaxyObject[];
   selected: BusinessObject | null;
   selectedRefs: ContentRef[];
   /** 词表快照：列表、详情、新建面板、筛选与目录共用同一份（ADR-016）。 */
@@ -337,30 +345,14 @@ export function WorkspaceView({
   const tagSuggestions = [...vocabulary.tags].sort(
     (a, b) => b.usage - a.usage || a.label.localeCompare(b.label, "zh"),
   );
-  const works = allObjects.filter((object) => object.type === "work");
-  const assets = allObjects.filter((object) => object.type === "asset");
-  const internalCount = allObjects.filter((object) => object.library === "internal").length;
-  const externalCount = allObjects.length - internalCount;
-
-  const counts: WorkspaceCounts = {
-    total: allObjects.length,
-    assets: assets.length,
-    works: works.length,
-    internal: internalCount,
-    external: externalCount,
-    archived: archivedObjects.length,
-    stages: {
-      draft: works.filter((work) => work.status === "draft").length,
-      finished: works.filter((work) => work.status === "finished").length,
-      published: works.filter((work) => work.status === "published").length,
-      practiced: works.filter((work) => work.status === "practiced").length,
-    },
-  };
 
   const lifecycleActive = hasLifecycleFilters(lifecycle);
   const filtersActive = hasActiveFilters(filters) || lifecycleActive;
   const heading = listHeading(filters, lifecycle);
-  const conditions = [...activeFilterChips(filters), ...lifecycleChips(lifecycle)];
+  const conditions = [
+    ...activeFilterChips(filters, categoryLabels),
+    ...lifecycleChips(lifecycle),
+  ];
   // 每个条件都能单独摘掉：按 key 还原成「去掉这一项」的链接，其余条件原样保留。
   function chipHref(key: string): string {
     if (key === "aiStatus") {
@@ -373,6 +365,7 @@ export function WorkspaceView({
     const patch: Partial<WorkspaceFilters> =
       key === "q" ? { q: "" }
       : key === "type" ? { type: null }
+      : key === "category" ? { category: null }
       : key === "library" ? { library: null }
       : key === "status" ? { status: null }
       : key === "tag" ? { tag: null }
@@ -384,11 +377,29 @@ export function WorkspaceView({
     return withLifecycleParams(buildWorkspaceHref(filters, patch), lifecycle);
   }
   const hasConditions = Boolean(
-    filters.q || filters.type || filters.library || filters.status || filters.tag || filters.added || lifecycleActive,
+    filters.q || filters.type || filters.category || filters.library || filters.status || filters.tag || filters.added || lifecycleActive,
   );
   // 点开一条时保留当前筛选，返回列表仍是同一份结果。
   const listHref = withLifecycleParams(buildWorkspaceHref(filters), lifecycle);
   const listQuery = listHref.slice("/workspace".length);
+  const galaxyHref = withLifecycleParams(buildWorkspaceHref(filters, { view: "galaxy" }), lifecycle);
+  const listModeHref = withLifecycleParams(buildWorkspaceHref(filters, { view: "list" }), lifecycle);
+  const galaxyChips = conditions.map((condition) => ({
+    key: condition.key,
+    label: condition.label,
+    href: chipHref(condition.key),
+  }));
+
+  const detailPanel = selected ? (
+    <ObjectDetail
+      object={selected}
+      refs={selectedRefs}
+      categoryLabels={categoryLabels}
+      categories={categories}
+      canManageVocabulary={hasPermission(session, "vocabulary:category:write")}
+      tagSuggestions={tagSuggestions}
+    />
+  ) : null;
 
   const emptyState = (
     <div className="record-empty">
@@ -428,15 +439,53 @@ export function WorkspaceView({
     </div>
   );
 
-  const footnote = objects.length > 0 && objects.length >= LIST_LIMIT ? (
-    <p className="record-footnote">
-      最多显示 {LIST_LIMIT} 条，用关键字可以缩小范围
-    </p>
+  // 真分页：总数来自 SQL 聚合，页码越界已在服务端夹到最后一页。
+  const pageCount = pageCountFor(listTotal, LIST_LIMIT);
+  const pageHref = (page: number) =>
+    withLifecycleParams(buildWorkspaceHref(filters, { page }), lifecycle);
+  const pagerButtonStyle = { opacity: 0.55, cursor: "not-allowed" } as const;
+  const footnote = listTotal > 0 ? (
+    <div className="admin-pager" style={{ gap: "var(--sp-2)" }}>
+      {filters.page > 1 ? (
+        <Link
+          className="btn btn-secondary"
+          href={pageHref(filters.page - 1)}
+          rel="prev"
+          aria-label="上一页"
+        >
+          上一页
+        </Link>
+      ) : (
+        <span className="btn btn-secondary" style={pagerButtonStyle} aria-disabled="true">
+          上一页
+        </span>
+      )}
+      <span className="record-footnote" style={{ margin: 0 }}>
+        共 {listTotal} 条 · 第 {filters.page} / {pageCount} 页
+      </span>
+      {filters.page < pageCount ? (
+        <Link
+          className="btn btn-secondary"
+          href={pageHref(filters.page + 1)}
+          rel="next"
+          aria-label="下一页"
+        >
+          下一页
+        </Link>
+      ) : (
+        <span className="btn btn-secondary" style={pagerButtonStyle} aria-disabled="true">
+          下一页
+        </span>
+      )}
+    </div>
   ) : null;
 
   return (
     <PreviewProvider>
-      <div className="app-frame has-list" data-selected={selected ? "true" : "false"}>
+      <div
+        className={`app-frame ${filters.view === "galaxy" ? "has-galaxy" : "has-list"}`}
+        data-selected={selected ? "true" : "false"}
+      >
       <NavRail session={session} active="workspace" signOutHref={signOutHref} />
       <WorkspaceDirectory
         filters={filters}
@@ -448,13 +497,51 @@ export function WorkspaceView({
         }}
       />
 
+      {filters.view === "galaxy" ? (
+        <WorkspaceGalaxy
+          objects={galaxyObjects}
+          filters={filters}
+          lifecycle={lifecycle}
+          categories={vocabulary.categories}
+          tags={vocabulary.tags}
+          heading={heading}
+          conditionChips={galaxyChips}
+          clearHref="/workspace"
+          listHref={listModeHref}
+          detailId={selected?.id ?? null}
+          detail={detailPanel}
+          createAction={
+            <div className="import-create-stack">
+              <CreateObjectButton
+                label="新建"
+                vocabulary={vocabulary}
+                canManageVocabulary={hasPermission(session, "vocabulary:category:write")}
+              />
+              <Link className="btn btn-secondary" href="/import">
+                <Icon name="upload" size={16} />
+                批量导入
+              </Link>
+            </div>
+          }
+        />
+      ) : (
+        <>
       <section className="record-list" aria-label="内容列表">
         <header className="record-list-head">
           <div>
             <h2 className="record-list-title">{heading.title}</h2>
             <p className="record-list-note">{heading.note}</p>
           </div>
-          <CreateObjectButton label="新建" vocabulary={vocabulary} canManageVocabulary={hasPermission(session, "vocabulary:category:write")} />
+          <div className="record-list-actions import-actions">
+            <Link className="view-switch" href={galaxyHref} scroll={false}>
+              <Icon name="galaxy" size={14} />
+              星系
+            </Link>
+            <Link className="btn btn-secondary import-entry" href="/import">
+              批量导入
+            </Link>
+            <CreateObjectButton label="新建" vocabulary={vocabulary} canManageVocabulary={hasPermission(session, "vocabulary:category:write")} />
+          </div>
         </header>
 
         {conditions.length > 0 ? (
@@ -505,20 +592,14 @@ export function WorkspaceView({
                     返回列表
                   </Link>
                 </nav>
-                <ObjectDetail
-                  object={selected}
-                  refs={selectedRefs}
-                  categoryLabels={categoryLabels}
-                  categories={categories}
-                  canManageVocabulary={hasPermission(session, "vocabulary:category:write")}
-                  tagSuggestions={tagSuggestions}
-                />
+                {detailPanel}
               </>
             ) : (
               <Overview
                 session={session}
-                allObjects={allObjects}
                 counts={counts}
+                weeklyCount={weeklyCount}
+                needsReviewCount={needsReviewCount}
                 now={now}
                 vocabulary={vocabulary}
               />
@@ -526,6 +607,8 @@ export function WorkspaceView({
           </div>
         </div>
       </main>
+        </>
+      )}
       </div>
     </PreviewProvider>
   );

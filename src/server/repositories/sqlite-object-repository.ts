@@ -51,6 +51,7 @@ import type {
   LibraryChangeEvent,
   ListObjectsQuery,
   ObjectRepository,
+  ObjectSummary,
   RecordUsageInput,
   RecordUsageResult,
   ReviewAssetInput,
@@ -314,6 +315,82 @@ function toLibraryEvent(row: LibraryEventRow): LibraryChangeEvent {
   };
 }
 
+/**
+ * `list` 与 `summarize` 共用的筛选条件：两边必须同一套 SQL，
+ * 否则侧栏计数与列表内容会各说各话。
+ */
+function buildObjectConditions(query: ListObjectsQuery): SQL[] {
+  const conditions: SQL[] = [];
+
+  if (!query.includeDeleted) {
+    conditions.push(isNull(objects.deletedAt));
+  }
+
+  if (query.archivedOnly) {
+    conditions.push(isNotNull(objects.archivedAt));
+  } else if (!query.includeArchived) {
+    conditions.push(isNull(objects.archivedAt));
+  }
+
+  if (query.type) {
+    conditions.push(eq(objects.type, query.type));
+  }
+
+  if (query.ownerSub) {
+    conditions.push(eq(objects.ownerSub, query.ownerSub));
+  }
+
+  if (query.library) {
+    conditions.push(eq(objects.library, query.library));
+  }
+
+  if (query.status) {
+    conditions.push(eq(objects.status, query.status));
+  }
+
+  if (query.aiStatus) {
+    conditions.push(eq(objects.aiStatus, query.aiStatus));
+  }
+
+  if (query.valueLevel) {
+    conditions.push(eq(objects.valueLevel, query.valueLevel));
+  }
+
+  if (query.createdSince) {
+    conditions.push(gte(objects.createdAt, query.createdSince));
+  }
+
+  if (query.search) {
+    const pattern = likePattern(query.search);
+    conditions.push(
+      sql`(${objects.title} LIKE ${pattern} ESCAPE '\\' OR ${objects.description} LIKE ${pattern} ESCAPE '\\')`,
+    );
+  }
+
+  if (query.category) {
+    // ADR-023：按 code 匹配；旧书签里是中文名称时按 normalized 解析。
+    const normalized = normalizeCategory(query.category);
+    conditions.push(
+      sql`${objects.categoryCode} in (select ${categories.code} from ${categories}
+           where ${categories.code} = ${query.category}
+              or ${categories.normalized} = ${normalized})`,
+    );
+  }
+
+  if (query.tag) {
+    // 标签已词表化：按归一化键解析到 tag_id 再 join，不再扫 objects.tags 的 JSON。
+    const normalized = normalizeTag(query.tag);
+    conditions.push(
+      sql`exists (select 1 from ${objectTags}
+                 join ${tags} on ${tags.id} = ${objectTags.tagId}
+                 where ${objectTags.objectId} = ${objects.id}
+                   and ${tags.normalized} = ${normalized})`,
+    );
+  }
+
+  return conditions;
+}
+
 export class SqliteObjectRepository implements ObjectRepository {
   constructor(private readonly db: AppDatabase) {}
 
@@ -482,73 +559,7 @@ export class SqliteObjectRepository implements ObjectRepository {
   }
 
   async list(query: ListObjectsQuery = {}): Promise<BusinessObject[]> {
-    const conditions: SQL[] = [];
-
-    if (!query.includeDeleted) {
-      conditions.push(isNull(objects.deletedAt));
-    }
-
-    if (query.archivedOnly) {
-      conditions.push(isNotNull(objects.archivedAt));
-    } else if (!query.includeArchived) {
-      conditions.push(isNull(objects.archivedAt));
-    }
-
-    if (query.type) {
-      conditions.push(eq(objects.type, query.type));
-    }
-
-    if (query.ownerSub) {
-      conditions.push(eq(objects.ownerSub, query.ownerSub));
-    }
-
-    if (query.library) {
-      conditions.push(eq(objects.library, query.library));
-    }
-
-    if (query.status) {
-      conditions.push(eq(objects.status, query.status));
-    }
-
-    if (query.aiStatus) {
-      conditions.push(eq(objects.aiStatus, query.aiStatus));
-    }
-
-    if (query.valueLevel) {
-      conditions.push(eq(objects.valueLevel, query.valueLevel));
-    }
-
-    if (query.createdSince) {
-      conditions.push(gte(objects.createdAt, query.createdSince));
-    }
-
-    if (query.search) {
-      const pattern = likePattern(query.search);
-      conditions.push(
-        sql`(${objects.title} LIKE ${pattern} ESCAPE '\\' OR ${objects.description} LIKE ${pattern} ESCAPE '\\')`,
-      );
-    }
-
-    if (query.category) {
-      // ADR-023：按 code 匹配；旧书签里是中文名称时按 normalized 解析。
-      const normalized = normalizeCategory(query.category);
-      conditions.push(
-        sql`${objects.categoryCode} in (select ${categories.code} from ${categories}
-             where ${categories.code} = ${query.category}
-                or ${categories.normalized} = ${normalized})`,
-      );
-    }
-
-    if (query.tag) {
-      // 标签已词表化：按归一化键解析到 tag_id 再 join，不再扫 objects.tags 的 JSON。
-      const normalized = normalizeTag(query.tag);
-      conditions.push(
-        sql`exists (select 1 from ${objectTags}
-                   join ${tags} on ${tags.id} = ${objectTags.tagId}
-                   where ${objectTags.objectId} = ${objects.id}
-                     and ${tags.normalized} = ${normalized})`,
-      );
-    }
+    const conditions = buildObjectConditions(query);
 
     const orderBy =
       query.sort === "created"
@@ -571,6 +582,35 @@ export class SqliteObjectRepository implements ObjectRepository {
     );
 
     return rows.map((row) => toObject(row, tagGroups.get(row.id) ?? []));
+  }
+
+  async summarize(query: ListObjectsQuery = {}): Promise<ObjectSummary> {
+    const conditions = buildObjectConditions(query);
+
+    // 分页参数不参与聚合：`limit / offset` 在这里被刻意忽略。
+    const rows = await this.db
+      .select({
+        type: objects.type,
+        library: objects.library,
+        status: objects.status,
+        count: sql<number>`count(*)`,
+      })
+      .from(objects)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .groupBy(objects.type, objects.library, objects.status)
+      .all();
+
+    const groups = rows.map((row) => ({
+      type: row.type as BusinessObject["type"],
+      library: row.library as BusinessObject["library"],
+      status: row.status as WorkStatus | null,
+      count: Number(row.count),
+    }));
+
+    return {
+      total: groups.reduce((sum, group) => sum + group.count, 0),
+      groups,
+    };
   }
 
   async lexicalSearch(input: LexicalSearchInput): Promise<LexicalSearchResult> {

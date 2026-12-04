@@ -103,6 +103,26 @@ export interface ListObjectsQuery {
   offset?: number;
 }
 
+/**
+ * 摘要分组：`type × library × status` 的一个组合。
+ * 资产没有阶段，`status` 恒为 null；作品没有值等级，不会出现在 level 维度里。
+ */
+export interface ObjectSummaryGroup {
+  type: ObjectType;
+  library: Library;
+  status: WorkStatus | null;
+  count: number;
+}
+
+/**
+ * 聚合摘要：与 `list` 共用筛选条件、忽略 limit / offset。
+ * 工作台侧栏计数与列表分页总数都从这里出，避免「取 200 条再 filter」的假数字。
+ */
+export interface ObjectSummary {
+  total: number;
+  groups: ObjectSummaryGroup[];
+}
+
 export interface LexicalTermFilter {
   /** null 表示标题 / 描述 / 分类 / 标签任一字段命中即可。 */
   field: "title" | "description" | "category" | "tag" | null;
@@ -293,6 +313,13 @@ export interface ObjectRepository {
   findExtractedByOriginWork(originWorkId: string): Promise<BusinessObject | null>;
 
   list(query?: ListObjectsQuery): Promise<BusinessObject[]>;
+
+  /**
+   * 聚合计数：筛选条件与 `list` 完全一致（归属、软删、归档、类型、库别、阶段、
+   * AI / 价值等级、关键字、分类、标签、新增时间窗），但忽略分页参数，
+   * 按 `type × library × status` 分组返回。空库返回 `total: 0, groups: []`。
+   */
+  summarize(query?: ListObjectsQuery): Promise<ObjectSummary>;
 
   /**
    * 词法候选（ADR-024）：只做「归属 + 未删除 + 未归档 + 库别 + 关键词」过滤，
