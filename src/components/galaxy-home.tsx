@@ -2,19 +2,32 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, type KeyboardEvent } from "react";
 
 import { useSearchPreview } from "@/hooks/use-search-preview";
 import { resolveHomeSearchSubmit } from "@/lib/galaxy";
+import { FLOW_ENTRIES } from "@/lib/flows";
 import type { NavItem } from "@/lib/nav-items";
 import { libraryLabels, objectTypeLabels } from "@/lib/object-labels";
 import { buildHighlightSnippet } from "@/lib/search-highlight";
 import { MAX_SEARCH_QUESTION } from "@/lib/search-params";
 import { resolvePreviewKey } from "@/lib/search-preview";
 import { GalaxyMark } from "./galaxy-mark";
+import { GalaxyRail } from "./galaxy-rail";
 import { GalaxyScene } from "./galaxy-scene";
 import { Icon } from "./icon";
 import { ThemeSwitcher } from "./theme-switcher";
+
+/**
+ * 左侧栏卡片的一句话说明。只在首页出现（流程页的说明来自 `FLOW_ENTRIES.desc`），
+ * 未知 key 不显示说明行，所以导航项本身仍然只由 `nav-items.ts` 决定。
+ */
+const RAIL_DESCRIPTIONS: Record<string, string> = {
+  workspace: "外库与内库的全部内容",
+  search: "按标题、分类和标签找",
+  graph: "实体与关系的知识网络",
+  admin: "账号、词表与运行状态",
+};
 
 /**
  * 银河首页（ADR-018 定位，背景技术见 ADR-020，搜索预览见 ADR-024）。
@@ -22,7 +35,8 @@ import { ThemeSwitcher } from "./theme-switcher";
  * 搜索框是受服务端会话控制的 combobox：未登录时禁用且不产生任何请求；
  * 输入 ≥ 2 字后 200ms 防抖请求 `mode=lexical&limit=8`，只查本地元数据，
  * 不碰 RAGFlow，因此输入不掉帧。回车仍进 `/search` 看完整结果。
- * 左侧抽屉是导航栏的镜像，条目与 `nav-items.ts` 同源。
+ * 左侧导航栏是常驻的（原来是小三角 + 抽屉），条目与 `nav-items.ts` 同源；
+ * 右侧三张卡片进三条内容流转流程页，定义在 `src/lib/flows.ts`。
  */
 export function GalaxyHome({
   signedIn,
@@ -42,10 +56,7 @@ export function GalaxyHome({
 }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const handleRef = useRef<HTMLButtonElement | null>(null);
-  const drawerRef = useRef<HTMLElement | null>(null);
   const previewRootRef = useRef<HTMLDivElement | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const preview = useSearchPreview({ signedIn, rootRef: previewRootRef });
 
   // ⌘K / Ctrl+K / “/” 聚焦搜索框；禁用态不抢按键。
@@ -69,46 +80,6 @@ export function GalaxyHome({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [signedIn]);
-
-  // 抽屉打开后：焦点进入第一项、Tab 循环、Esc 关闭、关闭后归还焦点。
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const drawer = drawerRef.current;
-    if (!drawer) return;
-    const handle = handleRef.current;
-
-    const focusables = Array.from(
-      drawer.querySelectorAll<HTMLElement>('a[href], button:not([disabled])'),
-    );
-    const firstItem = drawer.querySelector<HTMLElement>(".galaxy-drawer-item");
-    (firstItem ?? focusables[0])?.focus();
-
-    function onKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setDrawerOpen(false);
-        return;
-      }
-
-      if (event.key !== "Tab" || focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      handle?.focus();
-    };
-  }, [drawerOpen]);
 
   function submit() {
     const result = resolveHomeSearchSubmit({
@@ -181,31 +152,58 @@ export function GalaxyHome({
     preview.open && preview.activeIndex >= 0 ? `galaxy-preview-${preview.activeIndex}` : undefined;
 
   return (
-    <main className="galaxy-home" data-surface="cosmic">
+    <main
+      className="galaxy-home"
+      data-flows="true"
+      data-rail={signedIn ? "true" : "false"}
+      data-surface="cosmic"
+    >
       <GalaxyScene />
 
+      {signedIn ? (
+        <GalaxyRail
+          items={navItems.map((item) => ({
+            key: item.key,
+            label: item.label,
+            href: item.href,
+            icon: item.icon,
+            description: RAIL_DESCRIPTIONS[item.key],
+          }))}
+        />
+      ) : null}
+
       <header className="galaxy-topbar">
-        <Link className="galaxy-brand" href="/" aria-label="知产工作台首页">
-          <span className="galaxy-brand-badge" aria-hidden="true">
-            <GalaxyMark id="galaxy-mark-topbar" size={24} />
-          </span>
-          <span className="galaxy-brand-name">知产工作台</span>
-          <span className="galaxy-brand-name-short">知产</span>
-        </Link>
+        {signedIn ? null : (
+          <Link className="galaxy-brand" href="/" aria-label="知产工作台首页">
+            <span className="galaxy-brand-badge" aria-hidden="true">
+              <GalaxyMark id="galaxy-mark-topbar" size={24} />
+            </span>
+            <span className="galaxy-brand-name">知产工作台</span>
+            <span className="galaxy-brand-name-short">知产</span>
+          </Link>
+        )}
 
         <div className="galaxy-top-actions">
           {signedIn ? (
             <>
-              <Link className="galaxy-enter" href="/workspace">
-                进入工作台
-                <Icon name="arrow-right" size={16} />
+              <Link
+                className="galaxy-workbench"
+                href="/workspace"
+                aria-label="进入工作台"
+                data-tip="进入工作台"
+              >
+                <Icon name="grid" size={18} />
               </Link>
               <ThemeSwitcher variant="home" userName={userName ?? "已登录"} signOutHref={signOutHref} />
             </>
           ) : signInHref ? (
-            <a className="galaxy-enter" href={signInHref}>
+            <a
+              className="galaxy-workbench is-text"
+              href={signInHref}
+              aria-label="登录"
+              data-tip="登录"
+            >
               登录
-              <Icon name="arrow-right" size={16} />
             </a>
           ) : (
             <span className="galaxy-enter is-muted">登录尚未开放</span>
@@ -393,73 +391,18 @@ export function GalaxyHome({
         </p>
       </section>
 
-      {signedIn ? (
-        <>
-          <button
-            ref={handleRef}
-            type="button"
-            className={`galaxy-handle${drawerOpen ? " is-open" : ""}`}
-            aria-label="打开工作台菜单"
-            aria-expanded={drawerOpen}
-            aria-controls="galaxy-drawer"
-            onClick={() => setDrawerOpen(true)}
-          />
-
-          <div
-            className={`galaxy-overlay${drawerOpen ? " is-open" : ""}`}
-            aria-hidden="true"
-            onClick={() => setDrawerOpen(false)}
-          />
-
-          <aside
-            ref={drawerRef}
-            id="galaxy-drawer"
-            className={`galaxy-drawer${drawerOpen ? " is-open" : ""}`}
-            aria-hidden={!drawerOpen}
-            aria-label="工作台菜单"
-            inert={!drawerOpen}
-          >
-            <div className="galaxy-drawer-head">
-              <span className="galaxy-brand-badge" aria-hidden="true">
-                <GalaxyMark id="galaxy-mark-drawer" size={24} />
-              </span>
-              <strong>知产工作台</strong>
-              <button
-                type="button"
-                className="galaxy-drawer-close"
-                aria-label="关闭工作台菜单"
-                onClick={() => setDrawerOpen(false)}
-              >
-                <Icon name="x" size={18} />
-              </button>
-            </div>
-
-            <nav className="galaxy-drawer-nav" aria-label="工作台导航">
-              {navItems.map((item) => (
-                <Link className="galaxy-drawer-item" href={item.href} key={item.key}>
-                  <Icon name={item.icon} size={20} />
-                  <span>{item.label}</span>
-                </Link>
-              ))}
-            </nav>
-
-            <div className="galaxy-drawer-foot">
-              <span className="galaxy-avatar" aria-hidden="true">
-                {(userName ?? "已").slice(0, 1)}
-              </span>
-              <span className="galaxy-drawer-user">
-                <strong>{userName ?? "已登录"}</strong>
-                <small>本地保存</small>
-              </span>
-              {signOutHref ? (
-                <a className="galaxy-drawer-signout" href={signOutHref} aria-label="退出登录" title="退出登录">
-                  <Icon name="logout" size={18} />
-                </a>
-              ) : null}
-            </div>
-          </aside>
-        </>
-      ) : null}
+      <aside className="galaxy-flows" aria-label="内容流程">
+        {FLOW_ENTRIES.map((entry) => (
+          <Link className="galaxy-flow-card" href={entry.href} key={entry.key}>
+            <span className="galaxy-flow-kicker">{entry.kicker}</span>
+            <span className="galaxy-flow-title">{entry.title}</span>
+            <span className="galaxy-flow-desc">{entry.desc}</span>
+            <span className="galaxy-flow-go" aria-hidden="true">
+              <Icon name="arrow-right" size={13} />
+            </span>
+          </Link>
+        ))}
+      </aside>
 
       <p className="galaxy-footnote">内容保存在本机 · ⌘K 唤起搜索</p>
     </main>
