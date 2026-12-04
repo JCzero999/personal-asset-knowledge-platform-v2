@@ -85,6 +85,48 @@
       "when": 1794704400000,
       "tag": "0011_usage_value_history",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1794790800000,
+      "tag": "0012_import_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1794877200000,
+      "tag": "0013_import_job_category",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1794963600000,
+      "tag": "0014_import_claim",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1795050000000,
+      "tag": "0015_import_extract_backlog",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1795053600000,
+      "tag": "0016_import_job_counts_recount",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1795057200000,
+      "tag": "0017_import_extract_batch",
+      "breakpoints": true
     }
   ]
 }

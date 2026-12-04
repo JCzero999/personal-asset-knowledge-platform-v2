@@ -187,5 +187,6 @@ export const AUDIT_ACTIONS = [
   "user.bootstrap",
   "settings.llm.update",
   "settings.llm.apply",
+  "settings.import.update",
   "authz.denied",
 ] as const;

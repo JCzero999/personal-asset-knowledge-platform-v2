@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import type { VocabularySnapshot } from "@/domain/vocabulary";
@@ -197,6 +198,17 @@ export function CreateObjectButton({
                 <Icon name="x" size={18} />
               </button>
             </header>
+
+            <Link className="import-hint-link" href="/import" onClick={closeDialog}>
+              <span className="import-hint-icon" aria-hidden="true">
+                <Icon name="upload" size={15} />
+              </span>
+              <span className="import-hint-copy">
+                <strong>一次导入多个文件</strong>
+                <small>PDF、Word、PPT 等，自动转 Markdown 并分类</small>
+              </span>
+              <Icon name="arrow-right" size={14} />
+            </Link>
 
             <div className="dialog-body">
               <div className="field">

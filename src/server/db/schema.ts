@@ -4,6 +4,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -119,7 +120,10 @@ export const objects = sqliteTable(
     check("objects_type_check", sql`type in ('asset', 'work')`),
     check("objects_library_check", sql`library in ('internal', 'external')`),
     check("objects_priority_check", sql`priority in ('low', 'medium', 'high')`),
-    check("objects_source_check", sql`source in ('handwritten', 'ai_extracted')`),
+    check(
+      "objects_source_check",
+      sql`source in ('handwritten', 'ai_extracted', 'imported')`,
+    ),
     check("objects_origin_check", sql`origin in ('self', 'imported')`),
     check(
       "objects_status_only_for_work",
@@ -531,3 +535,126 @@ export type ValueAssessmentHistoryRow = typeof valueAssessmentHistory.$inferSele
 export type NewValueAssessmentHistoryRow = typeof valueAssessmentHistory.$inferInsert;
 export type SettingRow = typeof settings.$inferSelect;
 export type NewSettingRow = typeof settings.$inferInsert;
+
+/**
+ * 批量导入作业（ADR-032）：一次导入 = 一个作业。
+ *
+ * `total/done/failed/skipped` 是派生计数的缓存：每次条目阶段变化后由服务层
+ * 按 `import_items` 重算，避免「作业说完成 3 条、实际 2 条」这类漂移。
+ * `summary_json` 存本次新建的标签 / 分类与停止原因，供详情页与事后合并。
+ */
+export const importJobs = sqliteTable(
+  "import_jobs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("queued"),
+    /** 1 = 草稿准备就绪后自动提炼；0 = 只停在「待提炼」。 */
+    autoExtract: integer("auto_extract", { mode: "boolean" }).notNull().default(true),
+    /** 指定大类（ADR-036）：非空时本作业的草稿一律落在该分类，AI 只判断标签。 */
+    categoryCode: text("category_code").references(() => categories.code),
+    total: integer("total").notNull().default(0),
+    done: integer("done").notNull().default(0),
+    failed: integer("failed").notNull().default(0),
+    skipped: integer("skipped").notNull().default(0),
+    /** 停在「未提炼」的条目数（ADR-040）；与其余计数字段一样由 refreshJob 重算。 */
+    pendingExtract: integer("pending_extract").notNull().default(0),
+    /** 本作业累计的模型调用次数（分类 + 提炼 + 打分），只是观察值。 */
+    modelCalls: integer("model_calls").notNull().default(0),
+    /** 提炼专用计数；本批已用 = extractCalls - extractBudgetBase（ADR-040）。 */
+    extractCalls: integer("extract_calls").notNull().default(0),
+    extractBudgetBase: integer("extract_budget_base").notNull().default(0),
+    /** 本批开始时间：连续失败闸门与批次窗口以它为界。 */
+    extractStartedAt: text("extract_started_at"),
+    summaryJson: text("summary_json"),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "import_jobs_status_check",
+      sql`status in ('queued', 'running', 'paused', 'done', 'partial', 'failed', 'cancelled')`,
+    ),
+    check(
+      "import_jobs_counts_check",
+      sql`total >= 0 AND done >= 0 AND failed >= 0 AND skipped >= 0 AND pending_extract >= 0
+          AND model_calls >= 0 AND extract_calls >= 0 AND extract_budget_base >= 0`,
+    ),
+    index("import_jobs_owner_idx").on(table.ownerSub, table.createdAt),
+    index("import_jobs_status_idx").on(table.status),
+  ],
+);
+
+/**
+ * 导入条目（ADR-032）：一个文件 = 一个条目 = 一个外库作品草稿。
+ *
+ * `stage` 是 worker 唯一的推进依据，进程重启后从库里续跑；
+ * `resume_stage` 在失败时记住失败前的阶段，重试从那里继续，不清空已完成阶段；
+ * `retry_at` 是指数退避的下次可推进时间。
+ */
+export const importItems = sqliteTable(
+  "import_items",
+  {
+    id: text("id").primaryKey(),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => importJobs.id, { onDelete: "cascade" }),
+    filename: text("filename").notNull(),
+    sizeBytes: integer("size_bytes").notNull().default(0),
+    mime: text("mime"),
+    /** 原文件 SHA-256：同 hash 去重（跨库对照 content_refs）。 */
+    contentHash: text("content_hash"),
+    /** 条目对应的外库作品草稿；上传失败时已软删，置 NULL。 */
+    objectId: text("object_id").references(() => objects.id, { onDelete: "set null" }),
+    stage: text("stage").notNull().default("uploaded"),
+    resumeStage: text("resume_stage"),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error"),
+    aiCategory: text("ai_category"),
+    aiTagsJson: text("ai_tags_json"),
+    aiConfidence: real("ai_confidence"),
+    assetsCreated: integer("assets_created").notNull().default(0),
+    retryAt: text("retry_at"),
+    /**
+     * 本批入队时刻（= 入队时的 `import_jobs.extract_started_at`）。
+     * 批次归属的唯一依据：`stage` 决定完成 / 失败，接口据此算本批进度。
+     */
+    extractBatchAt: text("extract_batch_at"),
+    /** 推进租约（ADR-036）：被某个推进者认领到此刻，其它推进者不再选中。 */
+    claimedAt: text("claimed_at"),
+    claimedBy: text("claimed_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "import_items_stage_check",
+      sql`stage in ('uploaded', 'parsing', 'converting', 'classifying',
+            'ready', 'extracting', 'done', 'pending_extract', 'failed', 'skipped')`,
+    ),
+    check(
+      "import_items_resume_stage_check",
+      sql`resume_stage IS NULL OR resume_stage in ('uploaded', 'parsing', 'converting',
+            'classifying', 'ready', 'extracting')`,
+    ),
+    check("import_items_attempts_check", sql`attempts >= 0`),
+    check("import_items_assets_check", sql`assets_created >= 0`),
+    check(
+      "import_items_confidence_check",
+      sql`ai_confidence IS NULL OR (ai_confidence >= 0 AND ai_confidence <= 1)`,
+    ),
+    uniqueIndex("import_items_job_hash_uq")
+      .on(table.jobId, table.contentHash)
+      .where(sql`content_hash IS NOT NULL AND stage <> 'skipped'`),
+    index("import_items_hash_idx").on(table.contentHash),
+    index("import_items_stage_idx").on(table.stage),
+    index("import_items_job_idx").on(table.jobId, table.createdAt),
+  ],
+);
+
+export type ImportJobRow = typeof importJobs.$inferSelect;
+export type NewImportJobRow = typeof importJobs.$inferInsert;
+export type ImportItemRow = typeof importItems.$inferSelect;
+export type NewImportItemRow = typeof importItems.$inferInsert;

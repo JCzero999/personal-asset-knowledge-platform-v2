@@ -18,8 +18,8 @@ export type Library = (typeof libraries)[number];
 export const priorities = ["low", "medium", "high"] as const;
 export type Priority = (typeof priorities)[number];
 
-/** 来源：谁写的（ADR-008 与验证程度正交的维度）。 */
-export const objectSources = ["handwritten", "ai_extracted"] as const;
+/** 来源：谁写的（ADR-008 与验证程度正交的维度）。`imported` = 批量导入落地（ADR-032）。 */
+export const objectSources = ["handwritten", "ai_extracted", "imported"] as const;
 export type ObjectSource = (typeof objectSources)[number];
 
 /** 来路：自己的还是导入的。 */

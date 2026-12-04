@@ -34,6 +34,7 @@ export const priorityLabels: Record<Priority, string> = {
 export const sourceLabels: Record<ObjectSource, string> = {
   handwritten: "手写",
   ai_extracted: "AI 提取",
+  imported: "外部导入",
 };
 
 export const originLabels: Record<ObjectOrigin, string> = {
