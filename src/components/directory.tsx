@@ -326,6 +326,13 @@ export function AdminDirectory({
   if (hasPermission(session, "settings:read")) {
     system.push({ label: "大模型", href: "/admin/llm", active: active === "/admin/llm" });
   }
+  if (hasPermission(session, "system:read")) {
+    system.push({
+      label: "需求主题",
+      href: "/admin/demand-topics",
+      active: active === "/admin/demand-topics",
+    });
+  }
   if (hasPermission(session, "audit:read")) {
     system.push({ label: "审计日志", href: "/admin/audit", active: active === "/admin/audit" });
   }
@@ -350,7 +357,7 @@ export function AdminDirectory({
       />
       <AccountGroup session={session} active={active} />
       {system.length > 0 ? <DirGroup label="运维" items={system} /> : null}
-      <p className="dir-note">只读统计与两个维护动作，改内容仍回工作台。</p>
+      <p className="dir-note">改内容仍回工作台。需求主题在「运维」里审核，不会进知识库。</p>
     </aside>
   );
 }

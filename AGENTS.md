@@ -50,11 +50,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## 当前阶段特殊约束
 
-- 增强路径以根目录 `goal.md`、`plan.md` 与 `docs/03_DECISIONS.md` 的 **ADR-048** 为准。`docs/00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 是既有阶段记录，不得覆盖这三份。
+- 增强路径以根目录 `goal.md`、`plan.md` 与 `docs/03_DECISIONS.md` 的 **ADR-048** 为准。`docs/00_SCOPE.md`、`docs/archive/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 是既有阶段记录，不得覆盖这三份。
 - 阶段顺序以 `plan.md` 为准：阶段 1 见 ADR-049；阶段 2 的只读 agent-tools 见 ADR-050；阶段 3 的 core 与模块边界见 ADR-051；阶段 4 的评分失败可见与 `get_lifecycle_status` 见 ADR-052；阶段 5 的清理与验收见 ADR-053。不要开始阶段 6。
 - 原有已验证功能的回归条目在 `docs/REGRESSION_CHECKLIST.md`。每阶段结束后执行相关项。
 - 不做 Kiri 或其他容器运行时替换。
 - 任何与原有行为不一致的改动，必须先升维报告并获得用户确认。
+- 阶段 5 之后的后续工作不是阶段 6。完整约定是 `docs/20_FOLLOWUP_BLUEPRINT.md`，开工提示是根目录 `HANDOFF_PROMPT.md`，进度只写 `plan.md` 的「后续工作」。不要自行加蓝图里没有的功能。设计草案若已移到 `docs/archive/`，仍只作历史记录，不得覆盖蓝图、`goal.md` 与 `plan.md`。
 
 ## 卡点格式（必须使用）
 

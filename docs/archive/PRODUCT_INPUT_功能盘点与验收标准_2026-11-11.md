@@ -360,7 +360,7 @@
 | `03_DECISIONS.md` | 新增 **ADR-007 RAGFlow Dataset 粒度**；新增 **ADR-008 内库外库定义与迁移规则**（可直接引本文件第 2 节） | 2.4、3.4-① |
 | `02_PHASES.md` | Phase 2 完成标准由「Dataset/Document、解析与检索」细化为本文件 3.2 的 CONT-01~18；标注导入归属 | 3.2 |
 | `04_INTEGRATION.md` | 增加名词表（`inner/outer` → `internal/external`）；Dataset 名称定稿 | 2.6、1.4-⑫ |
-| `docs/drafts/01_PHASE1_DESIGN.md` | 四阶段状态机补「外库不得 practiced」「内库只读」「降级留痕」三条；资产条目去掉 status | 2.5 |
+| `docs/archive/01_PHASE1_DESIGN.md` | 四阶段状态机补「外库不得 practiced」「内库只读」「降级留痕」三条；资产条目去掉 status | 2.5 |
 
 ---
 
@@ -369,4 +369,4 @@
 - 代码：`src/types/{asset,work,knowledge,assessment,directory,ai}.ts`、`src/lib/{assets,workspace,directories,knowledge,search,flomo,cheat-import,docx,asset-share,assessment-run}.ts`、`src/app/{workspace,assets,knowledge,assessments,settings}/page.tsx`、`src/app/api/*`
 - 规则文档：旧项目 `PRD.md`、`DOCUMENT_STATUS_FLOW.md`、`NEXT_STEPS.md`
 - 真实数据：`vault/assets/{inner,outer}/*`、`vault/knowledge/{inner,outer}/*`、`vault/meta/*.json`
-- 新项目锚点：`docs/00_SCOPE.md`、`01_ARCHITECTURE.md`、`02_PHASES.md`、`03_DECISIONS.md`、`04_INTEGRATION.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`src/lib/metadata.ts`
+- 新项目锚点：`docs/00_SCOPE.md`、`01_ARCHITECTURE.md`、`02_PHASES.md`、`03_DECISIONS.md`、`04_INTEGRATION.md`、`docs/archive/01_PHASE1_DESIGN.md`、`src/lib/metadata.ts`

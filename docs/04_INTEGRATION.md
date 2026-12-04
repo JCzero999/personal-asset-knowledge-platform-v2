@@ -179,7 +179,21 @@
 | 维度与配置 | 1024 维；`normalize_embeddings=true`；`EMBEDDING_DIM=1024` |
 | 两套系统验证结果 | RAGFlow 解析与检索已实测；LightRAG 文档向量化与检索已实测（中文 / 英文样例均返回 1024 维归一化向量） |
 
+## 需求主题采集（代码已接，本环境未实测）
+
+只记录代码读取的环境变量名和它调用的官方地址。本环境没有密钥，没有发出过真实请求，下面不是实测结果。
+
+| 变量名 | 用途 |
+|--------|------|
+| `DEMAND_COLLECT_ENABLED` | `false` 时不挂每日任务 |
+| `DEMAND_COLLECT_HOUR` | 每天几点之后跑，默认 4（即 04:10） |
+| `DOUYIN_CLIENT_KEY` / `DOUYIN_CLIENT_SECRET` | 抖音开放平台应用密钥，不是个人登录 |
+| `X_BEARER_TOKEN` | X 官方近期搜索的令牌 |
+| `X_DEMAND_QUERY` | 你要搜索的题目关键词 |
+
+代码调用的官方地址：`https://open.douyin.com/oauth/client_token/`、`https://open.douyin.com/hotsearch/sentences/`、`https://api.x.com/2/tweets/search/recent`。没有密钥或官方拒绝时只记跳过或失败。不要把真实密钥写进本文档。
+
 ## 设计草案（非已验证集成）
 
-- [DRAFT：元数据、content_ref、四阶段状态机与 Logto 清单](drafts/01_PHASE1_DESIGN.md)
+- [DRAFT：元数据、content_ref、四阶段状态机与 Logto 清单](archive/01_PHASE1_DESIGN.md)
 - 草案中的应用 env 名和 OIDC 路径均需正式实现后复核，不得据此判断服务已可用。

@@ -6,7 +6,7 @@
 - **上游约束**：ADR-020（深空主题）、ADR-011（图谱按账号过滤）、ADR-019（权限）、ADR-022（3D 受控例外与渲染契约）。
 - **已由 ADR-022 裁决**：`/graph` 为子页面 WebGL 受控例外（懒加载、可暂停、`prefers-reduced-motion` 降级 2D、页面隐藏即停），修订 ADR-020 第 11 条。ADR-022 同时冻结依赖、视图 URL、`GraphViewModel`、3D 布局签名与档位预算。
 - **口径优先级**：本文的 fov 42°、距离 520、三层盘、节点四档、边透明度等**视觉参数为设计基线**；凡与 ADR-022 冲突的技术口径（依赖、frameloop、URL、档位、接口），**以 ADR-022 为准**。
-- **参考**：`docs/15_GRAPH_UI_RESEARCH.md` §2（CBM Lens 技术栈与 `GraphScene / NodeCloud / EdgeLines / NodeLabels / HaloLayer` 分层）；调研结论为「重做（Path C），首选 three.js + @react-three/fiber」。
+- **参考**：`docs/archive/15_GRAPH_UI_RESEARCH.md` §2（CBM Lens 技术栈与 `GraphScene / NodeCloud / EdgeLines / NodeLabels / HaloLayer` 分层）；调研结论为「重做（Path C），首选 three.js + @react-three/fiber」。
 - **配套**：3D 静态/可交互原型 `docs/mockups/graph-v3-galaxy.html`；2D 聚焦与移动端原型 `docs/mockups/graph-v2.html`；实拍见 `docs/screenshots/graph-v3-*.png`、`graph-v2-*.png`。
 
 ---
@@ -210,7 +210,7 @@
 | `NodeCloud` | 节点星点 | **instanced SDF**：圆 / 双环 / 圆角方 / 菱形 / 六边形共用一套实例化几何，单 draw call |
 | `EdgeLines` | 丝状连线 | **3 组 `LineSegments2` + `LineMaterial`**（默认 / 结构 / 选中，均来自 `three/examples/jsm/lines/*`，不是新依赖） |
 | `HaloLayer` | 选中与枢纽的光晕 | **additive 混合 instanced quad**，最多 6 个，不用 Bloom |
-| `NodeLabels` | 标签 | **Canvas 纹理图集 + instanced Sprite**（ADR-022、`docs/17_CBM_GALAXY_TECH.md`）；预算 40/24/12，不做 DOM overlay |
+| `NodeLabels` | 标签 | **Canvas 纹理图集 + instanced Sprite**（ADR-022、`docs/archive/17_CBM_GALAXY_TECH.md`）；预算 40/24/12，不做 DOM overlay |
 | `density` | 统一控制标签/边/光晕的 LOD | 由相机距离与节点数推导的 0–1 系数 |
 
 - **无 drei、无 postprocessing**：不装 `@react-three/drei`，不装 `postprocessing`/`UnrealBloom`；`OrbitControls` 从 `three/examples/jsm/controls/OrbitControls.js` 引入。
@@ -866,6 +866,6 @@ export interface GraphScene3DProps {
 | 日期 | 版本 | 变更 |
 |---|---|---|
 | 2026-11-12 | v1 | 2D 全幅画布 + 浮动分析层；现状审计 16 条；状态/性能/无障碍/验收 |
-| 2026-11-12 | **v2** | 按 `15_GRAPH_UI_RESEARCH.md` 改为 **3D 银河主视图 + 2D 聚焦阅读**；新增相机/节点/边/采样/降级规范；v1 2D 稿保留为 §5 与降级方案；标注 ADR-020 例外依赖 |
+| 2026-11-12 | **v2** | 按 `docs/archive/15_GRAPH_UI_RESEARCH.md` 改为 **3D 银河主视图 + 2D 聚焦阅读**；新增相机/节点/边/采样/降级规范；v1 2D 稿保留为 §5 与降级方案；标注 ADR-020 例外依赖 |
 | 2026-11-12 | **v2.1** | 按 **ADR-022** 校准：选中不切 2D、URL 单一状态源、自转默认关、移动端隐藏 3D 入口、three 0.187.0 + fiber 9.8.2（无 drei/postprocessing）、Canvas 纹理标签、`frameloop="demand"`、600/1200 档位、`GraphViewModel` 与 `layoutGalaxy3d` 契约、`maxNodes` 50–600、`status.failed` UI；视觉参数保留 |
 | 2026-11-12 | **v2.2** | ADR-022 收尾：§10.1 契约块替换为附录 A2/A3/A4/A7 原文；补 `GraphSelection` / `GraphHighlight` / `GraphScene3DProps`；补 A2.1 的 12 个舞台 token；`--graph-accent` 定为暖白 `#F6E3C6`，选中环/路径不再与概念金同值；修正 `focus` 语义（取景中心，不是选中；选中不回写 URL）；R7 改为三层盘播种 |

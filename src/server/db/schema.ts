@@ -698,3 +698,63 @@ export const lifecycleJobs = sqliteTable(
 
 export type LifecycleJobRow = typeof lifecycleJobs.$inferSelect;
 export type NewLifecycleJobRow = typeof lifecycleJobs.$inferInsert;
+
+/**
+ * 需求主题（ADR-054）。
+ *
+ * 只存题目和来源说明（渠道、收集时间、可选公开地址或题目编号）。
+ * 不存评论者、作者、账号、头像或原始响应。
+ * 新条目一律 pending，人点通过或拒绝之后才离开队列。
+ * 不关联 objects，不参与个人资产打分。
+ */
+export const demandTopics = sqliteTable(
+  "demand_topics",
+  {
+    id: text("id").primaryKey(),
+    topicText: text("topic_text").notNull(),
+    channel: text("channel").notNull(),
+    sourceUrl: text("source_url"),
+    sourceTopicId: text("source_topic_id"),
+    status: text("status").notNull().default("pending"),
+    collectedAt: text("collected_at").notNull(),
+    reviewedAt: text("reviewed_at"),
+    /** 点审核的登录身份，不是评论者。 */
+    reviewedBy: text("reviewed_by"),
+    reviewNote: text("review_note"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "demand_topics_channel_check",
+      sql`channel in ('manual', 'douyin', 'x')`,
+    ),
+    check(
+      "demand_topics_status_check",
+      sql`status in ('pending', 'approved', 'rejected')`,
+    ),
+    check(
+      "demand_topics_text_check",
+      sql`length(topic_text) >= 2 AND length(topic_text) <= 200`,
+    ),
+    check(
+      "demand_topics_source_url_check",
+      sql`source_url IS NULL OR (length(source_url) > 0 AND length(source_url) <= 500)`,
+    ),
+    check(
+      "demand_topics_source_id_check",
+      sql`source_topic_id IS NULL OR (length(source_topic_id) > 0 AND length(source_topic_id) <= 200)`,
+    ),
+    check(
+      "demand_topics_note_check",
+      sql`review_note IS NULL OR length(review_note) <= 200`,
+    ),
+    uniqueIndex("demand_topics_source_uq")
+      .on(table.channel, table.sourceTopicId)
+      .where(sql`source_topic_id IS NOT NULL`),
+    index("demand_topics_status_idx").on(table.status, table.collectedAt),
+  ],
+);
+
+export type DemandTopicRow = typeof demandTopics.$inferSelect;
+export type NewDemandTopicRow = typeof demandTopics.$inferInsert;

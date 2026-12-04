@@ -19,6 +19,10 @@ export async function register(): Promise<void> {
   const { startUsageReviewWorker } = await import("./server/usage-review-worker-runtime");
   startUsageReviewWorker();
 
+  // 需求主题每日收集（ADR-054）。缺密钥只记跳过，不碰个人账号。
+  const { startDemandCollectWorker } = await import("./server/demand-collect-worker-runtime");
+  startDemandCollectWorker();
+
   // 未打分外库资产的自动评分（ADR-049）。不要求 RAGFlow；
   // 实践结算与人工复核仍只走原来的接口。
   const { startLifecycleWorker } = await import("./server/lifecycle-worker-runtime");

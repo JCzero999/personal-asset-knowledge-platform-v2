@@ -6,7 +6,7 @@
 
 原产品轨道处于 **Phase 6（图谱 2D 聚焦 + 3D 星河的默认入口、Worker、抽稀与自适应降档已落地）**：资产 / 工作流主链路、RAGFlow 内容链路、内容检索页、对象详情页、管理后台与知识图谱均已可用，Logto 真实登录已端到端验证。该轨道的阶段记录见 [docs/02_PHASES.md](docs/02_PHASES.md)。
 
-> **增强轨道**（2026-12-04，阶段 0–5 已合入）以根目录 [plan.md](plan.md)、[goal.md](goal.md) 与 [docs/03_DECISIONS.md](docs/03_DECISIONS.md) 的 ADR-048 为准。阶段 5 的清理与验收见 ADR-053。上面的「Phase 6」不是增强计划里的阶段 4。质量门的最新计数见 [docs/REGRESSION_CHECKLIST.md](docs/REGRESSION_CHECKLIST.md) 文末，不以下文 2026-11-13 的数字为当前结果。需要真实 RAGFlow、LightRAG、Logto 或浏览器点选图谱的回归项仍未勾，不是已知失败。没有阶段 6。
+> **增强轨道**（2026-12-04，阶段 0–5 已合入）以根目录 [plan.md](plan.md)、[goal.md](goal.md) 与 [docs/03_DECISIONS.md](docs/03_DECISIONS.md) 的 ADR-048 为准。阶段 5 的清理与验收见 ADR-053。上面的「Phase 6」不是增强计划里的阶段 4。质量门的最新计数见 [docs/REGRESSION_CHECKLIST.md](docs/REGRESSION_CHECKLIST.md) 文末，不以下文 2026-11-13 的数字为当前结果。需要真实 RAGFlow、LightRAG、Logto 或浏览器点选图谱的回归项仍未勾，不是已知失败。没有阶段 6。阶段 5 之后的完整计划见 [docs/20_FOLLOWUP_BLUEPRINT.md](docs/20_FOLLOWUP_BLUEPRINT.md)。
 
 > **第一次使用？** 直接看 [docs/09_USER_GUIDE.md](docs/09_USER_GUIDE.md)（新手使用手册，不需要懂代码）。
 
@@ -146,11 +146,14 @@ agents/                    CrewAI 文档进度 Agent（非业务应用；写入�
 | [docs/08_RUN_LOG.md](docs/08_RUN_LOG.md) | 真实登录联调与验收的操作实录 |
 | [docs/09_USER_GUIDE.md](docs/09_USER_GUIDE.md) | 新手使用手册（面向使用者） |
 | [docs/16_GRAPH_DESIGN.md](docs/16_GRAPH_DESIGN.md) | 知识图谱设计稿（2D 聚焦 + 3D 银河） |
-| [docs/17_CBM_GALAXY_TECH.md](docs/17_CBM_GALAXY_TECH.md) | 3D 银河的技术实现说明 |
+| [docs/archive/17_CBM_GALAXY_TECH.md](docs/archive/17_CBM_GALAXY_TECH.md) | 3D 银河的技术实现说明（已归档，不是当前规格） |
+| [docs/20_FOLLOWUP_BLUEPRINT.md](docs/20_FOLLOWUP_BLUEPRINT.md) | 阶段 5 之后的完整后续计划 |
+| [HANDOFF_PROMPT.md](HANDOFF_PROMPT.md) | 给本地工具原样复制的开工提示 |
+| [INDEX.md](INDEX.md) | 全部文档的路径、状态和用途 |
 
 ## 开发约束
 
-1. 改动前先读 [AI_CONTINUE_DEV_GUIDE.md](AI_CONTINUE_DEV_GUIDE.md)、[docs/00_SCOPE.md](docs/00_SCOPE.md)、[docs/03_DECISIONS.md](docs/03_DECISIONS.md)；改接口前读 [docs/06_API.md](docs/06_API.md)。
+1. 改动前先读 [AGENTS.md](AGENTS.md)、[plan.md](plan.md)、[HANDOFF_PROMPT.md](HANDOFF_PROMPT.md)、[docs/20_FOLLOWUP_BLUEPRINT.md](docs/20_FOLLOWUP_BLUEPRINT.md) 与 [docs/03_DECISIONS.md](docs/03_DECISIONS.md)；改接口前读 [docs/06_API.md](docs/06_API.md)。旧接手指南已移到 [docs/archive/AI_CONTINUE_DEV_GUIDE.md](docs/archive/AI_CONTINUE_DEV_GUIDE.md)，不要再把它当当前依据。
 2. 每次有意义的工作后更新 [docs/02_PHASES.md](docs/02_PHASES.md) 与 [docs/05_CHANGELOG.md](docs/05_CHANGELOG.md)。
 3. 方向变化必须新增 ADR，不得直接推翻已采纳决策。
 4. 文档与代码不一致时以代码为准，并回头修正文档；未实测的集成细节标注「待实测」，不得编造端口、地址或凭据。

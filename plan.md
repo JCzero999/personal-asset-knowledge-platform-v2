@@ -67,11 +67,55 @@
 ## 阶段 5：清理与验收
 
 - [x] 删除旧技术层残留——删掉 `agents/backups/` 里 2026-10-27 的五份过期快照（内容仍写「所处阶段：Phase 0」）。更正仍把适配器或服务说成「占位 / 只有三个动作」的注释和说明。兼容重新导出、模块 `index.ts`、`src/core/index.ts`、CrewAI 工具与验收脚本都留着，原因见 ADR-053
-- [x] 文档只保留当前可信状态——`plan.md`、`AGENTS.md`、`docs/02_PHASES.md` 的增强轨道指针、`README.md` 与 `docs/01_ARCHITECTURE.md` 的当前计数 / 指针，与阶段 0–4 已合入状态对齐。已有 ADR 只追加指针。`00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 与 Phase 0–6 历史记录未改写
+- [x] 文档只保留当前可信状态——`plan.md`、`AGENTS.md`、`docs/02_PHASES.md` 的增强轨道指针、`README.md` 与 `docs/01_ARCHITECTURE.md` 的当前计数 / 指针，与阶段 0–4 已合入状态对齐。已有 ADR 只追加指针。`00_SCOPE.md`、`docs/archive/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 与 Phase 0–6 历史记录未改写
 - [x] 按验收标准 + `docs/REGRESSION_CHECKLIST.md` 逐条核对——单测与质量门能证明的已勾。需要真实 RAGFlow、LightRAG、Logto 登录跳转或真实浏览器点选图谱的条目保持未勾，并写明未接真实服务，不是已知失败
 - [x] 质量门最终全绿——typecheck、lint、Vitest（`--maxWorkers=2`）、`check:theme`、`check:contrast`、`npm run build` 的命令与结果见回归清单「阶段 5」。没有升级 Next.js
 
 计划到此为止。没有阶段 6。
+
+阶段 5 之后的后续工作不是阶段 6。完整约定见 [docs/20_FOLLOWUP_BLUEPRINT.md](docs/20_FOLLOWUP_BLUEPRINT.md)，可复制的开工提示见 [HANDOFF_PROMPT.md](HANDOFF_PROMPT.md)。上面阶段 0–5 的正文不改。
+
+## 后续工作
+
+> 只在这一节更新阶段 5 之后的进度。不要重写上面的阶段 0–5。本地工具先读 [HANDOFF_PROMPT.md](HANDOFF_PROMPT.md)，再按 [docs/20_FOLLOWUP_BLUEPRINT.md](docs/20_FOLLOWUP_BLUEPRINT.md) 做，不要自行加功能。
+
+### 已完成
+
+- [x] 写明完整后续蓝图：`docs/20_FOLLOWUP_BLUEPRINT.md`。语音里说定的目标、原则、渠道、流水线、闲鱼、收入看板、销售反馈、自循环和首页，都在这一份里。
+- [x] 根目录 `HANDOFF_PROMPT.md` 可原样复制给 Claude、T3 Code、OpenMouseBot。
+- [x] 需求主题的最小记录框架：只存题目和来源说明，不存评论者；待审核可以点通过或拒绝；每天 04:10 之后从抖音开放平台热点词和 X 官方近期搜索收一次。没配密钥就跳过，手工补录和审核仍可用。入口在「系统 → 需求主题」，不改首页左侧四项和右侧三张卡。见 ADR-054。
+
+### 人怎么用
+
+1. 用管理员账号登录。
+2. 左侧点「系统」，再点「需求主题」（地址 `/admin/demand-topics`）。
+3. 在「自己补一条」里写题目，点「放入待审核」。不要写评论者的名字或账号。
+4. 待审核那一行点「通过」或「拒绝」。没点之前，不当成确定的需求，也不会进知识库，也不会打分。
+5. 若要自动收集：在本机 `.env.local` 填写抖音开放平台的应用密钥，和/或 X 的访问令牌与搜索词。这不是个人登录密码。不填也可以，每天的任务会记下「跳过」。
+
+### 关键决定
+
+- 这一轮只接抖音官方热点词和 X 官方近期搜索。快手、小红书、B 站、混帝网没有合规入口，先不收。小暴通不做。
+- 不新开权限。查看用现有的「查看运行时信息」，补录、审核、立即收集用现有的「修改系统设置」。
+- 不改个人资产打分，不把题目写成资产。
+
+### 还没做
+
+按蓝图和 `HANDOFF_PROMPT.md` 的顺序，不要颠倒：
+
+1. 结果驱动的处理流水线（需求信号进入，产出真正有用的新知识包，并打上生成内容标记）。
+2. 闲鱼通过官方管家工具自动上架和发货。
+3. 收支看板（这一期只记闲鱼每日收入）。
+4. 增加销售反馈评分维度。
+
+首页入口仍然先不加。能力落地之后再考虑。
+
+### 本地工具怎么接
+
+1. 复制 `HANDOFF_PROMPT.md` 全文作为第一条指令。
+2. 打开 `docs/20_FOLLOWUP_BLUEPRINT.md`，只做里面写了的事。
+3. 从上面「还没做」的第 1 步继续。不要重做阶段 0–5，不要改首页。
+4. 进度只改本节约定；变更写入 `docs/05_CHANGELOG.md`；新决定写入 `docs/03_DECISIONS.md`；反复遇到的坑写入 `solutions.md`。
 
 ## 变更记录
 
@@ -83,3 +127,4 @@
 - 2026-12-04（阶段 3）：抽出 `src/core/`，四个业务的服务实现进入 `src/modules`。未开始阶段 4。未升级 Next.js。
 - 2026-12-04（阶段 4）：评分失败可见，Agent 用 `get_lifecycle_status` 只读。未自动重排失败任务，未开始阶段 5，未升级 Next.js。
 - 2026-12-04（阶段 5）：清理无引用残留，文档与阶段 0–4 对齐。未改评分、实践结算、知识包与 agent-tools 契约，未删阶段 3 兼容导出，未升级 Next.js。没有阶段 6。真实服务验收项仍未勾。
+- 2026-12-04（后续工作，不是阶段 6）：写入蓝图、交接提示和需求主题最小记录框架。详见上面「后续工作」。未改阶段 0–5 正文。

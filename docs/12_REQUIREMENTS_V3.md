@@ -311,7 +311,7 @@
 
 ### 参考实现
 
-调研结论见 [14_REFERENCE_RESEARCH.md](14_REFERENCE_RESEARCH.md)：UI 借鉴 shadcn 的布局与表格质感，**不引入 Tailwind**。CASL 已由 **ADR-019 第 11 条否决**（13 权限 × 4 角色是二维常量表，`permissions.includes(key)` 足够），本文按该结论执行。
+调研结论见 [14_REFERENCE_RESEARCH.md](archive/14_REFERENCE_RESEARCH.md)：UI 借鉴 shadcn 的布局与表格质感，**不引入 Tailwind**。CASL 已由 **ADR-019 第 11 条否决**（13 权限 × 4 角色是二维常量表，`permissions.includes(key)` 足够），本文按该结论执行。
 
 ### 验收标准
 

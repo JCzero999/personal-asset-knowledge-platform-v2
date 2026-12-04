@@ -3,14 +3,16 @@ import { clearModulesForTests, registerModule } from "@/core/modules/registry";
 import { adminManifest } from "@/modules/admin/manifest";
 import { assetManifest } from "@/modules/asset/manifest";
 import { contentManifest } from "@/modules/content/manifest";
+import { demandManifest } from "@/modules/demand/manifest";
 import { graphManifest } from "@/modules/graph/manifest";
 
-/** 阶段 3 的四个模块。顺序按计划书写，不是运行时依赖拓扑。 */
+/** 阶段 3 的四个模块，加上阶段 5 之后的需求主题。顺序不是运行时依赖。 */
 export const PLATFORM_MODULES = [
   contentManifest,
   assetManifest,
   graphManifest,
   adminManifest,
+  demandManifest,
 ] as const;
 
 let registered = false;
