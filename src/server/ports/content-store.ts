@@ -9,8 +9,8 @@ import type { ObjectType } from "../../domain/objects";
 /**
  * 内容引用存储端口。
  *
- * 只负责业务侧的映射与 outbox 落库；真正调用 RAGFlow 的代码属于
- * `server/adapters/ragflow`（本轮为占位目录）。
+ * 只负责业务侧的映射与 outbox 落库；真正调用 RAGFlow 的代码在
+ * `server/adapters/ragflow`。
  */
 
 export interface UpsertContentRefInput {

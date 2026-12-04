@@ -945,3 +945,12 @@
 - **降级**：新增 `tests/server/bridge-degradation.test.ts`，钉住 RAGFlow / LightRAG / Logto 未配置或主动失败时的错误码，以及同步 / 导入 worker 在缺 RAGFlow 时不启动。未接真实服务。
 - **不做**：不自动实践，不自动通过 `needs_review`，不改 75 / 60，不升级 Next.js，不开始阶段 5。
 - **质量门**：见回归清单「阶段 4」表。改了 Worker 启动条件的判断函数（行为与原来相同）并改了工作台页面的数据读取，已跑 `npm run build`。
+
+## 2026-12-04（阶段 5：清理残留并按当前状态验收）
+
+- **决策**：新增 **ADR-053**。不改写 ADR-048～ADR-052 的决策正文，只追加状态指针。不改写 `00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md`，也不改写 `02_PHASES.md` 里的 Phase 0–6 记录。`goal.md` 没有方向变化，未改。
+- **删除**：`agents/backups/` 中 2026-10-27 的五份过期快照（正文仍写「所处阶段：Phase 0」）。备份目录会在下次写入前重新创建。
+- **注释**：RAGFlow 客户端与 `src/server/adapters/ragflow/README.md` 改为与现有方法一致。`content-store` / `object-repository` 端口注释不再把适配器或服务说成占位。`src/server/services/README.md` 写明哪些文件是重新导出、哪些实现仍留在原处。
+- **文档指针**：`plan.md`、`AGENTS.md`、`docs/02_PHASES.md` 的增强轨道一句、`README.md` 的当前计数与 `docs/01_ARCHITECTURE.md` 的一段指针，与阶段 0–5 已合入状态对齐。总览表不再写「阶段 4 未开始」。
+- **不做**：不删阶段 3 兼容重新导出，不改评分、实践结算、知识包与 agent-tools，不升级 Next.js，不开始阶段 6。
+- **质量门**：见回归清单「阶段 5」表。`npm run build` 第一次被 `SecurityFatalError` 拦住（退出码 1），重试同一命令退出码 0。
