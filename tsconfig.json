@@ -44,7 +44,23 @@
     ".next-v21/types/**/*.ts",
     ".next-v21/dev/types/**/*.ts",
     ".next-v21b2/types/**/*.ts",
-    ".next-v21b2/dev/types/**/*.ts"
+    ".next-v21b2/dev/types/**/*.ts",
+    ".next-galaxy/types/**/*.ts",
+    ".next-galaxy/dev/types/**/*.ts",
+    ".next-import-ui/types/**/*.ts",
+    ".next-import-ui/dev/types/**/*.ts",
+    ".next-import-be/types/**/*.ts",
+    ".next-import-be/dev/types/**/*.ts",
+    ".next/import-check/types/**/*.ts",
+    ".next/import-check/dev/types/**/*.ts",
+    ".next-galaxy-check/types/**/*.ts",
+    ".next-galaxy-check/dev/types/**/*.ts",
+    ".next-import-extract/types/**/*.ts",
+    ".next-import-extract/dev/types/**/*.ts",
+    ".next-labels-check/types/**/*.ts",
+    ".next-labels-check/dev/types/**/*.ts",
+    ".next-verify-tabs/types/**/*.ts",
+    ".next-verify-tabs/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

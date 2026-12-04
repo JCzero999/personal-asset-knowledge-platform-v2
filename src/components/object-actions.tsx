@@ -612,7 +612,9 @@ export function ObjectActions({
       {dialogMode && (
         <dialog
           ref={dialogRef}
-          className={`dialog${dialogMode === "delete" ? " dialog-sm" : ""}`}
+          className={`dialog${dialogMode === "edit" ? " dialog-edit" : ""}${
+            dialogMode === "delete" ? " dialog-sm" : ""
+          }`}
           aria-labelledby={headingId}
           onClose={closeDialog}
           onClick={(event) => {
