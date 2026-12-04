@@ -83,6 +83,8 @@ export interface WorkspaceGalaxyProps {
   /** 服务端渲染好的详情内容，只在详情卡打开时传入。 */
   readonly detail: ReactNode;
   readonly createAction: ReactNode;
+  /** 评分与知识包。筛选卡收起时也要能点，所以不放进展开后的正文。 */
+  readonly lifecycleAction?: ReactNode;
 }
 
 export function WorkspaceGalaxy({
@@ -98,6 +100,7 @@ export function WorkspaceGalaxy({
   detailId,
   detail,
   createAction,
+  lifecycleAction = null,
 }: WorkspaceGalaxyProps) {
   const router = useRouter();
   // 选中只记「用户点过的那一个」；地址里带 id 时以地址为准，收起卡片自然回到上次点击。
@@ -317,6 +320,7 @@ export function WorkspaceGalaxy({
             <p className="galaxy-card-counts">
               {objects.length} 颗星 · 作品 {works} · 资产 {assets}
             </p>
+            {lifecycleAction ? <div className="galaxy-lifecycle">{lifecycleAction}</div> : null}
           </div>
           <button
             className="galaxy-card-toggle"

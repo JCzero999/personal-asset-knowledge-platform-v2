@@ -263,6 +263,8 @@
 | POST | `/api/objects/{id}/extract` | AI 从草稿作品提炼资产（产物落外库） | 201 |
 | POST | `/api/objects/{id}/practice` | 标记「已实践」，同事务沉淀内库资产 | 200 |
 | POST | `/api/objects/{id}/score` | 外库资产六维打分，按分数决定去向 | 200 |
+| POST | `/api/lifecycle/score` | 入队并评分当前用户的未打分外库资产（最多 5 条，需 `object:write`） | 200 |
+| GET | `/api/export/knowledge-pack` | 只读导出高价值内库知识包（Markdown + 元数据，需 `object:export`） | 200 |
 | POST | `/api/objects/{id}/review` | 人工复核待复核资产（通过 / 拒绝） | 200 |
 | POST | `/api/objects/{id}/value-assess` | 内库资产重做 5 维价值评估 | 200 |
 | POST | `/api/objects/{id}/use` | 记录一次有效调用（停留 / 打开原文 / 复制 / 引用） | 200 |
@@ -316,13 +318,14 @@
 | GET | `/api/logto/sign-in-callback` | 登录回调（浏览器） | 307 |
 | GET | `/api/logto/sign-out` | 退出并清会话（浏览器） | 307 |
 
-合计 **63 条**「方法 × 路径」接口：**60 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **53 个导出 JSON 接口的 `route.ts` 文件**上。63 与 53 的差额来自 9 个挂了多个方法的文件（多出 10 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）、`/api/settings/import`（GET + PUT）、`/api/import/jobs`（GET + POST）。
+合计 **65 条**「方法 × 路径」接口：**62 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **55 个导出 JSON 接口的 `route.ts` 文件**上。65 与 55 的差额来自 9 个挂了多个方法的文件（多出 10 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）、`/api/settings/import`（GET + PUT）、`/api/import/jobs`（GET + POST）。
 
-另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 63 条能力数，也不在 53 个文件里。仓库里 `src/app/api` 下共 **55 个 `route.ts`**（53 + 这 2 个）。
+另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 65 条能力数，也不在 55 个文件里。仓库里 `src/app/api` 下共 **57 个 `route.ts`**（55 + 这 2 个）。
 
 > 2026-11-14 按代码逐条重核：上一版写的「47 条 / 39 个文件」比实际少 6 条，表格行数当时已含这 6 条但汇总数字没改。以后以「表格行数 − 2 条 308 行 = 能力数」与 `route.ts` 实际导出为准。
 >
 > 2026-11-15（ADR-041）：新增 `POST /api/import/extract`（12.10），62 → 63 条、52 → 53 个 JSON 文件、54 → 55 个 `route.ts`。该文件只有一个 POST 方法，不改变「9 个多方法文件」那条差额。
+> 2026-12-04（ADR-049）：新增 `POST /api/lifecycle/score` 与 `GET /api/export/knowledge-pack`，63 → 65 条、53 → 55 个 JSON 文件、55 → 57 个 `route.ts`。两个文件都只有一个方法，不改变「9 个多方法文件」那条差额。
 
 权限：除 `/api/health` 与 `/api/logto/*` 外，每个接口都先过 `requirePermission()`，所需权限键写在各行说明里，矩阵见 7.4；`/api/graph/*` 在 LightRAG 不可用时返回 500。
 
@@ -1007,6 +1010,51 @@ curl -s -D headers.txt -o downloaded.bin \
 | 404 `NOT_FOUND` | 对象不存在 / 已删除 / 不属于当前用户 |
 | 409 `CONFLICT` | 不是资产；资产已在**内库**（要重评用 4.17） |
 | 500 `INTERNAL` | 未绑定大模型、模型调用失败、返回内容无法解析或分数越界 |
+
+---
+
+### 4.15.1 `POST /api/lifecycle/score`
+
+把当前用户名下「外库、未打分、未归档」的资产放进 `lifecycle_jobs`，并立刻用 **4.15 的同一套打分** 处理最多 5 条。其余留在队列，由进程内 worker 继续（每轮 1 条；`LIFECYCLE_SCORE_ENABLED=false` 只关后台，不关这个接口）。
+
+**权限**：`object:write`。空 body 即可。
+
+**不做的事**：不把作品标成已实践，不通过或拒绝 `needs_review`，不改六维权重和 75 / 60 阈值。模型连续失败 3 次后该条停在 `failed`；再调本接口会把当前用户的失败任务放回队列。
+
+**响应**：`200`
+
+```json
+{
+  "enqueued": 2,
+  "requeued": 0,
+  "processed": 2,
+  "scored": 2,
+  "skipped": 0,
+  "failed": 0,
+  "remaining": 0,
+  "outcomes": { "auto_pass": 1, "needs_review": 1, "low_value": 0 }
+}
+```
+
+`outcomes` 只统计本轮新打完的三条去向，口径与 4.15 相同。
+
+---
+
+### 4.15.2 `GET /api/export/knowledge-pack`
+
+只读导出当前用户的高价值内库资产，做成一份 Markdown。文件里有一块 JSON 元数据（`kind = "knowledge-pack"`，`readonly: true`，`billing: false`）。不写对象、内容、图谱或队列。
+
+**权限**：`object:export`。
+
+**查询参数**：
+
+| 参数 | 说明 |
+|------|------|
+| `minLevel` | `S` / `A` / `B` / `C`，默认 `A`（含 S）。其他值 → 400 |
+| `graphLabel` | 可选。有值，或环境里配置了 `LIGHTRAG_BASE_URL` 时，额外取该中心的 LightRAG 邻域。失败不让整包失败，元数据记 `lightrag.status = "unavailable"` |
+| `graph` | `local` 时不请求 LightRAG，只保留库内「资产 → 来源作品」子图 |
+
+正文用资产上已有的快照，没有快照再用描述，不回 RAGFlow 取原文。单包最多 200 条。不返回图谱节点的 `file_path`。响应是 JSON：`{ filename, markdown, metadata }`，由页面触发下载。不计费、不上架。
 
 ---
 

@@ -911,3 +911,11 @@
 - **新增文件**：`skills/ai-native-philosophy/SKILL.md`（V7.1 原文）、根目录 `goal.md`、`plan.md`、`docs/REGRESSION_CHECKLIST.md`。更新 `AGENTS.md`（保留 Next.js 规则块）。
 - **阶段**：阶段 0 文档与回归清单落地。阶段 1（内容生命周期最小自动化 + monetize-export）未开始，须用户确认阶段 0 完成后再进入。未改 `src/`。
 - **质量门**（均退出码 0，明细见回归清单「阶段 0 记录」）：`tsc --noEmit`；`eslint .` 0 error / 16 条既有 warning；`vitest run --maxWorkers=2` 80 文件（77 通过 / 3 跳过）、1,093 条（1,088 通过 / 5 跳过）；`check:theme`；`check:contrast` 每套 41/41。未跑 `npm run build`。
+
+## 2026-12-04（阶段 1：未打分资产自动评分 + 只读知识包）
+
+- **决策**：新增 **ADR-049**。不改 ADR-001～ADR-048 的已实施行为，不改写 `00_SCOPE.md` / `01_ARCHITECTURE.md`。
+- **生命周期**：新增 `lifecycle_jobs`（迁移 `0018`）。认领与退避沿用 `sync_jobs` 的做法，但不往内容同步队列加动作。只对未打分外库资产调用现有 `scoreExternalAsset`。后台每轮 1 条；`POST /api/lifecycle/score` 一轮最多 5 条。不自动实践，不自动复核。
+- **知识包**：`GET /api/export/knowledge-pack` 只读导出等级不低于 A 的内库资产（Markdown 内嵌元数据）。库内子图是资产到来源作品的关系。LightRAG 失败不影响导出。不计费、不上架。
+- **入口**：工作台（星系与列表）和「系统状态」增加「评分未打分」「导出知识包」。
+- **质量门**：见回归清单「阶段 1」表。新增路由，已跑 `npm run build`。

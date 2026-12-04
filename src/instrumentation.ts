@@ -16,6 +16,11 @@ export async function register(): Promise<void> {
   const { startUsageReviewWorker } = await import("./server/usage-review-worker-runtime");
   startUsageReviewWorker();
 
+  // 未打分外库资产的自动评分（ADR-049）。不要求 RAGFlow；
+  // 实践结算与人工复核仍只走原来的接口。
+  const { startLifecycleWorker } = await import("./server/lifecycle-worker-runtime");
+  startLifecycleWorker();
+
   // 授权自检（ADR-019）：目录漂移时大声失败，而不是带着判定空洞运行。
   try {
     const { getDb } = await import("./server/db/client");

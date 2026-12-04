@@ -34,6 +34,7 @@ import { NavRail } from "./nav-rail";
 import { ObjectDetail } from "./object-detail";
 import { ObjectFilters } from "./object-filters";
 import { PreviewProvider } from "./preview-provider";
+import { LifecycleActions } from "./lifecycle-actions";
 import { RecordList } from "./record-list";
 import { WorkspaceGalaxy } from "./workspace-galaxy";
 
@@ -523,6 +524,13 @@ export function WorkspaceView({
               </Link>
             </div>
           }
+          lifecycleAction={
+            <LifecycleActions
+              variant="stack"
+              canScore={hasPermission(session, "object:write")}
+              canExport={hasPermission(session, "object:export")}
+            />
+          }
         />
       ) : (
         <>
@@ -541,6 +549,10 @@ export function WorkspaceView({
               批量导入
             </Link>
             <CreateObjectButton label="新建" vocabulary={vocabulary} canManageVocabulary={hasPermission(session, "vocabulary:category:write")} />
+            <LifecycleActions
+              canScore={hasPermission(session, "object:write")}
+              canExport={hasPermission(session, "object:export")}
+            />
           </div>
         </header>
 
