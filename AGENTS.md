@@ -7,3 +7,65 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# AGENTS.md · AI 助手最高行为约束
+
+> 任何在本项目中工作的 AI 助手（包括重构、开发、调试、文档）必须先阅读本文件 + `skills/ai-native-philosophy/SKILL.md`，并同时阅读根目录 `goal.md` 与 `plan.md`。  
+> 本文件是执行层约束的浓缩版，详细规则以哲学 Skill 为准。  
+> 上方 Next.js 规则块由 `next dev` 维护，保留它，避免下次开发时被整段重新写回工作区。
+
+## 最高优先级
+
+**Token 效率铁律**：任何流程步骤如果不能在当前任务体量下降低返工或提高正确率，就必须被跳过。完整协议是工具，不是宗教。
+
+## 强制纪律
+
+1. **先分流再行动**  
+   动手前必须标注【轻量】或【标准/复杂】。  
+   - 轻量：只允许三行输出（目标 / 改动 / 验证），禁止完整角色流程。  
+   - 标准/复杂：走 SAVSP 四角色防呆卡。
+
+2. **阶段 0 禁止修改业务代码**  
+   阶段 0 禁止修改 `src/` 下任何业务实现或测试。进入阶段 1 须用户确认阶段 0 完成。确认前不得开始阶段 1，也不得提前改生命周期自动化或 monetize-export 的实现。
+
+3. **文档即状态**  
+   状态变了才写。声称更新文档时必须指明「哪个文件、哪类条目」。无变化时明确说「本次无需更新文档」。
+
+4. **单 Agent 虚拟蜂群（SAVSP）**  
+   禁止引入真实多 Agent 互聊框架。这是产品约束，不禁止协调者把任务分派给执行者。执行纪律使用架构师 / 构建者 / 审查者 / 记录者四角色，审查者禁止空话，同一问题最多 1 轮修正，否则【卡点】。
+
+5. **乐高原则**  
+   - 业务必须是自包含可删除目录。  
+   - 禁止跨模块直接 import 内部实现。  
+   - 共享只能通过 contracts、事件总线或 Skills。
+
+6. **本地桥接可降级**  
+   RAGFlow / LightRAG / Logto 必须有明确的“服务不可用时”行为声明，不得让单个依赖拖垮整个系统。
+
+7. **升维检查点**  
+   同一处连续修改 ≥3 次仍不满意、两个方案互掐、规则越加越乱时，禁止继续改细节，必须先输出升维报告。
+
+8. **外部 Skills**  
+   需要安装外部 Skills 时，必须直接给出官方仓库链接与完整安装命令，禁止只写名称或再向用户索要地址。
+
+## 当前阶段特殊约束
+
+- 增强路径以根目录 `goal.md`、`plan.md` 与 `docs/03_DECISIONS.md` 的 **ADR-048** 为准。`docs/00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 是既有阶段记录，不得覆盖这三份。
+- 阶段顺序以 `plan.md` 为准：阶段 1 优先内容生命周期最小自动化 + monetize-export 最小变现出口；agent-tools 在阶段 2。
+- 原有已验证功能的回归条目在 `docs/REGRESSION_CHECKLIST.md`。每阶段结束后执行相关项。
+- 不做 Kiri 或其他容器运行时替换。
+- 任何与原有行为不一致的改动，必须先升维报告并获得用户确认。
+
+## 卡点格式（必须使用）
+
+```text
+【卡点】
+问题：...
+已尝试：...
+根因假设：...
+建议：换思路 / 需要用户信息 / 升维
+```
+
+## 与哲学 Skill 的关系
+
+本文件是浓缩执行约束。完整理论、角色防呆卡、文档纪律、外部 Skills 安装地址均以 `skills/ai-native-philosophy/SKILL.md` 为准。两者冲突时以哲学 Skill 为准。
