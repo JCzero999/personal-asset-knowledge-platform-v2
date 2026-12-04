@@ -1,31 +1,6 @@
-import type { AiStatus } from "@/domain/objects";
-
 /**
- * `POST /api/lifecycle/score` 的响应。放在 lib 里，页面不必引用服务端模块。
+ * 兼容旧路径（ADR-051）。实现在模块 logic 里，这里只重新导出。
+ * 路由、测试、导入编排与 agent-tools 继续从这里引用，对外行为不变。
+ * 其它业务模块不要引用本文件绕过 `src/shared/contracts`。
  */
-
-export interface LifecycleScoreOutcomeCounts {
-  auto_pass: number;
-  needs_review: number;
-  low_value: number;
-}
-
-export interface LifecycleScorePassResult {
-  enqueued: number;
-  requeued: number;
-  processed: number;
-  scored: number;
-  skipped: number;
-  failed: number;
-  remaining: number;
-  outcomes: LifecycleScoreOutcomeCounts;
-}
-
-export interface LifecycleScoreStep {
-  claimed: boolean;
-  jobId: string | null;
-  objectId: string | null;
-  outcome: "idle" | "scored" | "skipped" | "failed";
-  aiStatus: AiStatus | null;
-  error: string | null;
-}
+export * from "@/modules/asset/logic/lifecycle-score";
