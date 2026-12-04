@@ -927,3 +927,12 @@
 - **契约**：新增错误码 `UNKNOWN_TOOL`（400）与 `NOT_AN_ASSET`（422），只有这个入口抛出。他人或已删除的对象仍是 404。入口要 `object:read`，知识包另要 `object:export`。`query_graph` 映射邻域查询，不映射会调用模型的图问答。
 - **不做**：不开始阶段 3，不升级 Next.js，不封装写入、评分或原文下载。
 - **质量门**：见回归清单「阶段 2」表。新增路由，已跑 `npm run build`（第一次被 Next.js 安全提示拦住，重试退出码 0，没有升级）。
+
+## 2026-12-04（阶段 3：零业务 core 与四模块服务边界）
+
+- **决策**：新增 **ADR-051**。不改写 ADR-048 / ADR-049 / ADR-050 的决策正文，只追加状态指针。不改写 `00_SCOPE.md` / `01_ARCHITECTURE.md`。
+- **壳**：新增 `src/core/`（导航组装、路由归属、事件总线、模块注册、Skills 入口、只读工具名收集器）。根布局仍在 `src/app/layout.tsx`。
+- **模块**：content / asset / graph / admin 的服务实现迁入 `src/modules/<id>/logic`。跨模块调用只经 `src/shared/contracts`。旧的 `src/server/services` 与两份 lib 文件改为重新导出，HTTP 路径不变。
+- **未搬**：页面、图谱 Worker、导入编排、适配器、对象仓储与内容仓储、词表、用户、审计、大模型设置。原因见 ADR-051。
+- **不做**：不开始阶段 4，不升级 Next.js，不改评分、实践结算、阶段 1 队列与知识包、阶段 2 工具契约。
+- **质量门**：见回归清单「阶段 3」表。`npm run build` 第一次被 Next.js 安全提示拦住，重试退出码 0，没有升级。

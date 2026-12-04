@@ -2703,9 +2703,10 @@ v2.0 把「资产怎么进内库」钉死了，但进库之后是静态的：`us
 | ADR-045 | 稠密作品簇按成员数等比缩小点径，并放大最大簇的包围半径 | 已采纳·已实施（2026-11-15） | `objectClusterRadius = min(104, 12 + 5.2·N^0.45)`（587 成员 → 103.6，改前 `min(64, 12 + 5.2·∛N)` → 55.5）；新增 `clusterNodeScale(N) = N < 24 ? 1 : max(0.7, (24/N)^0.45)`，布局输出 `nodeScale: Float32Array`，`object-scene` 的实例缩放与拾取半径都乘它；`OBJECT_CLUSTER_NODE_MIN = 0.7` 是实测下限（0.2 → 1px 灰雾、0.4 → 1.95px，0.7 → 4.0px 默认 / 10.9px @2.16×，拾取半径 9–20px）。实测大簇三维最近邻中位 3.38 → 6.31、间距 ÷ 直径 0.11 → 1.02、相邻点相叠 100% → 48%；锥体常量、587/587 朝前、保险丝 0、逐字节确定性全部不变。已知边界：相机按整场包围球取景，默认视图点径受此上限约束，再放大需改 `SceneCamera` 内容取景（未做） |
 | ADR-046 | 首页入口卡与搜索框统一为左栏同款透明玻璃；批量导入页只留上传，宽度随窗口自适应 | 已采纳·已实施（2026-11-15） | 首页 `.galaxy-flow-card` 删掉 `@supports` 里的 `backdrop-filter: blur(16px) saturate(130%)`，与 `.galaxy-rail-item` 完全同款（`--cosmic-glass` + 1px `--cosmic-hairline` + `--r-lg` + `--cosmic-inset` + 悬停 `--cosmic-hover`）；`.galaxy-search` 由 `--cosmic-glass-solid`（0.82）换成 `--cosmic-glass`（0.46），静止态只留 `--cosmic-inset`，悬停换 `--cosmic-hover`，聚焦环不变。批量导入分区去掉右侧整列（作业标签 + 作业详情 + 提炼这批 + 汇总 + 逐条进度），只留目录 + 选择文件 + 导入选项；作业状态、提炼进度与失败计数只在批量提炼分区读；`.import-grid` / `.import-col` 换成 `.import-form`（`repeat(auto-fit, minmax(min(100%, 420px), 1fr))`），导入页左内边距由 `--sp-12` 收到 `--sp-6`、上限 1480，目录随之外移。`ImportJobView` 组件删除，`ImportStateNote` / `jobTones` / `ImportPhase` 移到 `import-shared.tsx`。用户口径：「首页我圈出来的这几个卡片也改成透明的，效果和左侧的四个卡片效果一样……这个批量导入的详情页不需要提炼相关的内容……把左侧的目录稍微往左拉一下，然后去掉提炼的那个我框选的区域……宽度做成自适应的那种」 |
 | ADR-047 | 批量提炼从「黑盒按钮」改成四步可解释流程：显式提炼会打开自动提炼，停下带原因与下一步，逐条进度按需展开 | 已采纳·已实施（2026-11-15） | `queueExtractBatch` 在 CAS 里同时写 `auto_extract = 1` 并清空上一批 `stopReason / stopCode`，`auto_off` 门槛只约束后台自动推进；`summary_json` 新增结构化 `stopCode`（`auto_off` / `per_batch` / `daily` / `no_model`），由 `beginExtract` 停机处写入，前端按 code 生成「为什么停 + 下一步」；批次面板新增 `.import-batch-next`，渲染「继续提炼 N 篇」或「去设置 → 大模型」；作业行加「看逐条 / 收起逐条」，`ExtractItemsPanel` 按需调 `GET /api/import/jobs/{id}`，四档筛选（进行中 / 未提炼 / 失败 / 全部）、最多 200 行、展开时才每 4 秒轮询；顶部加四步说明（入队 → 后台逐篇处理 → 逐篇落地 → 停下与继续）。ADR-046 删掉的常驻详情没有回来。用户口径：「我点击一键提炼这个按钮之外，我的操作太粗糙我不知道具体的处理细节，而且这个界面之后我不知道再怎么操作，像一个黑盒子」 |
-| ADR-048 | 在现有项目基础上采用 AI-Native 增量增强 | 已采纳·已于 2026-12-04 由用户确认锁定 | 不推倒重来，不更换 RAGFlow / LightRAG。阶段 1 优先内容生命周期最小自动化 + monetize-export；agent-tools 在阶段 2。权威文件是根目录 `goal.md`、`plan.md` 与本 ADR。阶段 0 已确认完成。阶段 1 的实现见 ADR-049。阶段 2 的实现见 ADR-050。不改写 `00_SCOPE.md` |
+| ADR-048 | 在现有项目基础上采用 AI-Native 增量增强 | 已采纳·已于 2026-12-04 由用户确认锁定 | 不推倒重来，不更换 RAGFlow / LightRAG。阶段 1 优先内容生命周期最小自动化 + monetize-export；agent-tools 在阶段 2。权威文件是根目录 `goal.md`、`plan.md` 与本 ADR。阶段 0 已确认完成。阶段 1 的实现见 ADR-049。阶段 2 的实现见 ADR-050。阶段 3 的实现见 ADR-051。不改写 `00_SCOPE.md` |
 | ADR-049 | 生命周期评分队列与只读知识包 | 已采纳·已实施（2026-12-04） | 新增 `lifecycle_jobs`，只对未打分外库资产调用现有 `scoreExternalAsset`；不改六维 / 五维 / 实践结算。`GET /api/export/knowledge-pack` 只读导出等级不低于 A 的内库资产与子图（Markdown + 元数据），不计费、不上架 |
-| ADR-050 | 只读 agent-tools | 已采纳·已实施（2026-12-04） | `GET` / `POST /api/agent-tools` 只转发现有只读服务。成功体 `{ tool, data }`。新增错误码 `UNKNOWN_TOOL`、`NOT_AN_ASSET`，旧接口不抛。不改评分、实践结算、阶段 1 队列与知识包行为 |
+| ADR-050 | 只读 agent-tools | 已采纳·已实施（2026-12-04） | `GET` / `POST /api/agent-tools` 只转发现有只读服务。成功体 `{ tool, data }`。新增错误码 `UNKNOWN_TOOL`、`NOT_AN_ASSET`，旧接口不抛。不改评分、实践结算、阶段 1 队列与知识包行为。阶段 3 未改这份契约，见 ADR-051 |
+| ADR-051 | 零业务 core 与四模块服务边界 | 已采纳·已实施（2026-12-04） | 抽出 `src/core/`。content / asset / graph / admin 的服务实现迁入 `src/modules/<id>/logic`，跨模块只经 `src/shared/contracts`。HTTP 路径、评分、实践结算、阶段 1 / 2 契约不变。页面、Worker、导入编排、适配器与仓储仍留原处 |
 
 ## ADR-031：工作台「作品星系」视图（列表之外的第二形态）
 
@@ -3259,7 +3260,7 @@ v2.0 把「资产怎么进内库」钉死了，但进库之后是静态的：`us
 ### 后续动作
 
 - 阶段 0：落地哲学 Skill、`goal.md`、`plan.md`、`AGENTS.md`、本 ADR 与 `docs/REGRESSION_CHECKLIST.md`。阶段 0 已于 2026-12-04 确认，该阶段没有改 `src/`。
-- 阶段 1 的实现见 ADR-049。阶段 2 的实现见 ADR-050。阶段 3 未开始。
+- 阶段 1 的实现见 ADR-049。阶段 2 的实现见 ADR-050。阶段 3 的实现见 ADR-051。
 - 所有后续架构 / 行为变更必须新增 ADR 或更新本文件。
 
 ---
@@ -3299,6 +3300,10 @@ ADR-048 把阶段 1 定为两件事：让内容生命周期少一些人工点击
 - 自动把已发布作品标成已实践：那是行为变更，本阶段明确不做。
 - 导出时回 RAGFlow 取全文或强制连接 LightRAG：会让「可卖的包」依赖当时不在线的服务，也可能把导出做成写路径。
 
+### 状态指针
+
+阶段 3 没有改本 ADR 的队列、打分或知识包写出规则。目录调整见 ADR-051。
+
 ---
 
 ## ADR-050：只读 agent-tools
@@ -3332,6 +3337,44 @@ ADR-048 把阶段 2 定为：核心只读能力通过稳定工具暴露，供新
 - 把图增强问答也包进来：会调用绑定模型，不属于本阶段的只读检索。
 - 让 `get_asset` 对作品也返回 200：那就和读对象接口重复，调用方分不清自己拿到的是不是资产。
 - 在本阶段做写入工具：阶段 2 明确先只读。
+
+### 状态指针
+
+阶段 3 没有改本 ADR 的工具目录、调用体、错误码或权限。目录调整见 ADR-051。
+
+---
+
+## ADR-051：零业务 core 与四模块服务边界
+
+- **状态**：已采纳·已实施（2026-12-04）
+- **日期**：2026-12-04
+- **决策者**：项目所有者（授权只做阶段 3）+ AI 协作
+- **存放**：本文件
+
+### 背景
+
+ADR-048 把阶段 3 定为抽出零业务 core，再按依赖把 content / asset / graph / admin 拆成可删除的模块。现有 Next.js App Router 的页面和 API 已经按路径验证过。服务之间有环：内容要读对象，资产评分要借用图谱的模型 URL，图谱要读对象和词法检索。把这些调用改成事件或异步端口会碰到实践结算和打分的同步事务。
+
+### 决策
+
+1. **壳与业务分开。** 新增 `src/core/`：导航由四个模块清单组装、路由归属表、类型化事件总线、模块注册、Skills 入口、只读工具名收集器。core 不写评分、不调用工具、不派发 HTTP。根布局仍在 `src/app/layout.tsx`，因为 App Router 要求 `<html>` 与 `<body>` 写在那里。启动时 `instrumentation` 只做一次模块登记。
+2. **服务进模块，旧路径留下兼容导出。** content / asset / graph / admin 的服务文件移到 `src/modules/<id>/logic`。`src/server/services` 与 `src/lib/lifecycle-score.ts`、`src/lib/knowledge-pack.ts` 改为重新导出，路由、测试、导入编排和 agent-tools 不用改 URL。同一函数的两处导出名是同一个函数。
+3. **跨模块只走 contracts。** 内容读对象、图谱读对象和词法检索、资产读图谱邻域、资产评分读模型 URL，分别经 `src/shared/contracts` 下的四个文件。模块目录内部不得 import 另一个模块。架构测试会扫 import，并且从 core 与其它模块出发时不穿过 contracts 去跟对方的 logic。
+4. **行为冻结。** 不改任何已有 HTTP 路径、鉴权、请求响应、状态码、六维权重、75 / 60 分档、实践结算、`lifecycle_jobs`、知识包写出规则、agent-tools 目录与错误码。不升级 Next.js。不开始阶段 4。
+5. **这一轮不搬的部分。** 页面与组件仍在 `src/app` 与 `src/components`。图谱布局 Worker 仍在 `src/workers/graph-layout.worker.ts`，因为 3D 舞台用相对文件 URL 加载它，挪开会重复以前的路径错误。导入编排、词表、用户、审计、大模型设置、RAGFlow / LightRAG 适配器、对象仓储与内容仓储仍在 `src/server`。它们被多个模块共用，或处在一条事务里；再拆要改调用方式，这一轮不改。
+
+### 后果
+
+- 删掉某个 `src/modules/<id>/logic` 后，core 和其它模块的源码不直接引用它。contracts 与该模块自己的兼容导出会断，这是允许的共享缝。
+- 导航文案仍是工作台、检索、图谱、系统，管理员才看到「系统」。数据改由清单提供，`src/lib/nav-items.ts` 继续是界面的唯一导入点。
+- 工具收集器只核对清单里的名字和 ADR-050 的目录一致，不代替 `POST /api/agent-tools`。
+- 资产评分与图谱问答辅助仍互相调用，环还在，只是从「直接 import 实现」变成「经过 contracts」。没有拆成可独立启动的进程。
+
+### 替代方案（已排除）
+
+- 把服务调用改成事件总线：实践结算和打分的事务顺序会变。
+- 把页面和图谱 Worker 一起搬进模块：Worker 的相对 URL 曾经因少一层目录而在生产构建失败。
+- 让 core 直接 import 各模块 logic 来组装导航：壳就会带上业务实现。
 
 ---
 

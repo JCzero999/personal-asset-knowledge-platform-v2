@@ -4,6 +4,9 @@ export async function register(): Promise<void> {
     return;
   }
 
+  const { registerPlatform } = await import("./core/register");
+  registerPlatform();
+
   const { startSyncWorker } = await import("./server/sync-worker-runtime");
   startSyncWorker();
 
