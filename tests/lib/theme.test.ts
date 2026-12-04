@@ -15,8 +15,17 @@ import {
 } from "@/lib/theme";
 
 describe("主题枚举", () => {
-  it("四套主题齐全且顺序稳定", () => {
-    expect(THEMES).toEqual(["galaxy", "pine", "sand", "midnight"]);
+  it("八套主题齐全且顺序稳定", () => {
+    expect(THEMES).toEqual([
+      "galaxy",
+      "glass",
+      "pine",
+      "sand",
+      "midnight",
+      "qingci",
+      "amber",
+      "mist",
+    ]);
   });
 
   it("默认主题是深空银河", () => {
@@ -82,6 +91,9 @@ describe("主题元数据", () => {
 
   it("themeMeta 按 id 取，找不到时兜底第一条", () => {
     expect(themeMeta("midnight").name).toBe("午夜蓝");
+    expect(themeMeta("qingci").name).toBe("青磁脉冲");
+    expect(themeMeta("amber").name).toBe("琥珀深渊");
+    expect(themeMeta("mist").name).toBe("雾紫极简");
     // 运行期不该出现，但兜底不能返回 undefined。
     expect(themeMeta("unknown" as never)).toBe(THEME_META[0]);
   });

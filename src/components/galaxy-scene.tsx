@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from "react";
 
-import { GALAXY_CONFIG } from "@/lib/galaxy-config";
+import { galaxyPaletteFor, galaxyPosterFor, GALAXY_CONFIG } from "@/lib/galaxy-config";
+
 import {
   effectivePixelRatio,
   isLowPerformanceDevice,
@@ -11,6 +12,8 @@ import {
   type GalaxyQuality,
 } from "@/lib/galaxy";
 import type { GalaxyRenderer } from "@/lib/galaxy-three";
+import { useThemeId } from "@/lib/use-theme";
+import type { ThemeId } from "@/lib/theme";
 
 /** 画在 `window.__galaxyStats` 上的运行时统计，供验收读数（不渲染成 UI）。 */
 export interface GalaxyRuntimeStats {
@@ -86,13 +89,24 @@ function publishToWindow(stats: GalaxyRuntimeStats) {
  * `posterMode` 只给 `/galaxy/poster` 截图路由用：不渲染静态图、不响应交互，
  * 定格渲染一帧后把 `window.__galaxyPosterReady` 置真。
  */
-export function GalaxyScene({ posterMode = false }: { posterMode?: boolean }) {
+export function GalaxyScene({
+  posterMode = false,
+  theme,
+}: {
+  posterMode?: boolean;
+  /** 截图路由用：显式指定主题，不依赖浏览器里的偏好。 */
+  theme?: ThemeId;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<HTMLDivElement | null>(null);
+  const liveTheme = useThemeId();
+  const themeId = theme ?? liveTheme;
+  const poster = galaxyPosterFor(themeId);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const palette = galaxyPaletteFor(themeId);
     const canvasElement: HTMLCanvasElement = canvas;
 
     // 层级切换只改 `data-mode`，不走 React state：这是纯装饰层，
@@ -210,6 +224,7 @@ export function GalaxyScene({ posterMode = false }: { posterMode?: boolean }) {
           if (disposed) return null;
           const created = module.createGalaxyRenderer({
             canvas: canvasElement,
+            palette,
             quality,
             width: window.innerWidth,
             height: window.innerHeight,
@@ -351,7 +366,7 @@ export function GalaxyScene({ posterMode = false }: { posterMode?: boolean }) {
       renderer?.dispose();
       renderer = null;
     };
-  }, [posterMode]);
+  }, [posterMode, themeId]);
 
   return (
     <div className="galaxy-scene" data-mode="pending" ref={sceneRef} aria-hidden="true">
@@ -359,14 +374,14 @@ export function GalaxyScene({ posterMode = false }: { posterMode?: boolean }) {
         <picture className="galaxy-poster">
           <source
             media={`(max-width: ${GALAXY_CONFIG.mobileBreakpoint - 1}px)`}
-            srcSet={GALAXY_CONFIG.poster.mobile}
+            srcSet={poster.mobile}
           />
           <img
             alt=""
             decoding="async"
             fetchPriority="high"
             height={GALAXY_CONFIG.poster.desktopSize[1]}
-            src={GALAXY_CONFIG.poster.desktop}
+            src={poster.desktop}
             width={GALAXY_CONFIG.poster.desktopSize[0]}
           />
         </picture>

@@ -2,7 +2,7 @@
  * Phase 5 验收脚本：无头 Chrome（CDP）截图与运行时读数（ADR-020）。
  *
  * 用途：
- *   node scripts/phase5-capture.mjs poster      # 生成 public/galaxy 静态图
+ *   node scripts/phase5-capture.mjs poster      # 生成 public/galaxy 八套主题静态图
  *   node scripts/phase5-capture.mjs shots       # 生成 docs/screenshots/phase5-*
  *   node scripts/phase5-capture.mjs probe       # 首页性能/降级读数（JSON）
  *
@@ -282,16 +282,25 @@ async function runFfmpeg(args) {
    poster：用我们自己的场景渲染静态图
    ============================================================ */
 async function poster(browser) {
+  // 每套主题各出一张（ADR-035 / ADR-038）：首页场景按当前主题选图，
+  // 五套扩成八套后新增的三套也必须有底图，否则首页会掉回默认那张。
+  // 只截 POSTER_THEMES 里列的，默认八套全出；调试时可 `POSTER_THEMES=pine`。
+  const themes = (
+    process.env.POSTER_THEMES || "galaxy,glass,pine,sand,midnight,qingci,amber,mist"
+  )
+    .split(",")
+    .map((theme) => theme.trim())
+    .filter(Boolean);
   const cases = [
     {
       name: "desktop",
-      file: path.join(ROOT, "public/galaxy/galaxy-1920x1080.jpg"),
+      size: "1920x1080",
       viewport: { width: 1920, height: 1080, dpr: 1 },
       quality: [4, 6],
     },
     {
       name: "mobile",
-      file: path.join(ROOT, "public/galaxy/galaxy-1170x2532.jpg"),
+      size: "1170x2532",
       viewport: { width: 585, height: 1266, dpr: 2, mobile: true },
       quality: [3, 5],
     },
@@ -299,34 +308,37 @@ async function poster(browser) {
 
   await mkdir(path.join(ROOT, "public/galaxy"), { recursive: true });
 
-  for (const item of cases) {
-    const page = await openPage(browser.cdp);
-    await page.setViewport({ ...item.viewport, dpr: item.viewport.dpr ?? 1 });
-    await page.goto(`${BASE}/galaxy/poster`);
-    const ready = await page.waitFor("window.__galaxyPosterReady === true", 25000);
-    if (!ready) throw new Error(`${item.name}: 场景没有在 25s 内渲染完成`);
-    await sleep(250);
+  for (const theme of themes) {
+    for (const item of cases) {
+      const file = path.join(ROOT, `public/galaxy/${theme}-${item.size}.jpg`);
+      const page = await openPage(browser.cdp);
+      await page.setViewport({ ...item.viewport, dpr: item.viewport.dpr ?? 1 });
+      await page.goto(`${BASE}/galaxy/poster?theme=${theme}`);
+      const ready = await page.waitFor("window.__galaxyPosterReady === true", 25000);
+      if (!ready) throw new Error(`${theme}/${item.name}: 场景没有在 25s 内渲染完成`);
+      await sleep(250);
 
-    const png = path.join(os.tmpdir(), `phase5-poster-${item.name}.png`);
-    await page.screenshot(png);
+      const png = path.join(os.tmpdir(), `phase5-poster-${theme}-${item.name}.png`);
+      await page.screenshot(png);
 
-    let chosen = null;
-    for (const q of item.quality) {
-      await runFfmpeg(["-y", "-i", png, "-q:v", String(q), "-pix_fmt", "yuv420p", item.file]);
-      const info = await stat(item.file);
-      chosen = { q, bytes: info.size };
-      if (info.size <= 400 * 1024) break;
+      let chosen = null;
+      for (const q of item.quality) {
+        await runFfmpeg(["-y", "-i", png, "-q:v", String(q), "-pix_fmt", "yuv420p", file]);
+        const info = await stat(file);
+        chosen = { q, bytes: info.size };
+        if (info.size <= 400 * 1024) break;
+      }
+
+      const info = await stat(file);
+      console.log(
+        `[poster] ${theme}/${item.name}: ${path.relative(ROOT, file)} ${(info.size / 1024).toFixed(0)}KB (q:v ${chosen.q})`,
+      );
+      if (info.size > 400 * 1024) throw new Error(`${theme}/${item.name} 静态图超过 400KB`);
+
+      const stats = await page.evaluate("window.__galaxyStats");
+      console.log(`[poster] ${theme}/${item.name} stats`, JSON.stringify(stats));
+      await page.close();
     }
-
-    const info = await stat(item.file);
-    console.log(
-      `[poster] ${item.name}: ${path.relative(ROOT, item.file)} ${(info.size / 1024).toFixed(0)}KB (q:v ${chosen.q})`,
-    );
-    if (info.size > 400 * 1024) throw new Error(`${item.name} 静态图超过 400KB`);
-
-    const stats = await page.evaluate("window.__galaxyStats");
-    console.log(`[poster] ${item.name} stats`, JSON.stringify(stats));
-    await page.close();
   }
 }
 
@@ -480,21 +492,26 @@ const SHOT_PAGES = [
     desktopOnly: true,
   },
   {
-    slug: "drawer",
+    slug: "rail",
     url: "/?still=1",
     reducedMotion: true,
-    wait: "document.querySelector('.galaxy-handle')",
-    prepare: async (page) => {
-      await page.clickSelector(".galaxy-handle");
-      await sleep(480);
-    },
+    wait: "document.querySelector('.galaxy-rail')",
+    settle: 600,
+    desktopOnly: true,
+  },
+  {
+    slug: "rail-narrow",
+    url: "/?still=1",
+    reducedMotion: true,
+    wait: "document.querySelector('.galaxy-rail')",
+    settle: 600,
     mobileOnly: true,
   },
   {
     slug: "login",
     url: "/",
     base: "UNAUTH",
-    wait: "document.querySelector('.galaxy-enter')",
+    wait: "document.querySelector('.galaxy-workbench')",
     settle: 900,
     desktopOnly: true,
   },
@@ -982,9 +999,9 @@ async function themeCheck(browser) {
   await page.clickSelector(".rail-bottom .theme-switch-trigger");
   await sleep(400);
   const opened = await page.evaluate(`(() => {
-    const panel = document.querySelector(".rail-bottom .theme-switch-panel");
-    const grid = document.querySelector(".rail-bottom .theme-switch-grid");
-    const checked = document.querySelector(".rail-bottom .theme-option[aria-checked='true']");
+    const panel = document.querySelector(".theme-switch-panel");
+    const grid = document.querySelector(".theme-switch-grid");
+    const checked = document.querySelector(".theme-option[aria-checked='true']");
     return {
       open: Boolean(panel),
       role: panel?.getAttribute("role") ?? null,
@@ -996,7 +1013,7 @@ async function themeCheck(browser) {
   })()`);
   record(
     "点击头像打开菜单并聚焦选中项",
-    opened.open && opened.options === 4 && opened.focusedInside,
+    opened.open && opened.options === 8 && opened.focusedInside,
     JSON.stringify(opened),
   );
 
@@ -1014,8 +1031,8 @@ async function themeCheck(browser) {
     navigations: performance.getEntriesByType("navigation").length,
   })`);
   record(
-    "方向键切到 pine，无需刷新、滚动位置不变",
-    afterArrow.theme === "pine" && afterArrow.stored === "pine" && afterArrow.scrollY === scrollBefore,
+    "方向键切到玻璃星海，无需刷新、滚动位置不变",
+    afterArrow.theme === "glass" && afterArrow.stored === "glass" && afterArrow.scrollY === scrollBefore,
     JSON.stringify({ ...afterArrow, scrollBefore, scroller }),
   );
 
@@ -1023,23 +1040,32 @@ async function themeCheck(browser) {
   await page.setViewport({ width: 1440, height: 900, dpr: 1 });
   await sleep(200);
 
-  await typeKey(page, "ArrowRight", "ArrowRight");
-  await typeKey(page, "ArrowDown", "ArrowDown");
+  await typeKey(page, "ArrowLeft", "ArrowLeft");
   await sleep(200);
-  const afterMidnight = await page.evaluate(
+  const afterBack = await page.evaluate(
     `({ theme: document.documentElement.getAttribute("data-theme"), colorScheme: getComputedStyle(document.documentElement).colorScheme })`,
   );
   record(
-    "连续方向键可达 sand / midnight，color-scheme 跟随",
-    afterMidnight.theme === "midnight" && afterMidnight.colorScheme === "dark",
-    JSON.stringify(afterMidnight),
+    "方向键从玻璃星海退回深空银河，color-scheme 跟随",
+    afterBack.theme === "galaxy" && afterBack.colorScheme === "dark",
+    JSON.stringify(afterBack),
   );
+
+  // 八套之后列表两端会绕回去：从第一项再往左，落到最后一项雾紫极简。
+  await typeKey(page, "ArrowLeft", "ArrowLeft");
+  await sleep(200);
+  const wrapped = await page.evaluate(
+    `document.documentElement.getAttribute("data-theme")`,
+  );
+  record("方向键在首项向左绕到最后一项（雾紫极简）", wrapped === "mist", String(wrapped));
+  await typeKey(page, "ArrowRight", "ArrowRight");
+  await sleep(150);
 
   // Esc 关闭并把焦点还给触发按钮。
   await typeKey(page, "Escape", "Escape");
   await sleep(200);
   const afterEsc = await page.evaluate(`({
-    open: Boolean(document.querySelector(".rail-bottom .theme-switch-panel")),
+    open: Boolean(document.querySelector(".theme-switch-panel")),
     focusOnTrigger: document.activeElement === document.querySelector(".rail-bottom .theme-switch-trigger"),
   })`);
   record("Esc 关闭菜单并归还焦点", !afterEsc.open && afterEsc.focusOnTrigger, JSON.stringify(afterEsc));
@@ -1051,7 +1077,7 @@ async function themeCheck(browser) {
   await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 1000, y: 200, button: "left", buttons: 1, clickCount: 1 });
   await sleep(300);
   const afterOutside = await page.evaluate(
-    `Boolean(document.querySelector(".rail-bottom .theme-switch-panel"))`,
+    `Boolean(document.querySelector(".theme-switch-panel"))`,
   );
   record("点击面板外关闭", afterOutside === false, String(afterOutside));
 
@@ -1087,17 +1113,19 @@ async function themeCheck(browser) {
     flashes.join(","),
   );
 
-  // 首页固定深空：工作台切到 pine 后，首页标题仍是暖金。
+  // 首页配色跟着主题走（ADR-035）：标题色与静态底图都要换，不能还停在暖金。
   await page.goto(`${BASE}/`);
   await page.waitFor("window.__galaxyStats && window.__galaxyStats.mode === 'webgl'", 25000);
   await sleep(1200);
   const homePine = await page.evaluate(`(() => {
     const title = document.querySelector(".galaxy-title");
     const search = document.querySelector(".galaxy-search-input");
+    const poster = document.querySelector(".galaxy-poster img");
     return {
       theme: document.documentElement.getAttribute("data-theme"),
       titleColor: title ? getComputedStyle(title).color : null,
       placeholderColor: search ? getComputedStyle(search, "::placeholder").color : null,
+      poster: poster ? poster.getAttribute("src") : null,
     };
   })()`);
 
@@ -1109,17 +1137,24 @@ async function themeCheck(browser) {
   const homeGalaxy = await page.evaluate(`(() => {
     const title = document.querySelector(".galaxy-title");
     const search = document.querySelector(".galaxy-search-input");
+    const poster = document.querySelector(".galaxy-poster img");
     return {
       theme: document.documentElement.getAttribute("data-theme"),
       titleColor: title ? getComputedStyle(title).color : null,
       placeholderColor: search ? getComputedStyle(search, "::placeholder").color : null,
+      poster: poster ? poster.getAttribute("src") : null,
     };
   })()`);
   record(
-    "首页不随工作台主题变色",
-    homePine.titleColor === homeGalaxy.titleColor
-      && homePine.placeholderColor === homeGalaxy.placeholderColor,
+    "首页配色跟着主题走：pine 与 galaxy 不同",
+    homePine.titleColor !== homeGalaxy.titleColor
+      && homePine.placeholderColor !== homeGalaxy.placeholderColor,
     `pine=${JSON.stringify(homePine)} galaxy=${JSON.stringify(homeGalaxy)}`,
+  );
+  record(
+    "首页静态底图按主题选图",
+    String(homePine.poster).includes("/galaxy/pine-") && String(homeGalaxy.poster).includes("/galaxy/galaxy-"),
+    `pine=${homePine.poster} galaxy=${homeGalaxy.poster}`,
   );
 
   // 首页右上角菜单也能开，并保存截图。

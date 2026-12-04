@@ -1,15 +1,15 @@
 /**
  * 主题 token 契约校验（ADR-021 第 5 条 / `scripts/check-theme.mjs` 实现规范）。
  *
- * 契约：129 名 = 31 几何（只在 `:root`）+ 98 主题（四个 `[data-theme]` 块集合严格相等）。
+ * 契约：129 名 = 31 几何（只在 `:root`）+ 98 主题（八个 `[data-theme]` 块集合严格相等）。
  * 本脚本只读 `src/app/globals.css`（E8 额外读 `src/lib/theme.ts`），按 E1–E8 断言：
  *
- *   E1 缺块          四个主题块任一不存在
- *   E2 集合不等      以 galaxy 为基准，其余三块 missing / extra 必须为空
+ *   E1 缺块          八个主题块任一不存在
+ *   E2 集合不等      以 galaxy 为基准，其余七块 missing / extra 必须为空
  *   E3 空值/非法值   值为空、`unset`、`initial`、`inherit`
  *   E4 层位错误      几何名进主题块，或非几何名进独立 `:root` 基础层
  *   E5 别名悬空      块内 `var(--X)` 的 X 不在本块、也不是 L1 几何名
- *   E6 重复表达      四块取值全等的两个名字，只允许登记表里的 2 组
+ *   E6 重复表达      八块取值全等的两个名字，只允许登记表里的 2 组
  *   E7 字面量白名单  主题块与 cosmic / graph 块之外的颜色字面量，只允许出现在首页规则里且不增加
  *   E8 TS 侧零色值   `src/lib/theme.ts` 不得出现 `#hex`
  *
@@ -22,7 +22,16 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const THEME_IDS = ["galaxy", "pine", "sand", "midnight"];
+export const THEME_IDS = [
+  "galaxy",
+  "glass",
+  "pine",
+  "sand",
+  "midnight",
+  "qingci",
+  "amber",
+  "mist",
+];
 
 /** L1 几何档位前缀：只在 `:root`，不进主题块。 */
 export const GEOMETRY_PREFIXES = ["--fs-", "--lh-", "--fw-", "--sp-", "--r-"];
@@ -114,7 +123,7 @@ function isGeometryName(name) {
 }
 
 /**
- * 切出 `:root` 基础层与四个主题块。
+ * 切出 `:root` 基础层与八个主题块。
  * 返回 `{ base, themes }`，找不到的块给出 `null`。
  */
 export function readThemeBlocks(css) {
@@ -268,7 +277,7 @@ export function checkTheme(css, options = {}) {
       failures.push({
         code: "E6",
         token: a,
-        detail: `${a} 与 ${b} 在四套主题下取值全等（${value}），未登记为重复表达`,
+        detail: `${a} 与 ${b} 在八套主题下取值全等（${value}），未登记为重复表达`,
       });
     }
     const allowedCount = ALLOWED_DUPLICATES.length;
@@ -362,7 +371,7 @@ export function formatReport(result) {
   const { geometry, theme, literals } = result.counts;
   lines.push("");
   lines.push(
-    `${geometry + theme} 名（${geometry} 几何 + ${theme} 主题）· 4 块集合一致 · ${result.failures.length} 失败 · 字面量 ${literals}`,
+    `${geometry + theme} 名（${geometry} 几何 + ${theme} 主题）· ${THEME_IDS.length} 块集合一致 · ${result.failures.length} 失败 · 字面量 ${literals}`,
   );
   return lines.join("\n");
 }

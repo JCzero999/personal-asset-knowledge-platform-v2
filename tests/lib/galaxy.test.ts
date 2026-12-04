@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { GALAXY_CONFIG, GALAXY_PALETTE } from "@/lib/galaxy-config";
+import { GALAXY_CONFIG, GALAXY_PALETTE, galaxyPaletteFor } from "@/lib/galaxy-config";
 import {
   breathingOffset,
   buildCoreBulge,
@@ -182,6 +182,28 @@ describe("降级链", () => {
   it("静态图按视口选移动版/桌面版", () => {
     expect(resolvePosterSrc(390)).toBe(GALAXY_CONFIG.poster.mobile);
     expect(resolvePosterSrc(1440)).toBe(GALAXY_CONFIG.poster.desktop);
+  });
+
+  it("静态图跟着主题走，未知主题退回冷调深空银河（ADR-035）", () => {
+    expect(resolvePosterSrc(1440, "galaxy")).toBe("/galaxy/galaxy-1920x1080.jpg");
+    expect(resolvePosterSrc(390, "pine")).toBe("/galaxy/pine-1170x2532.jpg");
+    expect(resolvePosterSrc(1440, "midnight")).toBe("/galaxy/midnight-1920x1080.jpg");
+    expect(resolvePosterSrc(1440, "nope")).toBe("/galaxy/galaxy-1920x1080.jpg");
+    expect(resolvePosterSrc(1440, null)).toBe(GALAXY_CONFIG.poster.desktop);
+  });
+
+  it("暖沙保留原来的暖金，其余主题各有自己的星系配色", () => {
+    expect(galaxyPaletteFor("sand")).toEqual(GALAXY_PALETTE);
+    const galaxy = galaxyPaletteFor("galaxy");
+    const pine = galaxyPaletteFor("pine");
+    const midnight = galaxyPaletteFor("midnight");
+    expect(galaxy.coreWhite).not.toBe(GALAXY_PALETTE.coreWhite);
+    expect(new Set([galaxy.gold, pine.gold, midnight.gold]).size).toBe(3);
+  });
+
+  it("没有主题偏好时按冷调深空银河渲染", () => {
+    expect(galaxyPaletteFor(undefined)).toEqual(galaxyPaletteFor("galaxy"));
+    expect(galaxyPaletteFor("unknown")).toEqual(galaxyPaletteFor("galaxy"));
   });
 });
 

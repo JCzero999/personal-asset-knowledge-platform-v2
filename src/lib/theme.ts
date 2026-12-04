@@ -8,7 +8,16 @@
  * 色点颜色不在这里：只由 CSS 的 `.theme-option-dot--*` 从主题块取（ADR-021 第 9 条）。
  */
 
-export const THEMES = ["galaxy", "pine", "sand", "midnight"] as const;
+export const THEMES = [
+  "galaxy",
+  "glass",
+  "pine",
+  "sand",
+  "midnight",
+  "qingci",
+  "amber",
+  "mist",
+] as const;
 
 export type ThemeId = (typeof THEMES)[number];
 
@@ -33,10 +42,14 @@ export interface ThemeMeta {
 }
 
 export const THEME_META: readonly ThemeMeta[] = [
-  { id: "galaxy", name: "深空银河", hint: "默认，暖金深空" },
+  { id: "galaxy", name: "深空银河", hint: "默认，冷调星云" },
+  { id: "glass", name: "玻璃星海", hint: "深空银河的玻璃版" },
   { id: "pine", name: "松林绿", hint: "浅色纸感" },
   { id: "sand", name: "暖沙", hint: "米色暖光" },
   { id: "midnight", name: "午夜蓝", hint: "深蓝夜色" },
+  { id: "qingci", name: "青磁脉冲", hint: "青色霓虹" },
+  { id: "amber", name: "琥珀深渊", hint: "琥珀暖光" },
+  { id: "mist", name: "雾紫极简", hint: "雾紫低饱和" },
 ];
 
 export function isThemeId(value: unknown): value is ThemeId {

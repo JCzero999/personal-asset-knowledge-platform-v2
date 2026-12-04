@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { GALAXY_CONFIG, GALAXY_PALETTE } from "./galaxy-config";
+import { GALAXY_CONFIG, GALAXY_PALETTE, type GalaxyPalette } from "./galaxy-config";
 import {
   buildCoreBulge,
   buildDiskHaze,
@@ -80,8 +80,17 @@ const POINT_FRAGMENT = `
   }
 `;
 
-/** 径向光晕贴图：中心暖白，向外过渡到透明。用于核球辉光与盘面雾光。 */
-function createGlowTexture(): THREE.CanvasTexture {
+/** 把 `#rrggbb` 转成带透明度的 rgba() 文本，供 canvas 渐变使用。 */
+function withAlpha(hex: string, alpha: number): string {
+  const value = hex.replace("#", "");
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** 径向光晕贴图：中心亮核心，向外过渡到透明。用于核球辉光与盘面雾光。 */
+function createGlowTexture(palette: GalaxyPalette): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -91,12 +100,12 @@ function createGlowTexture(): THREE.CanvasTexture {
   if (context) {
     const half = size / 2;
     const gradient = context.createRadialGradient(half, half, 0, half, half, half);
-    gradient.addColorStop(0, "rgba(255, 247, 230, 0.95)");
-    gradient.addColorStop(0.08, "rgba(255, 238, 205, 0.72)");
-    gradient.addColorStop(0.2, "rgba(255, 227, 184, 0.36)");
-    gradient.addColorStop(0.4, "rgba(233, 192, 138, 0.14)");
-    gradient.addColorStop(0.68, "rgba(160, 128, 106, 0.05)");
-    gradient.addColorStop(1, "rgba(5, 4, 8, 0)");
+    gradient.addColorStop(0, withAlpha(palette.coreWhite, 0.95));
+    gradient.addColorStop(0.08, withAlpha(palette.coreWarm, 0.72));
+    gradient.addColorStop(0.2, withAlpha(palette.gold, 0.36));
+    gradient.addColorStop(0.4, withAlpha(palette.dust, 0.14));
+    gradient.addColorStop(0.68, withAlpha(palette.dustDeep, 0.05));
+    gradient.addColorStop(1, withAlpha(palette.voidDeep, 0));
     context.fillStyle = gradient;
     context.fillRect(0, 0, size, size);
   }
@@ -168,8 +177,9 @@ export function createGalaxyRenderer(options: {
   width: number;
   height: number;
   dpr: number;
+  palette?: GalaxyPalette;
 }): GalaxyRenderer | null {
-  const { canvas, quality, width, height, dpr } = options;
+  const { canvas, quality, width, height, dpr, palette = GALAXY_PALETTE } = options;
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -181,7 +191,7 @@ export function createGalaxyRenderer(options: {
   renderer.setSize(width, height, false);
   // 配色按取样值直接写进缓冲，避免 sRGB→线性再转回来造成的二次偏移。
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-  renderer.setClearColor(new THREE.Color(GALAXY_PALETTE.voidDeep), 1);
+  renderer.setClearColor(new THREE.Color(palette.voidDeep), 1);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
@@ -218,11 +228,11 @@ export function createGalaxyRenderer(options: {
   tilt.add(spin);
   scene.add(pivot);
 
-  const arms = buildSpiralArms(quality.arms);
-  const core = buildCoreBulge(quality.core);
-  const haze = buildDiskHaze(quality.haze);
-  const dust = buildDustLanes(quality.dust);
-  const stars = buildStarField(quality.stars);
+  const arms = buildSpiralArms(quality.arms, palette);
+  const core = buildCoreBulge(quality.core, palette);
+  const haze = buildDiskHaze(quality.haze, palette);
+  const dust = buildDustLanes(quality.dust, palette);
+  const stars = buildStarField(quality.stars, palette);
 
   const hazeLayer = createPointsLayer(
     haze,
@@ -271,11 +281,11 @@ export function createGalaxyRenderer(options: {
   spin.add(dustLayer.points);
 
   // 核球辉光：贴在星系中心的球状光晕（billboard），给出体积光的第一层。
-  const glowTexture = createGlowTexture();
+  const glowTexture = createGlowTexture(palette);
   const halo = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: glowTexture,
-      color: new THREE.Color("#FFF2DE"),
+      color: new THREE.Color(palette.coreWhite),
       blending: THREE.AdditiveBlending,
       depthTest: false,
       depthWrite: false,
@@ -291,7 +301,7 @@ export function createGalaxyRenderer(options: {
   const outerHalo = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: glowTexture,
-      color: new THREE.Color("#E9C08A"),
+      color: new THREE.Color(palette.gold),
       blending: THREE.AdditiveBlending,
       depthTest: false,
       depthWrite: false,
@@ -309,7 +319,7 @@ export function createGalaxyRenderer(options: {
     new THREE.PlaneGeometry(3.2, 3.2),
     new THREE.MeshBasicMaterial({
       map: glowTexture,
-      color: new THREE.Color("#B99364"),
+      color: new THREE.Color(palette.dust),
       blending: THREE.AdditiveBlending,
       depthTest: false,
       depthWrite: false,

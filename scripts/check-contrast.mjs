@@ -1,10 +1,14 @@
 /**
- * 主题配色对比度校验（Phase 5 / ADR-020，Phase 5b 扩到四套主题）。
+ * 主题配色对比度校验（Phase 5 / ADR-020，Phase 5b 扩到四套主题，ADR-033 加到五套，
+ * 第十一轮扩到八套）。
  *
- * 直接读 `src/app/globals.css` 的四个 `[data-theme]` 令牌块，加上固定深色的
+ * 直接读 `src/app/globals.css` 的八个 `[data-theme]` 令牌块，加上固定深色的
  * `[data-surface="graph"]` 舞台令牌，按 WCAG 2.1 计算实际渲染出来的对比度：
  *   - 正文与正文级文字：≥ 4.5:1
  *   - 18.66px+ 粗体或 24px+ 大字号、图标/描边等非文本 UI：≥ 3:1
+ *
+ * 「玻璃星海」的表面类令牌是半透明的（rgba），校验时先合成到页面的
+ * `--void-deep` 上再算——这是它在真实页面上呈现出来的颜色，不是把门槛放宽。
  *
  * 改主题时先跑一遍，别让注释里的数字和真实值脱节：
  *   node scripts/check-contrast.mjs
@@ -18,9 +22,13 @@ const CSS = readFileSync(path.join(ROOT, "src/app/globals.css"), "utf8");
 
 const THEME_BLOCKS = [
   { id: "galaxy", pattern: /:root,\s*\n\[data-theme="galaxy"\]\s*\{([\s\S]*?)\n\}/ },
+  { id: "glass", pattern: /\[data-theme="glass"\]\s*\{([\s\S]*?)\n\}/ },
   { id: "pine", pattern: /\[data-theme="pine"\]\s*\{([\s\S]*?)\n\}/ },
   { id: "sand", pattern: /\[data-theme="sand"\]\s*\{([\s\S]*?)\n\}/ },
   { id: "midnight", pattern: /\[data-theme="midnight"\]\s*\{([\s\S]*?)\n\}/ },
+  { id: "qingci", pattern: /\[data-theme="qingci"\]\s*\{([\s\S]*?)\n\}/ },
+  { id: "amber", pattern: /\[data-theme="amber"\]\s*\{([\s\S]*?)\n\}/ },
+  { id: "mist", pattern: /\[data-theme="mist"\]\s*\{([\s\S]*?)\n\}/ },
 ];
 
 /** 抓主题块里所有 `--name: value;`。 */
@@ -102,15 +110,44 @@ const PAIRS = [
   { fg: "on-danger", bg: "danger-solid-hover", min: 4.5, usage: "危险按钮 hover 文字" },
 ];
 
-/** 图谱舞台：固定深色，令牌与主题无关；带 alpha 的边要先合成到画布上再算。 */
+/** 图谱舞台：暖沙沿用固定深色底座；ADR-035 起其余主题各自覆盖一份。 */
 const GRAPH_BLOCK = /\[data-surface="graph"\]\s*\{([\s\S]*?)\n\}/;
 const graphTokens = readTokens(GRAPH_BLOCK, "graph");
-const resolveGraph = createResolver(graphTokens);
 
 /** 2D 阅读面覆盖组：画布与边色在这里被重新声明，必须单独校验。 */
 const GRAPH_2D_BLOCK = /\[data-surface="graph"\]\[data-mode="2d"\]\s*\{([\s\S]*?)\n\}/;
 const graphTokens2d = { ...graphTokens, ...readTokens(GRAPH_2D_BLOCK, "graph-2d") };
-const resolveGraph2d = createResolver(graphTokens2d);
+
+/**
+ * 主题化的舞台覆盖（ADR-035）：扫描 `[data-theme="X"] [data-surface="graph"]`
+ * 这样的规则，按主题、按 3D / 2D 两份合并，叠在固定底座之上再校验。
+ * 选择器里可能一次列多个主题（逗号分隔），正则按单条规则拆开逐一看。
+ */
+const themeStage = new Map();
+for (const rule of CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  const selector = rule[1];
+  if (!selector.includes('[data-surface="graph"]')) continue;
+  const themeMatch = selector.match(/\[data-theme="([\w-]+)"\]/);
+  if (!themeMatch || !THEME_BLOCKS.some((block) => block.id === themeMatch[1])) continue;
+  const themeId = themeMatch[1];
+  const entry = themeStage.get(themeId) ?? { base: {}, twoD: {} };
+  const target = selector.includes('[data-mode="2d"]') ? entry.twoD : entry.base;
+  for (const decl of rule[2].matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) {
+    target[decl[1]] = decl[2].trim();
+  }
+  themeStage.set(themeId, entry);
+}
+
+/** 某套主题下舞台实际生效的 3D / 2D 令牌（主题覆盖叠在底座上，2D 再叠一份）。
+ *  主题令牌一并带入：玻璃星海的底色用 var(--card-glass)、反光用 var(--accent)。 */
+function stageResolversFor(themeTokens, themeId) {
+  const stage = themeStage.get(themeId) ?? { base: {}, twoD: {} };
+  const base = { ...themeTokens, ...graphTokens, ...graphTokens2d, ...stage.base };
+  return {
+    stage: createResolver(base),
+    stage2d: createResolver({ ...base, ...stage.twoD }),
+  };
+}
 
 /**
  * 图谱的六组对比度（节点 / 标签 / 普通边 / 强边 / 选中环 / 路径）。
@@ -159,30 +196,54 @@ function mixOver(foreground, backdrop, percent) {
   };
 }
 
-/** 只接受 `color-mix(in srgb, var(--x) N%, transparent)`：玻璃令牌的唯一写法。 */
+/** 只接受 `color-mix(in srgb, var(--x) N%, transparent)`：玻璃令牌的唯一写法。
+ *  ADR-033 第 3 条起，底色那一层可以写成 `var(--x) var(--graph-glass-alpha)`，
+ *  这时百分比来自滑杆，由下面的采样点覆盖；玻璃星海把它再放大成
+ *  `calc(var(--graph-glass-alpha) * 1.4)`，按倍数换算后同样落在采样区间里。 */
 function parseMixToken(value, label) {
   const match = value.match(
-    /^color-mix\(in srgb,\s*var\(--([\w-]+)\)\s*([\d.]+)%?,\s*transparent\)$/,
+    /^color-mix\(in srgb,\s*var\(--([\w-]+)\)\s*(?:([\d.]+)%|calc\(\s*var\((--[\w-]+)\)\s*\*\s*([\d.]+)\s*\)|var\((--[\w-]+)\)(?:,\s*([\d.]+)%)?),\s*transparent\)$/,
   );
   if (!match) throw new Error(`${label} 不是 color-mix(var, N%, transparent) 形式: ${value}`);
-  return { token: match[1], percent: Number(match[2]) };
+  return {
+    token: match[1],
+    percent: match[2] === undefined ? null : Number(match[2]),
+    alphaToken: match[3] ?? match[5] ?? null,
+    multiplier: match[4] === undefined ? 1 : Number(match[4]),
+    alphaFallback: match[6] === undefined ? null : Number(match[6]),
+  };
 }
 
-function measureGlassPairs() {
-  const canvas = parseColor(resolveGraph("graph-canvas"), "--graph-canvas");
-  const accent = parseColor(resolveGraph("graph-accent"), "--graph-accent");
-  const core = parseColor(resolveGraph("graph-core"), "--graph-core");
+/** 透明度滑杆的取值区间（30–100）与默认值都算一遍，取每组最差的一档。 */
+const GLASS_ALPHA_SAMPLES = [30, 72, 100];
+
+function measureGlassPairsAt(resolve, alphaPercent) {
+  const canvas = parseColor(resolve("graph-canvas"), "--graph-canvas");
+  const accent = parseColor(resolve("graph-accent"), "--graph-accent");
+  const core = parseColor(resolve("graph-core"), "--graph-core");
 
   // 最亮画布：径向渐变中心 6% 强调色叠在画布上（与 globals.css 的渐变写法一致）。
   const brightest = mixOver(accent, canvas, 6);
 
-  const glassBgToken = parseMixToken(resolveGraph("graph-glass-bg"), "--graph-glass-bg");
-  const glassBgBase = parseColor(resolveGraph(glassBgToken.token), `--${glassBgToken.token}`);
-  const glass = mixOver(glassBgBase, brightest, glassBgToken.percent);
+  const glassBgToken = parseMixToken(resolve("graph-glass-bg"), "--graph-glass-bg");
+  const glassBgBase = parseColor(resolve(glassBgToken.token), `--${glassBgToken.token}`);
+  // 比例超过 100% 时浏览器会截到满值，这里同样取上限。
+  const glassPercent = glassBgToken.percent ?? Math.min(100, alphaPercent * glassBgToken.multiplier);
+  const glass = mixOver(glassBgBase, brightest, glassPercent);
 
-  const borderToken = parseMixToken(resolveGraph("graph-glass-border"), "--graph-glass-border");
-  const borderBase = parseColor(resolveGraph(borderToken.token), `--${borderToken.token}`);
-  const border = mixOver(borderBase, glass, borderToken.percent);
+  // 描边两种写法都支持：基础块是强调色的 color-mix，玻璃星海直接用 --card-glass-border
+  // （一个 rgba）。后者先合成到玻璃底上，才是它在页面上呈现的颜色。
+  const borderRaw = resolve("graph-glass-border");
+  let border;
+  if (borderRaw.startsWith("color-mix(")) {
+    const borderToken = parseMixToken(borderRaw, "--graph-glass-border");
+    const borderBase = parseColor(resolve(borderToken.token), `--${borderToken.token}`);
+    border = mixOver(borderBase, glass, borderToken.percent);
+  } else {
+    const parsed = parseColor(borderRaw, "--graph-glass-border");
+    const alpha = Math.min(1, parsed.alpha);
+    border = { rgb: parsed.rgb.map((channel, index) => channel * alpha + glass.rgb[index] * (1 - alpha)), alpha: 1 };
+  }
 
   // 玻璃上的次级文字是 --graph-core 66%（.graph-workspace.is-float 里的 --text-3 桥接值）。
   const muted = mixOver(core, glass, 66);
@@ -203,7 +264,15 @@ function measureGlassPairs() {
   ];
 }
 
-const glassPairs = measureGlassPairs();
+/** 三档采样逐组取最差：滑杆拉到哪里都不能掉到门槛以下。 */
+function glassPairsFor(resolve) {
+  return measureGlassPairsAt(resolve, GLASS_ALPHA_SAMPLES[0]).map((entry, index) => {
+    const samples = GLASS_ALPHA_SAMPLES.map(
+      (percent) => measureGlassPairsAt(resolve, percent)[index].ratio,
+    );
+    return { ...entry, ratio: Math.min(...samples), sampled: GLASS_ALPHA_SAMPLES };
+  });
+}
 
 /** 解析 #hex 或 rgb()/rgba()（含空格 + 斜杠写法），保留 alpha。 */
 function parseColor(value, label) {
@@ -236,6 +305,25 @@ function measure(fgValue, bgValue, label) {
   return contrast(onBase.rgb, base.rgb);
 }
 
+/**
+ * 主题内的一对前景 / 背景。
+ *
+ * 不透明主题（galaxy / pine / sand / midnight）两块都是 hex，读数与旧实现逐位相同。
+ * 「玻璃星海」的表面类令牌是 rgba：先合成到页面底 `--void-deep`，再把半透明前景
+ * 合成到这块底上——这才是它在页面里真正呈现的颜色。门槛不变。
+ */
+function measureThemePair(resolve, pair) {
+  const fgRaw = parseColor(resolve(pair.fg), `--${pair.fg}`);
+  const bgRaw = parseColor(resolve(pair.bg), `--${pair.bg}`);
+  const pageRaw = parseColor(resolve("void-deep"), "--void-deep");
+  const pageBase = pageRaw.alpha < 1
+    ? { rgb: blend(pageRaw, { rgb: [0, 0, 0], alpha: 1 }), alpha: 1 }
+    : pageRaw;
+  const base = bgRaw.alpha < 1 ? { rgb: blend(bgRaw, pageBase), alpha: 1 } : bgRaw;
+  const onBase = fgRaw.alpha < 1 ? { rgb: blend(fgRaw, base), alpha: 1 } : fgRaw;
+  return contrast(onBase.rgb, base.rgb);
+}
+
 const width = (key, rows) =>
   Math.max([...key].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0), ...rows.map((row) => row[key].length));
 const keys = ["前景", "背景", "实测", "要求", "结果", "用途"];
@@ -251,11 +339,9 @@ for (const block of THEME_BLOCKS) {
   let failed = 0;
 
   for (const pair of PAIRS) {
-    const fgValue = resolve(pair.fg);
-    const bgValue = resolve(pair.bg);
     let ratio;
     try {
-      ratio = contrast(parseHex(fgValue, `--${pair.fg}`), parseHex(bgValue, `--${pair.bg}`));
+      ratio = measureThemePair(resolve, pair);
     } catch (error) {
       failed += 1;
       rows.push({
@@ -280,11 +366,11 @@ for (const block of THEME_BLOCKS) {
     });
   }
 
-  // 图谱舞台在这四套主题下都是同一块固定深色：同样逐主题校验一遍，
-  // 保证以后有人把舞台令牌挪进主题块时这里立刻报出来。
+  // 图谱舞台：固定底座 + 该主题的覆盖（ADR-035），按主题实际生效的令牌校验。
+  const { stage: resolveStage, stage2d: resolveStage2d } = stageResolversFor(tokens, block.id);
   const graphGroups = [
-    { pairs: GRAPH_PAIRS, resolve: resolveGraph },
-    { pairs: GRAPH_2D_PAIRS, resolve: resolveGraph2d },
+    { pairs: GRAPH_PAIRS, resolve: resolveStage },
+    { pairs: GRAPH_2D_PAIRS, resolve: resolveStage2d },
   ];
   const graphPairs = graphGroups.flatMap((group) =>
     group.pairs.map((pair) => ({ pair, resolve: group.resolve })),
@@ -317,9 +403,8 @@ for (const block of THEME_BLOCKS) {
     });
   }
 
-  // 玻璃组：令牌写在固定深色面里，四套主题读数相同，仍逐主题输出一次，
-  // 以后有人把玻璃令牌挪进主题块时这里会立刻分出差异。
-  for (const pair of glassPairs) {
+  // 玻璃组：底色 / 强调色在主题覆盖里会变，逐主题按实际令牌重新采样三档透明度。
+  for (const pair of glassPairsFor(resolveStage)) {
     const ok = pair.ratio >= pair.min - 0.005;
     if (!ok) failed += 1;
     rows.push({

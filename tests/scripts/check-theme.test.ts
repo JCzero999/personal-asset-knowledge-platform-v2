@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALLOWED_DUPLICATES,
   LITERAL_BASELINE,
+  THEME_IDS,
   checkTheme,
   formatReport,
   parseRules,
@@ -13,8 +14,8 @@ type Failure = { code: string; theme?: string; token?: string; detail: string };
 type Token = { name: string; value: string };
 
 /**
- * 内联最小契约：四个主题块集合相等，登记表里的 2 组重复表达各出现一次。
- * 不读真实文件——脚本口径变了，这里先红。
+ * 内联最小契约：八个主题块集合相等，登记表里的 2 组重复表达各出现一次。
+ * 块清单直接取脚本的 THEME_IDS，扩主题时这里不用再数数。
  */
 const NAMES: Record<string, string> = {
   "--bg": "#07060b",
@@ -38,10 +39,9 @@ function fixtures(overrides: Partial<Record<string, Record<string, string>>> = {
   const theme = (id: string) => ({ ...NAMES, ...(overrides[id] ?? {}) });
   return [
     block(":root", base),
-    block(':root,\n[data-theme="galaxy"]', theme("galaxy")),
-    block('[data-theme="pine"]', theme("pine")),
-    block('[data-theme="sand"]', theme("sand")),
-    block('[data-theme="midnight"]', theme("midnight")),
+    ...THEME_IDS.map((id) =>
+      block(id === "galaxy" ? ':root,\n[data-theme="galaxy"]' : `[data-theme="${id}"]`, theme(id)),
+    ),
   ].join("\n");
 }
 
@@ -58,7 +58,7 @@ describe("check-theme 切块", () => {
   it("同时认 `:root {` 与 `:root, [data-theme=galaxy] {` 两种块头", () => {
     const { base, themes } = blocksOf(fixtures());
     expect(base.map((item) => item.name)).toEqual(["--fs-11", "--sp-1"]);
-    for (const id of ["galaxy", "pine", "sand", "midnight"]) {
+    for (const id of THEME_IDS) {
       expect(themes[id]).toHaveLength(Object.keys(NAMES).length);
     }
   });
@@ -86,15 +86,16 @@ describe("check-theme E1–E8", () => {
   });
 
   it("E1 缺块", () => {
+    const missing = THEME_IDS[THEME_IDS.length - 1];
     const css = [
       block(":root", { "--fs-11": "11px" }),
-      block(':root, [data-theme="galaxy"]', NAMES),
-      block('[data-theme="pine"]', NAMES),
-      block('[data-theme="sand"]', NAMES),
+      ...THEME_IDS.filter((id) => id !== missing).map((id) =>
+        block(id === "galaxy" ? ':root, [data-theme="galaxy"]' : `[data-theme="${id}"]`, NAMES),
+      ),
     ].join("\n");
     const failures = failuresOf(checkTheme(css, { themeTsText: "" }), "E1");
     expect(failures).toHaveLength(1);
-    expect(failures[0].detail).toContain('data-theme="midnight"');
+    expect(failures[0].detail).toContain(`data-theme="${missing}"`);
   });
 
   it("E2 集合不等（缺名与多名都报）", () => {
@@ -142,7 +143,8 @@ describe("check-theme E1–E8", () => {
 
   it("E6 第三组重复表达即失败", () => {
     const pair = { "--dup-a": "#123456", "--dup-b": "#123456" };
-    const css = fixtures({ galaxy: pair, pine: pair, sand: pair, midnight: pair });
+    const overrides = Object.fromEntries(THEME_IDS.map((id) => [id, pair]));
+    const css = fixtures(overrides);
     const failures = failuresOf(checkTheme(css, { themeTsText: "" }), "E6");
     expect(failures).toHaveLength(1);
     expect(failures[0].detail).toContain("--dup-a");

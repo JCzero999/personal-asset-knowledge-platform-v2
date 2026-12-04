@@ -1,4 +1,4 @@
-import { GALAXY_CONFIG, GALAXY_PALETTE, type GalaxyPalette } from "./galaxy-config";
+import { GALAXY_CONFIG, GALAXY_PALETTE, galaxyPosterFor, type GalaxyPalette } from "./galaxy-config";
 import { MAX_SEARCH_QUESTION } from "./search-params";
 
 /**
@@ -105,11 +105,10 @@ export function resolveGalaxyMode(input: {
   return "webgl";
 }
 
-/** 静态图按视口宽度选移动版或桌面版。 */
-export function resolvePosterSrc(viewportWidth: number): string {
-  return viewportWidth < GALAXY_CONFIG.mobileBreakpoint
-    ? GALAXY_CONFIG.poster.mobile
-    : GALAXY_CONFIG.poster.desktop;
+/** 静态图按视口宽度选移动版或桌面版（可选主题，默认深空银河）。 */
+export function resolvePosterSrc(viewportWidth: number, theme?: string | null): string {
+  const poster = galaxyPosterFor(theme);
+  return viewportWidth < GALAXY_CONFIG.mobileBreakpoint ? poster.mobile : poster.desktop;
 }
 
 /* ============================================================
@@ -475,7 +474,7 @@ export function buildDustLanes(
   random: () => number = Math.random,
 ): GalaxyGeometry {
   const geometry = createGeometry(count);
-  const dark = mixColor(hexToRgb(palette.dustDeep), hexToRgb(GALAXY_PALETTE.voidDeep), 0.55);
+  const dark = mixColor(hexToRgb(palette.dustDeep), hexToRgb(palette.voidDeep), 0.55);
 
   for (let index = 0; index < geometry.count; index += 1) {
     const arm = pickArm(random);
