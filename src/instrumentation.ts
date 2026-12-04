@@ -7,6 +7,15 @@ export async function register(): Promise<void> {
   const { startSyncWorker } = await import("./server/sync-worker-runtime");
   startSyncWorker();
 
+  // 批量导入 worker（ADR-032）：独立开关 IMPORT_WORKER_ENABLED。
+  const { startImportWorker } = await import("./server/import-worker-runtime");
+  startImportWorker();
+
+  // 每日使用度复核（v2.1 §2）：默认 03:10 之后跑一次，
+  // 用 settings 表里的本地日期去重，多进程只会有一个真正执行。
+  const { startUsageReviewWorker } = await import("./server/usage-review-worker-runtime");
+  startUsageReviewWorker();
+
   // 授权自检（ADR-019）：目录漂移时大声失败，而不是带着判定空洞运行。
   try {
     const { getDb } = await import("./server/db/client");

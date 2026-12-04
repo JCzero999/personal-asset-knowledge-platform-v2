@@ -148,6 +148,9 @@ export interface UsageReviewItem {
 export interface UsageReviewResult {
   scanned: number;
   adjusted: number;
+  /** `adjusted` 里升级 / 降级各几条；系统页与自动复核日志都要分开看。 */
+  upgraded: number;
+  downgraded: number;
   skippedLocked: number;
   failed: { id: string; title: string; message: string }[];
   items: UsageReviewItem[];
@@ -163,7 +166,9 @@ export interface UsageReviewOptions {
  * 使用度复核：遍历内库资产，按 30 天调用与闲置天数做一次自动升降级。
  *
  * 逐条独立提交：一条失败不影响其他条；失败原因带对象标题一并返回。
- * 管理员手动触发（没有后台定时任务），重复执行由 24 小时节流兜底。
+ * 两个入口共用这段逻辑：系统页的「立即复核」按钮，以及进程内每天一次的
+ * 自动复核（`usage-review-worker-runtime.ts`，用 `settings` 表去重）。
+ * 重复执行由 24 小时节流兜底。
  */
 export async function runUsageReview(
   db: AppDatabase,
@@ -183,6 +188,8 @@ export async function runUsageReview(
   const result: UsageReviewResult = {
     scanned: 0,
     adjusted: 0,
+    upgraded: 0,
+    downgraded: 0,
     skippedLocked: 0,
     failed: [],
     items: [],
@@ -229,6 +236,11 @@ export async function runUsageReview(
       });
 
       result.adjusted += 1;
+      if (adjustment.type === "upgrade") {
+        result.upgraded += 1;
+      } else {
+        result.downgraded += 1;
+      }
       result.items.push({
         id: asset.id,
         title: asset.title,

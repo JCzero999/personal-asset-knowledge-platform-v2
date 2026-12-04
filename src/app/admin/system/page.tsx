@@ -1,11 +1,17 @@
 import { AdminActions } from "@/components/admin-actions";
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import { Icon } from "@/components/icon";
+import { UsageReviewPanel } from "@/components/usage-review-panel";
 import { formatDateTime, formatFileSize } from "@/lib/content-format";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
 import { requireSession } from "@/server/session";
 import { checkServices, loadAdminOverview } from "@/server/services/admin-service";
+import {
+  parseUsageReviewHour,
+  reviewTriggerLabel,
+} from "@/server/services/usage-review-schedule";
+import { readUsageReviewLastRun } from "@/server/services/usage-review-state";
 import { listVocabulary } from "@/server/services/vocabulary-service";
 
 export const runtime = "nodejs";
@@ -23,6 +29,16 @@ export default async function AdminSystemPage() {
   const overview = loadAdminOverview(getDb());
   const vocabulary = listVocabulary(getDb());
   const services = await checkServices();
+
+  // 上次自动复核日期只用于说明文字；读不到（旧库、权限异常）就当没有记录，
+  // 不能为了这一行让整页 500。
+  let usageReviewLastRun: string | null = null;
+  try {
+    usageReviewLastRun = readUsageReviewLastRun(getDb());
+  } catch {
+    usageReviewLastRun = null;
+  }
+  const usageReviewHour = parseUsageReviewHour(process.env.USAGE_REVIEW_HOUR);
 
   return (
     <AdminPageShell
@@ -114,6 +130,13 @@ export default async function AdminSystemPage() {
           </dl>
         </section>
       </div>
+
+      <UsageReviewPanel
+        canRun={hasPermission(session, "settings:write")}
+        lastRun={usageReviewLastRun}
+        autoEnabled={process.env.USAGE_REVIEW_ENABLED !== "false"}
+        triggerLabel={reviewTriggerLabel(usageReviewHour)}
+      />
 
       <section className="panel" id="admin-owners" aria-labelledby="admin-owners-heading">
         <div className="panel-heading">
