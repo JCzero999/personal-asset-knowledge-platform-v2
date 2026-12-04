@@ -29,6 +29,9 @@ export const errorCodes = [
   "LIBRARY_ENTRY_DENIED",
   // 同一草稿重复提炼：已有 ai_extract 资产指向该作品。
   "EXTRACT_DUPLICATE",
+  // ADR-050：只由 agent-tools 抛出。旧接口不使用这两个码。
+  "UNKNOWN_TOOL",
+  "NOT_AN_ASSET",
 ] as const;
 
 export type ErrorCode = (typeof errorCodes)[number];

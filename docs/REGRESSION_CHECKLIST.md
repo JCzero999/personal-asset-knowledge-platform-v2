@@ -12,15 +12,15 @@
 3. 标了「需真实服务」的条目：没连上 RAGFlow / LightRAG / Logto 时记「未测」，不要勾选。
 4. 观察到与下列预期不一致：停手，写升维报告，禁止为了勾选去改核心规则或数据模型。
 
-阶段 0 只建立本清单并实跑质量门。阶段 1 用全量 Vitest 勾了「单测可覆盖」且不依赖真实服务的条目。标了「需真实服务」或「需真实浏览器」的条目保持未勾选。
+阶段 0 只建立本清单并实跑质量门。阶段 1、阶段 2 都用全量 Vitest 勾了「单测可覆盖」且不依赖真实服务的条目。标了「需真实服务」或「需真实浏览器」的条目保持未勾选。下面的勾选是阶段 2 这次复跑，不是阶段 1 的旧结果。
 
 ## A. 上传 / 解析 / 检索 / 下载
 
 内容底座是 RAGFlow 单一 dataset。业务身份是 ULID，`document_id` 只是可变指针。`meta_fields` 镜像 `content_key`、`owner_type`、`owner_id`、`library`、`archived`、`format`、`source`，不镜像 `status`。
 
-- [x] 上传主内容后出现 `content_ref`，并入队 `sync_jobs`（outbox）。单测可覆盖：`tests/server/content-service.test.ts`、`tests/server/sync-service.test.ts`。阶段 1：全量 Vitest 通过。
-- [x] 解析可触发、可轮询；解析完成后状态为已解析。单测可覆盖：`tests/server/parse-service.test.ts`。阶段 1：全量 Vitest 通过。
-- [x] `GET /api/search` 按相似度排序；摘要只渲染纯文本与 `<mark>`，不注入原始 HTML。单测可覆盖：`tests/server/search-service.test.ts`、`tests/lib/search-highlight.test.ts`。阶段 1：全量 Vitest 通过。
+- [x] 上传主内容后出现 `content_ref`，并入队 `sync_jobs`（outbox）。单测可覆盖：`tests/server/content-service.test.ts`、`tests/server/sync-service.test.ts`。阶段 2：全量 Vitest 通过。
+- [x] 解析可触发、可轮询；解析完成后状态为已解析。单测可覆盖：`tests/server/parse-service.test.ts`。阶段 2：全量 Vitest 通过。
+- [x] `GET /api/search` 按相似度排序；摘要只渲染纯文本与 `<mark>`，不注入原始 HTML。单测可覆盖：`tests/server/search-service.test.ts`、`tests/lib/search-highlight.test.ts`。阶段 2：全量 Vitest 通过。
 - [ ] 原文下载成功时是文件流，内容与上传字节一致。单测可覆盖：`tests/server/content-store.test.ts`、`tests/server/content-disposition.test.ts`。需真实服务：对真实 RAGFlow 再对一次字节。
 - [ ] 归档后，同一条检索不再返回该内容。需真实服务（README 已记录的成功路径）。
 - [ ] RAGFlow 未配置或不可用时，上传 / 解析 / 检索返回明确错误；工作台列表、状态机、其余页面仍可打开。单测可覆盖配置缺失路径；需真实服务确认「其余功能不被拖垮」。
@@ -29,55 +29,55 @@
 
 作品状态只允许逐级前进：`draft → finished → published → practiced`。不可跳级、不可回退。作品只在外库；内库只有资产。
 
-- [x] 合法迁移成功，`revision` 加 1。单测可覆盖：`tests/domain/workflow.test.ts`、`tests/server/object-service.test.ts`。阶段 1：全量 Vitest 通过。
-- [x] 跳级、回退、对资产写状态，返回 409 `INVALID_TRANSITION` 或 400。单测可覆盖。阶段 1：全量 Vitest 通过。
-- [x] 已归档作品推进状态返回 409 `CONFLICT`（`details.archivedAt`）；取消归档后可继续。单测可覆盖。阶段 1：全量 Vitest 通过。
-- [x] 软删除只写 `deletedAt`，重复删除得到 404，不是幂等成功。单测可覆盖：`tests/server/object-repository.test.ts`。阶段 1：全量 Vitest 通过。
-- [x] `expectedRevision` 冲突时返回 409，不覆盖新写入。单测可覆盖。阶段 1：全量 Vitest 通过。
-- [x] 跨库迁移不能把外库资产直接改到内库（409 `LIBRARY_ENTRY_DENIED`）。内库资产可以降到外库。单测可覆盖。阶段 1：全量 Vitest 通过。
+- [x] 合法迁移成功，`revision` 加 1。单测可覆盖：`tests/domain/workflow.test.ts`、`tests/server/object-service.test.ts`。阶段 2：全量 Vitest 通过。
+- [x] 跳级、回退、对资产写状态，返回 409 `INVALID_TRANSITION` 或 400。单测可覆盖。阶段 2：全量 Vitest 通过。
+- [x] 已归档作品推进状态返回 409 `CONFLICT`（`details.archivedAt`）；取消归档后可继续。单测可覆盖。阶段 2：全量 Vitest 通过。
+- [x] 软删除只写 `deletedAt`，重复删除得到 404，不是幂等成功。单测可覆盖：`tests/server/object-repository.test.ts`。阶段 2：全量 Vitest 通过。
+- [x] `expectedRevision` 冲突时返回 409，不覆盖新写入。单测可覆盖。阶段 2：全量 Vitest 通过。
+- [x] 跨库迁移不能把外库资产直接改到内库（409 `LIBRARY_ENTRY_DENIED`）。内库资产可以降到外库。单测可覆盖。阶段 2：全量 Vitest 通过。
 
 ## C. practiced 沉淀
 
 `published → practiced` 不是普通状态迁移。同一请求（`POST /api/objects/{id}/practice`，或状态接口 `to=practiced` 转交的同一结算）里完成沉淀。不存在「已实践但未沉淀」。
 
-- [x] 同一事务创建内库资产：`type=asset`、`library=internal`、`sourceType=practiced_work`、`originWorkId` 指回作品、`aiStatus=approved`。单测可覆盖：`tests/server/practice.test.ts`。阶段 1：全量 Vitest 通过。本阶段没有改实践结算。
-- [x] 作品写入 `status=practiced`、`practicedAt`、`practiceMetrics`、`settledAssetId`，且作品仍在外库。单测可覆盖。阶段 1：全量 Vitest 通过。
-- [x] 任一步失败整笔回滚，作品留在 `published`。不出现无等级资产，也不出现没有资产的 practiced 作品。单测可覆盖。阶段 1：全量 Vitest 通过。
-- [x] 已结算作品再次实践不新建第二条资产（`settled_asset_id` 已有则返回既有结果 / 409 `CONFLICT`）。单测可覆盖。阶段 1：全量 Vitest 通过。
+- [x] 同一事务创建内库资产：`type=asset`、`library=internal`、`sourceType=practiced_work`、`originWorkId` 指回作品、`aiStatus=approved`。单测可覆盖：`tests/server/practice.test.ts`。阶段 2：全量 Vitest 通过。本阶段没有改实践结算。
+- [x] 作品写入 `status=practiced`、`practicedAt`、`practiceMetrics`、`settledAssetId`，且作品仍在外库。单测可覆盖。阶段 2：全量 Vitest 通过。
+- [x] 任一步失败整笔回滚，作品留在 `published`。不出现无等级资产，也不出现没有资产的 practiced 作品。单测可覆盖。阶段 2：全量 Vitest 通过。
+- [x] 已结算作品再次实践不新建第二条资产（`settled_asset_id` 已有则返回既有结果 / 409 `CONFLICT`）。单测可覆盖。阶段 2：全量 Vitest 通过。
 - [ ] practiced 后作品不自动归档，仍出现在默认列表、检索与图谱。单测可覆盖列表过滤；图谱侧需真实服务或现有图谱测试。
 
 ## D. 价值评分
 
 外库资产进内库只有打分 / 复核两条路。六维加权总分：≥75 自动入库并立刻五维评估；60–74 进入待复核；<60 留在外库。内库资产必须有五维分（各 1–5）和 S/A/B/C。等级阈值：S≥21，A 16–20，B 11–15，C≤10。
 
-- [x] 六维打分三条出口与上述阈值一致，服务端算总分。单测可覆盖：`tests/server/asset-score.test.ts`、`tests/domain/value.test.ts`。阶段 1 另加 `tests/server/lifecycle-score.test.ts`：自动路径仍是 ≥75 入库、60–74 待复核、<60 留外库。
-- [x] 仅 `needs_review` 可复核；通过则入库并评估，拒绝则留外库。单测可覆盖：`tests/server/asset-review.test.ts`。阶段 1：全量 Vitest 通过。自动评分不调用复核。
-- [x] 新建时显式选择内库：跳过外库打分，建好后立刻五维评估并带等级。单测可覆盖。阶段 1：全量 Vitest 通过。
-- [x] 内库资产缺少等级时数据库 CHECK 拒绝写入。单测可覆盖（含绕过应用层直写）。阶段 1：全量 Vitest 通过。
-- [x] 实践沉淀与内库评估在模型不可用时走确定性兜底（五维各 2 分 → C，`valueScores.source=fallback`），不跳过评估，实践结算不因此失败。单测可覆盖：`tests/server/practice.test.ts`。阶段 1：全量 Vitest 通过。
+- [x] 六维打分三条出口与上述阈值一致，服务端算总分。单测可覆盖：`tests/server/asset-score.test.ts`、`tests/domain/value.test.ts`、`tests/server/lifecycle-score.test.ts`。阶段 2：全量 Vitest 通过。没有改 75 / 60 分档。
+- [x] 仅 `needs_review` 可复核；通过则入库并评估，拒绝则留外库。单测可覆盖：`tests/server/asset-review.test.ts`。阶段 2：全量 Vitest 通过。自动评分不调用复核。
+- [x] 新建时显式选择内库：跳过外库打分，建好后立刻五维评估并带等级。单测可覆盖。阶段 2：全量 Vitest 通过。
+- [x] 内库资产缺少等级时数据库 CHECK 拒绝写入。单测可覆盖（含绕过应用层直写）。阶段 2：全量 Vitest 通过。
+- [x] 实践沉淀与内库评估在模型不可用时走确定性兜底（五维各 2 分 → C，`valueScores.source=fallback`），不跳过评估，实践结算不因此失败。单测可覆盖：`tests/server/practice.test.ts`。阶段 2：全量 Vitest 通过。
 - [ ] 价值重评、使用度复核不把「只改等级不改分」写成合法路径。单测可覆盖：`tests/server/reassess.test.ts`、`tests/server/usage-service.test.ts`。需真实服务：绑定真实模型时的打分不在本清单的假网关单测里。
 
 ## E. LightRAG 图谱与可视化
 
-- [x] 实体列表、默认两层邻域、图问答、手动同步的接口形状与 `docs/06_API.md` 第 9 节一致。LightRAG 不可用时这些接口返回 500，而不是拖垮其他路由。单测可覆盖：`tests/server/graph-service.test.ts`、`tests/server/graph-query.test.ts`、`tests/server/graph-answer.test.ts`。阶段 1：全量 Vitest 通过。知识包在图谱失败时仍返回资产，见 `tests/server/knowledge-pack-service.test.ts`。
+- [x] 实体列表、默认两层邻域、图问答、手动同步的接口形状与 `docs/06_API.md` 第 9 节一致。LightRAG 不可用时这些接口返回 500，而不是拖垮其他路由。单测可覆盖：`tests/server/graph-service.test.ts`、`tests/server/graph-query.test.ts`、`tests/server/graph-answer.test.ts`。阶段 2：全量 Vitest 通过。知识包在图谱失败时仍返回资产，见 `tests/server/knowledge-pack-service.test.ts`。
 - [ ] `/graph` 有 2D 聚焦、3D 星系、列表三种视图。桌面默认 3D；移动端、无 WebGL、`prefers-reduced-motion` 回落 2D。单测可覆盖：`tests/lib/graph-quality.test.ts` 的 `selectGraphMode`。需真实浏览器确认默认入口。
-- [x] 节点超过预算时 3D 布局走 Worker；画质分档抽稀；连续慢窗口只降档、不自动升档。单测可覆盖：`tests/lib/graph-layout-3d.test.ts`、`tests/lib/graph-quality.test.ts`。阶段 1：全量 Vitest 通过。
-- [x] 2D / 3D / 列表消费同一 `GraphViewModel`，切换视图不重新发明一套实体映射。单测可覆盖：`tests/lib/graph-model.test.ts`、`tests/lib/graph-contract.test.ts`。阶段 1：全量 Vitest 通过。
+- [x] 节点超过预算时 3D 布局走 Worker；画质分档抽稀；连续慢窗口只降档、不自动升档。单测可覆盖：`tests/lib/graph-layout-3d.test.ts`、`tests/lib/graph-quality.test.ts`。阶段 2：全量 Vitest 通过。
+- [x] 2D / 3D / 列表消费同一 `GraphViewModel`，切换视图不重新发明一套实体映射。单测可覆盖：`tests/lib/graph-model.test.ts`、`tests/lib/graph-contract.test.ts`。阶段 2：全量 Vitest 通过。
 - [ ] 读侧仍按账号归属过滤来源对象。答案正文的单租户限制保持文档中的现状，本阶段不把它改成多租户。单测可覆盖归属过滤；需真实 LightRAG 做一次手动同步与邻域查看。
 
 ## F. Logto 登录
 
-- [x] `AUTH_MODE=mock` 时使用固定本地身份，可进入 `/workspace`，不依赖 Logto。单测可覆盖会话解析与 `tests/health.test.ts`（健康检查无需登录：`GET /api/health`）。阶段 1：全量 Vitest 通过。浏览器只在 mock 身份下看了新按钮，没有用 Logto。
+- [x] `AUTH_MODE=mock` 时使用固定本地身份，可进入 `/workspace`，不依赖 Logto。单测可覆盖会话解析与 `tests/health.test.ts`（健康检查无需登录：`GET /api/health`）。阶段 2：全量 Vitest 通过。本阶段没有改登录，也没有用 Logto。
 - [ ] `AUTH_MODE=logto` 且四项 `LOGTO_*` 齐全时：`/api/logto/sign-in` 跳转授权页，回调后进入 `/workspace`，`/api/logto/sign-out` 清会话并回到 `/`。需真实服务。历史成功路径见 `docs/08_RUN_LOG.md`（测试账号 `pakp_test`）。
 - [ ] 缺任一 Logto 变量时接口失败并可见，不静默降级成已登录。单测或启动日志可覆盖。
-- [x] 未登录访问受保护页面 / 接口仍是 401 或既有跳转，不放行写操作。单测可覆盖：`tests/server/route-guard.test.ts`、`tests/server/authz.test.ts`。阶段 1：全量 Vitest 通过。新路由 `POST /api/lifecycle/score`、`GET /api/export/knowledge-pack` 都有 `requirePermission`。
-- [x] 管理员与 owner 引导仍按 ADR-012 / ADR-019：mock 恒为管理员；空库且 `sub` 在 `ADMIN_SUBS` 时授予 owner。单测可覆盖：`tests/server/user-service.test.ts`。阶段 1：全量 Vitest 通过。
+- [x] 未登录访问受保护页面 / 接口仍是 401 或既有跳转，不放行写操作。单测可覆盖：`tests/server/route-guard.test.ts`、`tests/server/authz.test.ts`、`tests/server/agent-tools.test.ts`。阶段 2：全量 Vitest 通过。`GET` / `POST /api/agent-tools` 都有 `requirePermission`。只读账号调知识包得到 403。
+- [x] 管理员与 owner 引导仍按 ADR-012 / ADR-019：mock 恒为管理员；空库且 `sub` 在 `ADMIN_SUBS` 时授予 owner。单测可覆盖：`tests/server/user-service.test.ts`。阶段 2：全量 Vitest 通过。
 
 ## G. 质量门
 
 在仓库根目录执行。文档与脚本规定的命令如下。Vitest 使用 `--maxWorkers=2`：`docs/07_PLAYBOOK.md` 与 `README.md` 写明默认 worker 池在内存偏紧时会 OOM，这不是测试失败。
 
-下列勾选代表阶段 1（2026-12-04）这次实跑。阶段 0 的结果留在文末，不再用上面的勾选表示。
+下列勾选代表阶段 2（2026-12-04）这次实跑。阶段 0 与阶段 1 的结果留在文末，不再用上面的勾选表示。
 
 ```bash
 npm run typecheck
@@ -140,3 +140,28 @@ npm run check:contrast
 - D：绑定真实模型时的打分。
 - E：`/graph` 的真实浏览器默认入口；真实 LightRAG 手动同步与邻域。
 - F：Logto 登录跳转；缺 Logto 变量时的启动日志。本阶段没有配 Logto。
+
+### 阶段 2（2026-12-04）
+
+- 新增只读 `GET` / `POST /api/agent-tools`。没有改六维权重、75 / 60 分档、五维等级或实践结算，也没有改 `lifecycle_jobs` 和知识包的写出规则。
+- 上面已勾选的 A–F 条目，依据是本次全量 Vitest。未勾选的仍是需要真实 RAGFlow、LightRAG、Logto 或真实浏览器的条目。本环境没有这些服务。
+- 新增单测：`tests/server/agent-tools.test.ts`（8 条）。覆盖与原服务结果一致、跨用户 404、本人作品 `NOT_AN_ASSET`、未知工具、只读账号不能导出、调用前后库行不变。
+- 已跑 `npm run build`（新增了路由）。第一次在编译并列出路由（含 `/api/agent-tools`）之后被 Next.js 的 `SecurityFatalError` 拦住；重试退出码 0。没有升级 Next.js。重试时有 5 条 Turbopack 动态文件访问警告，位置在既有的 `db/client.ts`、`admin-service.ts`、`llm-settings-service.ts`，不是本阶段改的文件。
+- HTTP（`AUTH_MODE=mock`，临时库，`next start`）：`GET /api/agent-tools` 200，目录 8 个工具且 `readonly: true`；`tool=practice` 返回 400 `UNKNOWN_TOOL`；不存在的 id 返回 404 `NOT_FOUND`；`search` 的 `mode=lexical` 返回 200、`total=0`。没有打开页面，因为本阶段没有改界面。
+
+| 命令 | 退出码 | 结论 | 是否既有问题 |
+|------|--------|------|----------------|
+| `npm run typecheck` | 0 | 通过 | 否 |
+| `npm run lint` | 0 | 0 error / 16 warning | 是。16 条仍是既有 `@typescript-eslint/no-unused-vars`，与阶段 0、阶段 1 相同，没有新增 |
+| `node ./node_modules/vitest/vitest.mjs run --maxWorkers=2` | 0 | 84 个文件（81 通过 / 3 跳过），1,114 条（1,109 通过 / 5 跳过），耗时 18.87s | 否。比阶段 1 多 1 个测试文件、8 条用例 |
+| `npm run check:theme` | 0 | 8 套主题各 98 tokens PASS；129 名（31 几何 + 98 主题），0 失败 | 否 |
+| `npm run check:contrast` | 0 | 每套主题 41/41 组通过 | 否 |
+| `npm run build` | 0 | 重试后通过，路由表含 `/api/agent-tools` | 第一次退出码 1 是 Next.js 的升级提示，重试后继续原构建。5 条 Turbopack 警告是既有文件 |
+
+未在云端复跑、因此保持未勾选：
+
+- A：原文与真实 RAGFlow 的字节对照；归档后真实检索不再命中；RAGFlow 不可用时「其余页面不被拖垮」的真服务确认。`search` 的语义层没有连真实 RAGFlow。
+- C：practiced 作品仍出现在真实图谱（列表过滤的单测已通过）。
+- D：绑定真实模型时的打分。本阶段没有调用打分。
+- E：`/graph` 的真实浏览器默认入口；真实 LightRAG 手动同步与邻域。`query_graph` 只用了假网关。
+- F：Logto 登录跳转；缺 Logto 变量时的启动日志。本阶段没有配 Logto。HTTP 烟测用的是 `AUTH_MODE=mock`。
