@@ -76,6 +76,8 @@
 | `WORK_MUST_BE_EXTERNAL` | 409 | 作品只能存在于外库：把作品建在内库、迁进内库，或在内库标记「已实践」（ADR-029） |
 | `LIBRARY_ENTRY_DENIED` | 409 | 外库资产想通过迁移接口进内库。合法入口只有 AI 高分、人工复核、实践结算三条（见 4.7） |
 | `EXTRACT_DUPLICATE` | 409 | 同一草稿已经提炼过资产，`details.assetId` 指向已有那条（见 4.13） |
+| `UNKNOWN_TOOL` | 400 | 只由 `POST /api/agent-tools` 抛出：`tool` 不在目录里。`details.tool` 是传入值，`details.allowed` 是合法名字。旧接口不返回这个码（见第 15 节） |
+| `NOT_AN_ASSET` | 422 | 只由 agent-tools 的 `get_asset` / `list_asset_content` 抛出：id 属于当前用户，但对象是作品。`details.id` 与 `details.type`。不存在、已删除或他人的对象仍是 404 `NOT_FOUND` |
 | `CATEGORY_EXISTS` | 409 | 同名词表分类已存在（ADR-023，见 6.2） |
 | `CATEGORY_ARCHIVED` | 409 | 命中的分类已停用，或迁移目标已停用（ADR-023，见 6.2、6.4） |
 | `CONSTRAINT_VIOLATION` | 422 | 数据库 CHECK 约束拒绝写入（服务层漏校验时的最后防线）；`details.reason = "LAST_OWNER"` 表示要移除或停用最后一个所有者（见 7.6） |
@@ -265,6 +267,8 @@
 | POST | `/api/objects/{id}/score` | 外库资产六维打分，按分数决定去向 | 200 |
 | POST | `/api/lifecycle/score` | 入队并评分当前用户的未打分外库资产（最多 5 条，需 `object:write`） | 200 |
 | GET | `/api/export/knowledge-pack` | 只读导出高价值内库知识包（Markdown + 元数据，需 `object:export`） | 200 |
+| GET | `/api/agent-tools` | 只读工具目录（需 `object:read`） | 200 |
+| POST | `/api/agent-tools` | 调用一个只读工具（见第 15 节） | 200 |
 | POST | `/api/objects/{id}/review` | 人工复核待复核资产（通过 / 拒绝） | 200 |
 | POST | `/api/objects/{id}/value-assess` | 内库资产重做 5 维价值评估 | 200 |
 | POST | `/api/objects/{id}/use` | 记录一次有效调用（停留 / 打开原文 / 复制 / 引用） | 200 |
@@ -318,14 +322,15 @@
 | GET | `/api/logto/sign-in-callback` | 登录回调（浏览器） | 307 |
 | GET | `/api/logto/sign-out` | 退出并清会话（浏览器） | 307 |
 
-合计 **65 条**「方法 × 路径」接口：**62 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **55 个导出 JSON 接口的 `route.ts` 文件**上。65 与 55 的差额来自 9 个挂了多个方法的文件（多出 10 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）、`/api/settings/import`（GET + PUT）、`/api/import/jobs`（GET + POST）。
+合计 **67 条**「方法 × 路径」接口：**64 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **56 个导出 JSON 接口的 `route.ts` 文件**上。67 与 56 的差额来自 10 个挂了多个方法的文件（多出 11 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）、`/api/settings/import`（GET + PUT）、`/api/import/jobs`（GET + POST）、`/api/agent-tools`（GET + POST）。
 
-另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 65 条能力数，也不在 55 个文件里。仓库里 `src/app/api` 下共 **57 个 `route.ts`**（55 + 这 2 个）。
+另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 67 条能力数，也不在 56 个文件里。仓库里 `src/app/api` 下共 **58 个 `route.ts`**（56 + 这 2 个）。
 
 > 2026-11-14 按代码逐条重核：上一版写的「47 条 / 39 个文件」比实际少 6 条，表格行数当时已含这 6 条但汇总数字没改。以后以「表格行数 − 2 条 308 行 = 能力数」与 `route.ts` 实际导出为准。
 >
 > 2026-11-15（ADR-041）：新增 `POST /api/import/extract`（12.10），62 → 63 条、52 → 53 个 JSON 文件、54 → 55 个 `route.ts`。该文件只有一个 POST 方法，不改变「9 个多方法文件」那条差额。
 > 2026-12-04（ADR-049）：新增 `POST /api/lifecycle/score` 与 `GET /api/export/knowledge-pack`，63 → 65 条、53 → 55 个 JSON 文件、55 → 57 个 `route.ts`。两个文件都只有一个方法，不改变「9 个多方法文件」那条差额。
+> 2026-12-04（ADR-050）：新增 `GET` 与 `POST /api/agent-tools`，65 → 67 条、55 → 56 个 JSON 文件、57 → 58 个 `route.ts`。该文件有两个方法，多方法文件 9 → 10 个，差额 10 → 11 条。
 
 权限：除 `/api/health` 与 `/api/logto/*` 外，每个接口都先过 `requirePermission()`，所需权限键写在各行说明里，矩阵见 7.4；`/api/graph/*` 在 LightRAG 不可用时返回 500。
 
@@ -3016,3 +3021,63 @@ curl -s -X PUT $BASE/api/settings/import \
 | 2026-11-14（ADR-032：批量导入） | 新增第 12 节「批量导入」6 条接口：`GET /api/import/jobs`（≤50 条）、`POST /api/import/jobs`（201，`{ name?, autoExtract? }`）、`GET /api/import/jobs/{id}`（作业 + 条目）、`POST /api/import/jobs/{id}/items`（multipart 逐份上传，命中重复返回 201 + `skipped` 条目）、`POST /api/import/jobs/{id}/cancel`（保留草稿与资产）、`POST /api/import/items/{id}/retry`；均需 `object:write`，跨账号 404。补入阶段机、格式白名单、100 文件 / 25 MB / 200 次模型调用 / 连续 5 条熔断等限制、作业与条目字段，以及「没有整单继续提炼接口」与「其它格式未逐类实机验收」两条未实现说明。同时按代码逐条重核端点总数：此前「47 条 / 39 个文件」少算 6 条（表格行数当时已含），本轮更正为 **59 条**（56 业务 / 系统 + 3 Logto，50 个 JSON route.ts + 2 个 308 文件 = 52）。第 11 节补 27–30 号 curl 示例；原「尚未实现」「变更记录」顺延为第 13、14 节 |
 | 2026-11-15（ADR-040：导入未提炼与提炼预算） | 新增第 12.8 / 12.9 两节、3 条方法 × 路径接口：`POST /api/import/jobs/{id}/extract`（「提炼这批」，`object:write` + owner，只入队，200 `{ job, queued }`；`cancelled` / 正在推进 / CAS 失败均 409）、`GET` 与 `PUT /api/settings/import`（`settings:read` / `settings:write`，`{ batchLimit, dailyLimit, dailyUsed, dailyDate, source }`，合法值 0 或 20–20000，越界 400 + `details.field`，审计动作 `settings.import.update`）。条目阶段加终态 `pending_extract`（「未提炼」，只能被「提炼这批」放回 `ready`）、作业状态加 `partial`（「部分完成」）；作业视图加 `pendingExtract` / `extractCallsUsed`，`modelCallLimit` 语义改为「本批提炼上限」（默认 400，取设置项），新增每日上限 1200；上传 / 取消闸门与单条重试（409）同步补 `partial` / `pending_extract`。第 13 节删掉「没有整单继续提炼接口」，改为提炼预算的真实模型停机验证边界。端点总数 59 → **62 条**（59 业务 / 系统 + 3 Logto），52 个 JSON `route.ts`（多方法文件 8 → 9 个，多出 9 → 10 条），`src/app/api` 下共 54 个 `route.ts`；第 11 节补 31–32 号 curl 示例 |
 | 2026-11-15（ADR-041：一键提炼与批次进度） | 新增 12.10 `POST /api/import/extract`（1 条方法 × 路径）：body 可省略，`{ jobIds?: string[] }`，缺省＝本人全部「`partial` / `failed` 且有未提炼」的作业，显式 `[]` 表示一个都不选；去空去重后 ≤100 个，形状或数量不合法 → 400 + `details.field = "jobIds"`；响应 `{ queued, jobs:[{id,queued}], blocked:[{id,reason}], skipped }`，**单个作业被拒（404 / 已取消 / 正在推进 / CAS 失败）只进 `blocked`，整次仍是 200**，与 12.8 的单作业 409 语义不同。作业字段新增 `extractBatch`（`{ total, done, failed, remaining, startedAt }`，按 `import_items.extract_batch_at` 归属批次，历史批次为 `null`），对应迁移 `drizzle/0017_import_extract_batch.sql`（加列 + `(job_id, extract_batch_at)` 索引，只回填迁移时在跑的作业）。12.8 补一句「进度看作业对象的 `extractBatch`」。端点总数 62 → **63 条**（60 业务 / 系统 + 3 Logto），53 个 JSON `route.ts`，`src/app/api` 下共 55 个 `route.ts` |
+| 2026-12-04（ADR-050：只读 agent-tools） | 新增第 15 节：`GET` 与 `POST /api/agent-tools`。成功体 `{ tool, data }`，`data` 与所映射接口相同。新增错误码 `UNKNOWN_TOOL`（400）、`NOT_AN_ASSET`（422），旧接口不抛。端点总数 65 → **67 条**（64 业务 / 系统 + 3 Logto），56 个 JSON `route.ts`，`src/app/api` 下共 58 个 `route.ts` |
+
+---
+
+## 15. 只读 agent-tools（ADR-050）
+
+给调用方的只读入口。不写对象、内容、队列、图谱或评分。原有接口保持原样，这里是同一套服务的另一层。
+
+### 15.1 `GET /api/agent-tools`
+
+**权限**：`object:read`。
+
+**响应**：`200`
+
+```json
+{
+  "readonly": true,
+  "tools": [
+    {
+      "name": "search",
+      "permission": "object:read",
+      "mapsTo": "GET /api/search",
+      "summary": "检索当前用户的内容。词法与语义规则、命中形状与搜索接口相同，作品命中也会出现。"
+    }
+  ]
+}
+```
+
+`tools` 固定 8 项，名字见下表。未登录 401。没有 `object:read` 为 403。
+
+### 15.2 `POST /api/agent-tools`
+
+**权限**：先要 `object:read`。`get_knowledge_pack` 还要 `object:export`（与 4.15.2 相同）。当前角色里，能导出的账号本来就有 `object:read`。
+
+**请求体**：
+
+```json
+{ "tool": "get_asset", "input": { "id": "01J..." } }
+```
+
+`input` 可省略，视为 `{}`。未知字段忽略。数字可以是 JSON 数字或数字字符串，不接受布尔。
+
+**成功**：`200`，`{ "tool": "<名字>", "data": <与映射接口相同的成功体> }`。
+
+**失败**：与第 1.4 节相同的信封。本入口额外使用 `UNKNOWN_TOOL` 与 `NOT_AN_ASSET`。
+
+| tool | 权限 | data 与谁相同 | input |
+|------|------|----------------|-------|
+| `search` | `object:read` | `GET /api/search` | `q`（必填）、`limit`、`library`、`threshold`、`mode`。作品命中会留下。语义层超时或不可用时只降级，与原接口相同 |
+| `get_asset` | `object:read` | `GET /api/objects/{id}` | `id`。只返回资产。本人的作品 → 422 `NOT_AN_ASSET`（`details.type = "work"`）。不存在、已删除、他人的资产或作品 → 404 `NOT_FOUND` |
+| `list_assets` | `object:read` | `GET /api/objects?type=asset` | 与 4.1 相同的筛选，但 `type` 固定为 `asset`。传入 `type=work` → 400。`ownerSub` 忽略，只看会话 |
+| `list_asset_content` | `object:read` | `GET /api/objects/{id}/content` | `id`。作品同样是 `NOT_AN_ASSET`。不下载原文 |
+| `query_graph` | `object:read` | `GET /api/graph` | `label`、`depth`（1–3）、`maxNodes`（50–600）。这是邻域子图，**不是** `POST /api/graph/query` |
+| `list_graph_labels` | `object:read` | `GET /api/graph/labels` | 无。LightRAG 不可用时与原接口一样失败，不拖垮其他工具 |
+| `list_graph_documents` | `object:read` | `GET /api/graph/entity/documents` | `label`。最多 10 条，按当前账号过滤 |
+| `get_knowledge_pack` | `object:export` | `GET /api/export/knowledge-pack` | `minLevel`、`graph`、`graphLabel`。`graph=local` 或未配置且未给 `graphLabel` 时不请求 LightRAG。只读，不计费 |
+
+归属只认会话里的 `sub`。请求体里写别人的 `ownerSub` 不会改查询范围。
+
+本阶段没有这些工具：评分、实践、复核、上传、同步、图谱写入、图增强问答、原文二进制下载。那些仍走原来的接口。

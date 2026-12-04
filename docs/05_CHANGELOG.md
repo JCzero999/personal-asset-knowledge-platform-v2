@@ -919,3 +919,11 @@
 - **知识包**：`GET /api/export/knowledge-pack` 只读导出等级不低于 A 的内库资产（Markdown 内嵌元数据）。库内子图是资产到来源作品的关系。LightRAG 失败不影响导出。不计费、不上架。
 - **入口**：工作台（星系与列表）和「系统状态」增加「评分未打分」「导出知识包」。
 - **质量门**：见回归清单「阶段 1」表。新增路由，已跑 `npm run build`。
+
+## 2026-12-04（阶段 2：只读 agent-tools）
+
+- **决策**：新增 **ADR-050**。不改 ADR-001～ADR-049 的已实施行为，不改评分权重、75 / 60 分档、实践结算，也不改阶段 1 的队列和知识包写出规则。
+- **入口**：`GET /api/agent-tools` 返回目录；`POST /api/agent-tools` 执行一个只读工具。成功体是 `{ tool, data }`，`data` 与所映射的现有接口相同。工具：`search`、`get_asset`、`list_assets`、`list_asset_content`、`query_graph`、`list_graph_labels`、`list_graph_documents`、`get_knowledge_pack`。
+- **契约**：新增错误码 `UNKNOWN_TOOL`（400）与 `NOT_AN_ASSET`（422），只有这个入口抛出。他人或已删除的对象仍是 404。入口要 `object:read`，知识包另要 `object:export`。`query_graph` 映射邻域查询，不映射会调用模型的图问答。
+- **不做**：不开始阶段 3，不升级 Next.js，不封装写入、评分或原文下载。
+- **质量门**：见回归清单「阶段 2」表。新增路由，已跑 `npm run build`（第一次被 Next.js 安全提示拦住，重试退出码 0，没有升级）。
