@@ -7,15 +7,20 @@ import type { ModuleNavItem } from "@/core/modules/types";
 export type NavKey = ModuleNavItem["key"];
 export type NavItem = ModuleNavItem;
 
+function homeNav(item: ModuleNavItem | undefined, id: string): ModuleNavItem {
+  if (!item) throw new Error(`模块 ${id} 缺少首页导航`);
+  return item;
+}
+
 /**
  * 一级导航的唯一数组。顺序是壳的展示顺序：工作台、检索、图谱、系统。
- * 文案与 href 来自各模块清单，过滤规则与原先的 `navItemsFor` 相同。
+ * 需求主题没有首页项，入口在系统目录里。
  */
 export const NAV_ITEMS: readonly NavItem[] = [
-  assetManifest.nav,
-  contentManifest.nav,
-  graphManifest.nav,
-  adminManifest.nav,
+  homeNav(assetManifest.nav, "asset"),
+  homeNav(contentManifest.nav, "content"),
+  homeNav(graphManifest.nav, "graph"),
+  homeNav(adminManifest.nav, "admin"),
 ];
 
 /** 当前身份可见的导航项。图标栏与首页共用这一份对象。 */

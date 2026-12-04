@@ -1,3 +1,5 @@
+> 本文件已归档，不再作为当前接手依据。现在请看仓库根目录 `HANDOFF_PROMPT.md` 和 `docs/20_FOLLOWUP_BLUEPRINT.md`。
+
 # AI 继续开发指导文档（Handoff）
 
 > 本文件供任意编码 Agent / DSH 环境直接阅读并执行。  

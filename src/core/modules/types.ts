@@ -19,10 +19,11 @@ export interface ModuleSkill {
 }
 
 export interface ModuleManifest {
-  id: "content" | "asset" | "graph" | "admin";
+  id: "content" | "asset" | "graph" | "admin" | "demand";
   title: string;
   summary: string;
-  nav: ModuleNavItem;
+  /** 没有首页导航的模块（需求主题）省略。首页四项不从这里自动增长。 */
+  nav?: ModuleNavItem;
   /**
    * 该模块对应的现有 App Router 文件（相对 `src/app`）。
    * 文件仍留在 `src/app`，这里只声明归属，不负责派发。

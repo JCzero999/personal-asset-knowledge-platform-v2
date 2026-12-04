@@ -148,6 +148,18 @@ export default async function AdminSystemPage() {
         </section>
       </div>
 
+      <section className="panel" id="admin-demand-topics" aria-labelledby="admin-demand-heading">
+        <div className="panel-heading">
+          <div>
+            <h2 id="admin-demand-heading">需求主题</h2>
+            <p>公开渠道和手写的题目先等人审核。没通过之前不当成确定需求，也不进知识库。</p>
+          </div>
+          <div className="panel-heading-actions">
+            <a className="text-button" href="/admin/demand-topics">去审核</a>
+          </div>
+        </div>
+      </section>
+
       <UsageReviewPanel
         canRun={hasPermission(session, "settings:write")}
         lastRun={usageReviewLastRun}

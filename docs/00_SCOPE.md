@@ -59,7 +59,7 @@ ADR-006 确认时，本仓库全部内容为：
 |------|------|
 | `docs/` | 产品/架构/阶段/ADR/集成/变更日志 |
 | `agents/` | CrewAI 进度管理多 Agent（非业务应用） |
-| `AI_CONTINUE_DEV_GUIDE.md` | 跨环境接手指南 |
+| `AI_CONTINUE_DEV_GUIDE.md` | 当时的跨环境接手指南。2026-12-04 起文件在 `docs/archive/AI_CONTINUE_DEV_GUIDE.md`，当前交接改看根目录 `HANDOFF_PROMPT.md` |
 | `requirements.txt` | 仅 agents 依赖（crewai 等） |
 
 当时**不存在**历史 Next.js 业务代码（无业务 `src/`、业务 `package.json`、旧 vault 实现等）。

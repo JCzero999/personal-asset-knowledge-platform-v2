@@ -39,7 +39,7 @@
 ## 2026-11-11
 - 仓库纳入 Git 版本控制，基线提交 `ebe32e6`（此前无版本控制）
 - 环境实测：Docker 29.9.2 运行中、Docker Compose v5.6.1、WSL 内有 Ubuntu 发行版；当前无容器运行，端口 3000 / 3001 / 9380 均空闲；本机内存 31.5 GB、D 盘可用 494 GB，满足 RAGFlow 资源要求
-- 同步 `docs/02_PHASES.md` 与 `AI_CONTINUE_DEV_GUIDE.md`：Docker / WSL 阻塞标记为解除，Phase 0 剩余项收敛为「拉起并验证 Logto 与 RAGFlow」；Logto 与 RAGFlow **仍未部署、未验证**
+- 同步 `docs/02_PHASES.md` 与 `docs/archive/AI_CONTINUE_DEV_GUIDE.md`（当时在仓库根目录）：Docker / WSL 阻塞标记为解除，Phase 0 剩余项收敛为「拉起并验证 Logto 与 RAGFlow」；Logto 与 RAGFlow **仍未部署、未验证**
 - 清理 `docs/05_CHANGELOG.md` 中 2026-10-26 的重复条目（保留含 ADR-005 的完整一条）
 
 ## 2026-11-11（补充）
@@ -948,9 +948,16 @@
 
 ## 2026-12-04（阶段 5：清理残留并按当前状态验收）
 
-- **决策**：新增 **ADR-053**。不改写 ADR-048～ADR-052 的决策正文，只追加状态指针。不改写 `00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md`，也不改写 `02_PHASES.md` 里的 Phase 0–6 记录。`goal.md` 没有方向变化，未改。
+- **决策**：新增 **ADR-053**。不改写 ADR-048～ADR-052 的决策正文，只追加状态指针。不改写 `00_SCOPE.md`、`docs/archive/01_PHASE1_DESIGN.md`（当时路径为 `docs/drafts/01_PHASE1_DESIGN.md`）、`docs/10_BACKLOG.md`，也不改写 `02_PHASES.md` 里的 Phase 0–6 记录。`goal.md` 没有方向变化，未改。
 - **删除**：`agents/backups/` 中 2026-10-27 的五份过期快照（正文仍写「所处阶段：Phase 0」）。备份目录会在下次写入前重新创建。
 - **注释**：RAGFlow 客户端与 `src/server/adapters/ragflow/README.md` 改为与现有方法一致。`content-store` / `object-repository` 端口注释不再把适配器或服务说成占位。`src/server/services/README.md` 写明哪些文件是重新导出、哪些实现仍留在原处。
 - **文档指针**：`plan.md`、`AGENTS.md`、`docs/02_PHASES.md` 的增强轨道一句、`README.md` 的当前计数与 `docs/01_ARCHITECTURE.md` 的一段指针，与阶段 0–5 已合入状态对齐。总览表不再写「阶段 4 未开始」。
 - **不做**：不删阶段 3 兼容重新导出，不改评分、实践结算、知识包与 agent-tools，不升级 Next.js，不开始阶段 6。
 - **质量门**：见回归清单「阶段 5」表。`npm run build` 第一次被 `SecurityFatalError` 拦住（退出码 1），重试同一命令退出码 0。
+
+## 2026-12-04（阶段 5 之后：需求主题记录，不是阶段 6）
+
+- **决策**：新增 **ADR-054**。不改写阶段 0–5 的计划正文。完整后续约定写在 `docs/20_FOLLOWUP_BLUEPRINT.md`。可复制的开工提示是根目录 `HANDOFF_PROMPT.md`。
+- **模块 demand**：新表 `demand_topics` 只存题目和来源说明，不存评论者。待审核可点通过或拒绝。每天 04:10 之后只调抖音开放平台热点词和 X 官方近期搜索；没密钥就跳过。入口在「系统 → 需求主题」，不改首页。不打分，不进知识库。
+- **还没做**：生成知识包与「生成内容」标记、闲鱼官方管家上架发货、只记闲鱼每日收入的看板、销售反馈评分。顺序以蓝图和 `HANDOFF_PROMPT.md` 为准。
+- **文档**：过期或一次性材料移到 `docs/archive/`，不删除。总目录是根目录 `INDEX.md`。

@@ -2,7 +2,7 @@
 
 > 用途：每个增强阶段结束后逐条勾选。未通过的条目不得被写成「原有功能不回退」。  
 > 勾选表示**本阶段复跑通过**，不是历史曾经通过。新阶段开始时把勾选清回未选，或在文末「阶段记录」另开一节，避免旧勾选冒充新结果。  
-> 权威关系：保护对象是当前已验证行为。增强目标以根目录 `goal.md`、`plan.md` 与 `docs/03_DECISIONS.md` 的 ADR-048 为准。`docs/00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 是既有阶段记录，不得覆盖上述三份。  
+> 权威关系：保护对象是当前已验证行为。增强目标以根目录 `goal.md`、`plan.md` 与 `docs/03_DECISIONS.md` 的 ADR-048 为准。`docs/00_SCOPE.md`、`docs/archive/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 是既有阶段记录，不得覆盖上述三份。  
 > 行为口径来自仓库现行文档（`README.md`、`docs/00_SCOPE.md`、`docs/06_API.md`、`docs/09_USER_GUIDE.md`、ADR-029）以及 2026-12-04 校准盘点。与这些文档冲突时，以代码与现行 API 文档为准，并先升维，不在回归里偷偷改规则。
 
 ## 怎么用

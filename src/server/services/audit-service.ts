@@ -188,5 +188,8 @@ export const AUDIT_ACTIONS = [
   "settings.llm.update",
   "settings.llm.apply",
   "settings.import.update",
+  "demand.topic.create",
+  "demand.topic.review",
+  "demand.topic.collect",
   "authz.denied",
 ] as const;

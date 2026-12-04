@@ -54,7 +54,7 @@
 
 ### 0.5 调研结论校准（已回填）
 
-`docs/14_REFERENCE_RESEARCH.md` 的结论已到，本文据此校准。**取交集、不另立一套**：
+`docs/archive/14_REFERENCE_RESEARCH.md` 的结论已到，本文据此校准。**取交集、不另立一套**：
 
 | 主题 | 调研建议 | 本文采用 | 说明 |
 |---|---|---|---|
@@ -1578,7 +1578,7 @@ Phase 6 拆解（详见 §6.8）：
 3. **首页是否替换现有 `/` 欢迎页**：本文默认替换，登录前显示同一银河页的禁用态；旧欢迎页保留到上线后一个版本，待产品确认。
 4. **深空银河是否允许用户关闭动态背景**：本文只做 `prefers-reduced-motion` 自动降级，未加手动开关；若需要，放到用户菜单“减少动态效果”。
 5. **是否允许新增 next-themes 依赖**：本文默认零依赖内联脚本；若 Architect 批准 1.5 KB 依赖，可平替，视觉与 token 不变（§0.5、§3.5）。
-6. **调研已回填**：`docs/14_REFERENCE_RESEARCH.md` 已并入 §0.5；管理后台采纳“自研轻量 RBAC + CASL、只借 shadcn 布局”，首页按 ADR-018 采纳“零依赖 Canvas 2D 单画布”，不引 WebGL。
+6. **调研已回填**：`docs/archive/14_REFERENCE_RESEARCH.md` 已并入 §0.5；管理后台采纳“自研轻量 RBAC + CASL、只借 shadcn 布局”，首页按 ADR-018 采纳“零依赖 Canvas 2D 单画布”，不引 WebGL。
 7. **ADR-023 / ADR-024 已定稿并合入 §6**：分类单选、`categories` / `category_code` 改名、内联创建开放给 `object:write`、标签改为先建后选；检索 2 字 / 200ms / 词法预览 8 条 / 不支持 `OR` 与括号。§6.0.2 的「差异开关」已删除。
 8. **`details.position` 的下标基准**：ADR-024 只说「给出错位置」，未写 0/1 基。§6.4.4 暂定 0 基、界面显示「第 position+1 个字符」；实现时与后端对齐一次即可，不改布局。
 
@@ -1599,7 +1599,7 @@ Phase 6 拆解（详见 §6.8）：
 | 当前首页 | `src/app/page.tsx`、`src/components/galaxy-home.tsx`（旧 `welcome-page.tsx` 已移除） |
 | 旧项目可借鉴的交互 | `docs/11_LEGACY_UI_AUDIT.md` §6、§7 |
 | 管理后台需求与权限矩阵 | `docs/12_REQUIREMENTS_V3.md` R3、R4 |
-| 开源参考与选型结论 | `docs/14_REFERENCE_RESEARCH.md` §A、§B、§C |
+| 开源参考与选型结论 | `docs/archive/14_REFERENCE_RESEARCH.md` §A、§B、§C |
 | 分类改名、单选与迁移 | `docs/03_DECISIONS.md` ADR-023 |
 | 检索触发、语法与排序 | `docs/03_DECISIONS.md` ADR-024 |
 

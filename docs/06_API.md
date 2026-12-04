@@ -321,6 +321,10 @@
 | GET | `/api/logto/sign-in` | 跳转 Logto 登录（浏览器） | 307 |
 | GET | `/api/logto/sign-in-callback` | 登录回调（浏览器） | 307 |
 | GET | `/api/logto/sign-out` | 退出并清会话（浏览器） | 307 |
+| GET | `/api/admin/demand-topics` | 需求主题队列（需 `system:read`） | 200 |
+| POST | `/api/admin/demand-topics` | 自己补一条需求题目（需 `settings:write`） | 201 |
+| POST | `/api/admin/demand-topics/{id}` | 通过或拒绝一条待审核题目 | 200 |
+| POST | `/api/admin/demand-topics/collect` | 马上按官方渠道收一轮；缺密钥则跳过 | 200 |
 
 合计 **67 条**「方法 × 路径」接口：**64 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **56 个导出 JSON 接口的 `route.ts` 文件**上。67 与 56 的差额来自 10 个挂了多个方法的文件（多出 11 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）、`/api/settings/import`（GET + PUT）、`/api/import/jobs`（GET + POST）、`/api/agent-tools`（GET + POST）。
 
@@ -2133,6 +2137,23 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 | `levelDistribution` | 当前账号内库资产的 `{ S, A, B, C }` 条数 |
 
 **主要错误**：401 / 403（缺 `settings:read`）。
+
+---
+
+### 7.11 需求主题（ADR-054）
+
+只记题目。不记评论者。未审核的条目不能当成确认需求。
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/demand-topics?status=pending\|approved\|rejected\|all` | `system:read` | 列出题目。默认待审核 |
+| POST | `/api/admin/demand-topics` | `settings:write` | 自己补一条。正文 `{ topicText, sourceUrl?, sourceTopicId? }`。成功 201 |
+| POST | `/api/admin/demand-topics/{id}` | `settings:write` | `{ status: "approved" \| "rejected" }`。只有待审核能改，否则 409 |
+| POST | `/api/admin/demand-topics/collect` | `settings:write` | 马上收一轮。没配密钥时 200，渠道状态是跳过，不是 500 |
+
+成功的题目对象只有：`id`、`topicText`、`channel`（`manual` / `douyin` / `x`）、`sourceUrl`、`sourceTopicId`、`status`、`collectedAt`、`reviewedAt`。
+
+2026-12-04：上面四条使方法×路径由 67 增至 71，JSON 路由文件由 56 增至 59，`route.ts` 由 58 增至 61。
 
 ---
 
