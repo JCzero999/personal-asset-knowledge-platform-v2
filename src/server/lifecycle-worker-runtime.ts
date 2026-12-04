@@ -15,6 +15,13 @@ import { runLifecycleScoreTick } from "./services/lifecycle-service";
 const DEFAULT_INTERVAL_MS = 30_000;
 const DEFAULT_FIRST_DELAY_MS = 15_000;
 
+/** 不看 RAGFlow。只有显式 `LIFECYCLE_SCORE_ENABLED=false` 才不启动。 */
+export function lifecycleWorkerShouldStart(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.LIFECYCLE_SCORE_ENABLED !== "false";
+}
+
 interface WorkerGlobal {
   __pakpLifecycleTimer?: ReturnType<typeof setInterval>;
   __pakpLifecycleFirstCheck?: ReturnType<typeof setTimeout>;
@@ -69,7 +76,7 @@ function checkOnce(): void {
 
 export function startLifecycleWorker(): void {
   if (holder.__pakpLifecycleTimer || holder.__pakpLifecycleFirstCheck) return;
-  if (process.env.LIFECYCLE_SCORE_ENABLED === "false") return;
+  if (!lifecycleWorkerShouldStart(process.env)) return;
 
   const intervalMs = positiveMs(
     process.env.LIFECYCLE_SCORE_INTERVAL_MS,

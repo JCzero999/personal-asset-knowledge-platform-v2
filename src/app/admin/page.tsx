@@ -107,7 +107,7 @@ export default async function AdminOverviewPage() {
           <div className="panel-heading">
             <div>
               <h2 id="admin-failures-heading">最近失败</h2>
-              <p>同步与解析各取最近几条，按时间倒序。</p>
+              <p>同步、解析与评分各取最近几条，按时间倒序。</p>
             </div>
             <span className="meta-chip">{failures.length} 条</span>
           </div>
@@ -117,15 +117,15 @@ export default async function AdminOverviewPage() {
               <span className="empty-icon"><Icon name="check" size={26} /></span>
               <div className="empty-copy">
                 <strong>没有失败的记录</strong>
-                <p>同步队列与解析状态都正常。</p>
+                <p>同步、解析和评分都没有停住的失败。</p>
               </div>
             </div>
           ) : (
             <ul className="admin-failure-list">
               {failures.map((failure) => (
                 <li className="admin-failure" key={`${failure.kind}-${failure.id}`}>
-                  <span className={`admin-badge is-${failure.kind === "sync" ? "error" : "warn"}`}>
-                    {failure.kind === "sync" ? "同步" : "解析"}
+                  <span className={`admin-badge is-${failure.kind === "parse" ? "warn" : "error"}`}>
+                    {failure.kind === "sync" ? "同步" : failure.kind === "score" ? "评分" : "解析"}
                   </span>
                   <div>
                     <strong>{failure.target}</strong>

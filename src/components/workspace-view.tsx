@@ -35,6 +35,7 @@ import { ObjectDetail } from "./object-detail";
 import { ObjectFilters } from "./object-filters";
 import { PreviewProvider } from "./preview-provider";
 import { LifecycleActions } from "./lifecycle-actions";
+import type { LifecycleQueueStatus } from "@/lib/lifecycle-score";
 import { RecordList } from "./record-list";
 import { WorkspaceGalaxy } from "./workspace-galaxy";
 
@@ -318,6 +319,7 @@ export function WorkspaceView({
   selected,
   selectedRefs,
   vocabulary,
+  lifecycleQueue = null,
 }: {
   session: Session;
   signOutHref?: string | null;
@@ -339,6 +341,8 @@ export function WorkspaceView({
   selectedRefs: ContentRef[];
   /** 词表快照：列表、详情、新建面板、筛选与目录共用同一份（ADR-016）。 */
   vocabulary: VocabularySnapshot;
+  /** 本人评分队列的只读快照。空队列不在按钮旁加字。 */
+  lifecycleQueue?: LifecycleQueueStatus | null;
 }) {
   const now = new Date();
   const { categories } = vocabulary;
@@ -529,6 +533,7 @@ export function WorkspaceView({
               variant="stack"
               canScore={hasPermission(session, "object:write")}
               canExport={hasPermission(session, "object:export")}
+              queue={lifecycleQueue}
             />
           }
         />
@@ -552,6 +557,7 @@ export function WorkspaceView({
             <LifecycleActions
               canScore={hasPermission(session, "object:write")}
               canExport={hasPermission(session, "object:export")}
+              queue={lifecycleQueue}
             />
           </div>
         </header>

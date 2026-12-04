@@ -3,7 +3,11 @@
 import { useState } from "react";
 
 import { callJson } from "@/lib/api-fetch";
-import type { LifecycleScorePassResult } from "@/lib/lifecycle-score";
+import {
+  lifecycleQueueNote,
+  type LifecycleQueueStatus,
+  type LifecycleScorePassResult,
+} from "@/lib/lifecycle-score";
 
 /**
  * 工作台与系统页共用的两个阶段 1 按钮。
@@ -45,10 +49,13 @@ function scoreMessage(result: LifecycleScorePassResult): string {
 export function LifecycleActions({
   canScore,
   canExport,
+  queue = null,
   variant = "inline",
 }: {
   canScore: boolean;
   canExport: boolean;
+  /** 服务端读到的本人评分队列。没有读到时不显示。 */
+  queue?: LifecycleQueueStatus | null;
   variant?: "inline" | "stack" | "panel";
 }) {
   const [busy, setBusy] = useState<"score" | "export" | null>(null);
@@ -103,17 +110,32 @@ export function LifecycleActions({
     </>
   );
 
+  const queueText = lifecycleQueueNote(queue);
+  const queueNote = queueText ? (
+    <p
+      className={`lifecycle-actions-note${queue?.stopped ? " is-error" : ""}`}
+      role={queue?.stopped ? "alert" : "status"}
+    >
+      {queueText}
+    </p>
+  ) : null;
   const note = message ? (
     <p className="lifecycle-actions-note" role="status">{message}</p>
   ) : error ? (
     <p className="lifecycle-actions-note is-error" role="alert">{error}</p>
+  ) : null;
+  const notes = queueNote || note ? (
+    <>
+      {queueNote}
+      {note}
+    </>
   ) : null;
 
   if (variant === "stack") {
     return (
       <div className="lifecycle-actions is-stack">
         {buttons}
-        {note}
+        {notes}
       </div>
     );
   }
@@ -130,7 +152,7 @@ export function LifecycleActions({
           </div>
         </div>
         <div className="lifecycle-actions">{buttons}</div>
-        {note}
+        {notes}
       </section>
     );
   }
@@ -138,7 +160,7 @@ export function LifecycleActions({
   return (
     <div className="lifecycle-actions">
       {buttons}
-      {note}
+      {notes}
     </div>
   );
 }

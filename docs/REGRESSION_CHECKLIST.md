@@ -12,7 +12,7 @@
 3. 标了「需真实服务」的条目：没连上 RAGFlow / LightRAG / Logto 时记「未测」，不要勾选。
 4. 观察到与下列预期不一致：停手，写升维报告，禁止为了勾选去改核心规则或数据模型。
 
-阶段 0 只建立本清单并实跑质量门。阶段 1、阶段 2、阶段 3 都用全量 Vitest 勾了「单测可覆盖」且不依赖真实服务的条目。标了「需真实服务」或「需真实浏览器」的条目保持未勾选。下面的勾选是阶段 3 这次复跑，不是阶段 2 的旧结果。
+阶段 0 只建立本清单并实跑质量门。阶段 1 至阶段 4 都用全量 Vitest 勾了「单测可覆盖」且不依赖真实服务的条目。标了「需真实服务」或「需真实浏览器」的条目保持未勾选，除非本阶段用未配置 / 主动失败把该条钉住。下面的勾选是阶段 4 这次复跑，不是阶段 3 的旧结果。
 
 ## A. 上传 / 解析 / 检索 / 下载
 
@@ -69,7 +69,7 @@
 
 - [x] `AUTH_MODE=mock` 时使用固定本地身份，可进入 `/workspace`，不依赖 Logto。单测可覆盖会话解析与 `tests/health.test.ts`（健康检查无需登录：`GET /api/health`）。阶段 3：全量 Vitest 通过。本阶段没有改登录，也没有用 Logto。
 - [ ] `AUTH_MODE=logto` 且四项 `LOGTO_*` 齐全时：`/api/logto/sign-in` 跳转授权页，回调后进入 `/workspace`，`/api/logto/sign-out` 清会话并回到 `/`。需真实服务。历史成功路径见 `docs/08_RUN_LOG.md`（测试账号 `pakp_test`）。
-- [ ] 缺任一 Logto 变量时接口失败并可见，不静默降级成已登录。单测或启动日志可覆盖。
+- [x] 缺任一 Logto 变量时接口失败并可见，不静默降级成已登录。单测或启动日志可覆盖：`tests/server/bridge-degradation.test.ts`。阶段 4：`AUTH_MODE=mock` 且四项 `LOGTO_*` 都空时，`GET /api/logto/sign-in` 返回 500，服务日志写出缺少的变量名，没有变成已登录。
 - [x] 未登录访问受保护页面 / 接口仍是 401 或既有跳转，不放行写操作。单测可覆盖：`tests/server/route-guard.test.ts`、`tests/server/authz.test.ts`、`tests/server/agent-tools.test.ts`。阶段 3：全量 Vitest 通过。`GET` / `POST /api/agent-tools` 都有 `requirePermission`。只读账号调知识包得到 403。
 - [x] 管理员与 owner 引导仍按 ADR-012 / ADR-019：mock 恒为管理员；空库且 `sub` 在 `ADMIN_SUBS` 时授予 owner。单测可覆盖：`tests/server/user-service.test.ts`。阶段 3：全量 Vitest 通过。
 
@@ -77,7 +77,7 @@
 
 在仓库根目录执行。文档与脚本规定的命令如下。Vitest 使用 `--maxWorkers=2`：`docs/07_PLAYBOOK.md` 与 `README.md` 写明默认 worker 池在内存偏紧时会 OOM，这不是测试失败。
 
-下列勾选代表阶段 3（2026-12-04）这次实跑。阶段 0、阶段 1 与阶段 2 的结果留在文末，不再用上面的勾选表示。
+下列勾选代表阶段 4（2026-12-04）这次实跑。阶段 0 至阶段 3 的结果留在文末，不再用上面的勾选表示。
 
 ```bash
 npm run typecheck
@@ -190,3 +190,31 @@ npm run check:contrast
 - D：绑定真实模型时的打分。本阶段没有调用打分。
 - E：`/graph` 的真实浏览器默认入口（2D / 3D / 列表切换）；真实 LightRAG 手动同步与邻域。页面在未配置 LightRAG 时返回 200，但没有用浏览器确认默认 3D。
 - F：Logto 登录跳转；缺 Logto 变量时的启动日志。本阶段没有配 Logto。HTTP 烟测用的是 `AUTH_MODE=mock`。
+
+### 阶段 4（2026-12-04）
+
+- 评分失败三次后仍停在 `failed`，不自动重排。工作台和系统状态在原按钮旁显示「评分已停止」；系统总览的最近失败增加「评分」。空队列不额外加字。没有改六维权重、75 / 60、实践结算、知识包写出规则，也没有改阶段 2 已有八个工具的入参和错误码。
+- 上面已勾选的 A–F 条目，依据是本次全量 Vitest，另加本阶段的降级单测与 mock 烟测。未勾选的仍是需要真实 RAGFlow、LightRAG、Logto 登录跳转或真实浏览器默认入口的条目。
+- 新增单测：`tests/server/bridge-degradation.test.ts`（9 条）。`tests/server/lifecycle-score.test.ts`、`tests/server/agent-tools.test.ts`、`tests/server/admin-service.test.ts` 各加 1 条。
+- F「缺任一 Logto 变量」本次勾选：单测对四个变量逐个抛出带变量名的错误；`GET /api/logto/sign-in` 在四项都空时返回 500，日志为 `AUTH_MODE=logto 缺少环境变量：LOGTO_ENDPOINT、LOGTO_APP_ID、LOGTO_APP_SECRET、LOGTO_COOKIE_SECRET`。响应体不是 JSON 信封。没有退回 mock 会话。
+- 已跑 `npm run build`。第一次在列出全部既有路由（含 `/api/agent-tools`，没有新路径）之后被 Next.js 的 `SecurityFatalError` 拦住；重试退出码 0。没有升级 Next.js。重试仍有 5 条既有 Turbopack 动态文件访问警告：`db/client.ts`、`llm-settings-service.ts`、`admin-service.ts` 的 `path.resolve` / `statSync`，位置与阶段 3 相同。
+- HTTP（`AUTH_MODE=mock`，临时库，`next start`，未配 RAGFlow / LightRAG / Logto）：`GET /api/health` 200 且 `authMode=mock`；`/`、`/workspace`、`/search`、`/graph`、`/admin`、`/admin/system`、`/import` 均为 200。`GET /api/graph/labels` 400 `VALIDATION_FAILED`（baseUrl 为空），`/graph` 仍 200，页内有「图谱服务暂时没有响应，请确认本机 LightRAG 已启动。」`GET /api/search?mode=lexical` 200、`semantic.status=skipped`。带检索词的 `/search` 200，服务日志里语义层降级为缺少 RAGFlow 配置，页面没有 500。`GET /api/agent-tools` 200，目录 9 个工具且 `readonly: true`。插入一条失败评分后，`get_lifecycle_status` 返回 `stopped: true`，请求里的 `ownerSub` 被忽略；`tool=practice` 仍是 400 `UNKNOWN_TOOL`。工作台、系统状态出现「评分已停止」和「模型连接失败」；系统总览出现「评分」。没有做真实浏览器点击。
+
+| 命令 | 退出码 | 结论 | 是否既有问题 |
+|------|--------|------|----------------|
+| `npm run typecheck` | 0 | 通过 | 否 |
+| `npm run lint` | 0 | 0 error / 16 warning | 是。16 条仍是既有 `@typescript-eslint/no-unused-vars`，与阶段 0 至阶段 3 相同，没有新增 |
+| `node ./node_modules/vitest/vitest.mjs run --maxWorkers=2` | 0 | 87 个文件（84 通过 / 3 跳过），1,135 条（1,130 通过 / 5 跳过），耗时 15.19s | 否。比阶段 3 多 1 个测试文件、12 条用例 |
+| `npm run check:theme` | 0 | 8 套主题各 98 tokens PASS；129 名（31 几何 + 98 主题），0 失败 | 否 |
+| `npm run check:contrast` | 0 | 每套主题 41/41 组通过 | 否 |
+| `npm run build` | 0 | 重试后通过。路由表与阶段 3 相同，含 `/api/agent-tools`，没有新的 Agent 路径 | 第一次退出码 1 是 Next.js 的升级提示，重试后继续原构建。5 条 Turbopack 警告是既有文件访问 |
+
+未在云端复跑、因此保持未勾选：
+
+- A：原文与真实 RAGFlow 的字节对照；归档后真实检索不再命中。RAGFlow 未配置时页面仍是 200 已在上面的 HTTP 里看到，但「检索返回明确错误」与现行混合检索降级（`semantic.status=unavailable`，整次仍 200）不一致，所以 A 的那一条没有改成勾选。上传缺配置是 `INTERNAL`，同步缺配置抛错且任务留在 `pending`，见 `tests/server/bridge-degradation.test.ts`。
+- C：practiced 作品仍出现在真实图谱（列表过滤的单测已通过）。
+- D：绑定真实模型时的打分。本阶段没有改打分。
+- E：`/graph` 的真实浏览器默认入口（2D / 3D / 列表切换）；真实 LightRAG 手动同步与邻域。未配置时页面 200、接口 400，但没有用浏览器确认默认 3D。
+- F：Logto 登录跳转。缺变量这一条已勾。HTTP 烟测的页面用的是 `AUTH_MODE=mock`。
+
+已知限制：Agent 能看见评分停住，不能把失败任务放回队列。恢复仍是人点「评分未打分」。没有自动重排，避免改 ADR-049。

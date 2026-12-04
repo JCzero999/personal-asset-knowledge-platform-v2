@@ -1,7 +1,11 @@
-import { and, asc, eq, inArray, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte, notExists, or, sql } from "drizzle-orm";
 
 import { isDomainError } from "@/domain/errors";
-import type { LifecycleScorePassResult, LifecycleScoreStep } from "./lifecycle-score";
+import type {
+  LifecycleQueueStatus,
+  LifecycleScorePassResult,
+  LifecycleScoreStep,
+} from "./lifecycle-score";
 import { permissionsForRoles, ROLE_PERMISSIONS, type ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
@@ -140,6 +144,72 @@ export function enqueueUnscoredAssets(
   }
 
   return inserted;
+}
+
+/**
+ * 只读查看该用户的评分队列。不入队、不认领、不重排。
+ * 归属只认传入的 `ownerSub`（调用方应传会话里的 sub）。
+ */
+export function readLifecycleQueueStatus(
+  db: AppDatabase,
+  ownerSub: string,
+  options: { env?: Record<string, string | undefined> } = {},
+): LifecycleQueueStatus {
+  const env = options.env ?? process.env;
+  const rows = db
+    .select({
+      state: lifecycleJobs.state,
+      count: sql<number>`count(*)`,
+    })
+    .from(lifecycleJobs)
+    .where(and(eq(lifecycleJobs.ownerSub, ownerSub), eq(lifecycleJobs.action, "score")))
+    .groupBy(lifecycleJobs.state)
+    .all();
+
+  const counts = { pending: 0, running: 0, failed: 0 };
+  for (const row of rows) {
+    if (row.state === "pending" || row.state === "running" || row.state === "failed") {
+      counts[row.state] = Number(row.count);
+    }
+  }
+
+  const latest = db
+    .select({
+      objectId: lifecycleJobs.objectId,
+      message: lifecycleJobs.lastError,
+      attempts: lifecycleJobs.attempts,
+      updatedAt: lifecycleJobs.updatedAt,
+      title: objects.title,
+    })
+    .from(lifecycleJobs)
+    .leftJoin(objects, eq(objects.id, lifecycleJobs.objectId))
+    .where(
+      and(
+        eq(lifecycleJobs.ownerSub, ownerSub),
+        eq(lifecycleJobs.action, "score"),
+        eq(lifecycleJobs.state, "failed"),
+      ),
+    )
+    .orderBy(desc(lifecycleJobs.updatedAt), desc(lifecycleJobs.id))
+    .limit(1)
+    .get();
+
+  return {
+    workerEnabled: env.LIFECYCLE_SCORE_ENABLED !== "false",
+    pending: counts.pending,
+    running: counts.running,
+    failed: counts.failed,
+    stopped: counts.failed > 0,
+    latestFailure: latest
+      ? {
+          objectId: latest.objectId,
+          title: latest.title ?? null,
+          message: latest.message?.trim() || "评分失败，没有留下原因",
+          attempts: latest.attempts,
+          updatedAt: latest.updatedAt,
+        }
+      : null,
+  };
 }
 
 /** 把该用户已失败的评分任务放回队首，次数清零。 */

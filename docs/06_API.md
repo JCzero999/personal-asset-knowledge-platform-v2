@@ -3022,6 +3022,7 @@ curl -s -X PUT $BASE/api/settings/import \
 | 2026-11-15（ADR-040：导入未提炼与提炼预算） | 新增第 12.8 / 12.9 两节、3 条方法 × 路径接口：`POST /api/import/jobs/{id}/extract`（「提炼这批」，`object:write` + owner，只入队，200 `{ job, queued }`；`cancelled` / 正在推进 / CAS 失败均 409）、`GET` 与 `PUT /api/settings/import`（`settings:read` / `settings:write`，`{ batchLimit, dailyLimit, dailyUsed, dailyDate, source }`，合法值 0 或 20–20000，越界 400 + `details.field`，审计动作 `settings.import.update`）。条目阶段加终态 `pending_extract`（「未提炼」，只能被「提炼这批」放回 `ready`）、作业状态加 `partial`（「部分完成」）；作业视图加 `pendingExtract` / `extractCallsUsed`，`modelCallLimit` 语义改为「本批提炼上限」（默认 400，取设置项），新增每日上限 1200；上传 / 取消闸门与单条重试（409）同步补 `partial` / `pending_extract`。第 13 节删掉「没有整单继续提炼接口」，改为提炼预算的真实模型停机验证边界。端点总数 59 → **62 条**（59 业务 / 系统 + 3 Logto），52 个 JSON `route.ts`（多方法文件 8 → 9 个，多出 9 → 10 条），`src/app/api` 下共 54 个 `route.ts`；第 11 节补 31–32 号 curl 示例 |
 | 2026-11-15（ADR-041：一键提炼与批次进度） | 新增 12.10 `POST /api/import/extract`（1 条方法 × 路径）：body 可省略，`{ jobIds?: string[] }`，缺省＝本人全部「`partial` / `failed` 且有未提炼」的作业，显式 `[]` 表示一个都不选；去空去重后 ≤100 个，形状或数量不合法 → 400 + `details.field = "jobIds"`；响应 `{ queued, jobs:[{id,queued}], blocked:[{id,reason}], skipped }`，**单个作业被拒（404 / 已取消 / 正在推进 / CAS 失败）只进 `blocked`，整次仍是 200**，与 12.8 的单作业 409 语义不同。作业字段新增 `extractBatch`（`{ total, done, failed, remaining, startedAt }`，按 `import_items.extract_batch_at` 归属批次，历史批次为 `null`），对应迁移 `drizzle/0017_import_extract_batch.sql`（加列 + `(job_id, extract_batch_at)` 索引，只回填迁移时在跑的作业）。12.8 补一句「进度看作业对象的 `extractBatch`」。端点总数 62 → **63 条**（60 业务 / 系统 + 3 Logto），53 个 JSON `route.ts`，`src/app/api` 下共 55 个 `route.ts` |
 | 2026-12-04（ADR-050：只读 agent-tools） | 新增第 15 节：`GET` 与 `POST /api/agent-tools`。成功体 `{ tool, data }`，`data` 与所映射接口相同。新增错误码 `UNKNOWN_TOOL`（400）、`NOT_AN_ASSET`（422），旧接口不抛。端点总数 65 → **67 条**（64 业务 / 系统 + 3 Logto），56 个 JSON `route.ts`，`src/app/api` 下共 58 个 `route.ts` |
+| 2026-12-04（ADR-052：评分队列只读） | 第 15 节目录 8 → **9** 项，新增只读 `get_lifecycle_status`。没有新的 HTTP 路径，端点总数仍是 **67 条**。阶段 2 已有八个工具的入参、成功体和错误码不变 |
 
 ---
 
@@ -3049,7 +3050,7 @@ curl -s -X PUT $BASE/api/settings/import \
 }
 ```
 
-`tools` 固定 8 项，名字见下表。未登录 401。没有 `object:read` 为 403。
+`tools` 固定 9 项，名字见下表。未登录 401。没有 `object:read` 为 403。九项都是只读，`readonly` 仍是 `true`。
 
 ### 15.2 `POST /api/agent-tools`
 
@@ -3077,7 +3078,8 @@ curl -s -X PUT $BASE/api/settings/import \
 | `list_graph_labels` | `object:read` | `GET /api/graph/labels` | 无。LightRAG 不可用时与原接口一样失败，不拖垮其他工具 |
 | `list_graph_documents` | `object:read` | `GET /api/graph/entity/documents` | `label`。最多 10 条，按当前账号过滤 |
 | `get_knowledge_pack` | `object:export` | `GET /api/export/knowledge-pack` | `minLevel`、`graph`、`graphLabel`。`graph=local` 或未配置且未给 `graphLabel` 时不请求 LightRAG。只读，不计费 |
+| `get_lifecycle_status` | `object:read` | 无单独人机 HTTP。页面渲染时读的是同一个只读函数 | 无必填字段。`ownerSub` 忽略。`data` 为 `{ workerEnabled, pending, running, failed, stopped, latestFailure }`。`latestFailure` 为 `null` 或 `{ objectId, title, message, attempts, updatedAt }`。不重排、不打分、不写库 |
 
 归属只认会话里的 `sub`。请求体里写别人的 `ownerSub` 不会改查询范围。
 
-本阶段没有这些工具：评分、实践、复核、上传、同步、图谱写入、图增强问答、原文二进制下载。那些仍走原来的接口。
+没有这些写入工具：评分、实践、复核、上传、同步、图谱写入、图增强问答、原文二进制下载。那些仍走原来的接口。`get_lifecycle_status` 只报告评分队列有没有停住。

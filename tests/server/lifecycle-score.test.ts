@@ -7,8 +7,10 @@ import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
 import { lifecycleJobs } from "../../src/server/db/schema";
 import { SqliteObjectRepository } from "../../src/server/repositories/sqlite-object-repository";
 import type { AiChatFn } from "../../src/server/services/asset-ai";
+import { lifecycleQueueNote } from "../../src/lib/lifecycle-score";
 import {
   LIFECYCLE_SCORE_MAX_ATTEMPTS,
+  readLifecycleQueueStatus,
   runLifecycleScorePass,
   runLifecycleScoreTick,
 } from "../../src/server/services/lifecycle-service";
@@ -193,5 +195,67 @@ describe("lifecycle score", () => {
     expect((await repo.findById(mine.id))?.aiStatus).toBe("low_value");
     expect((await repo.findById(theirs.id))?.aiStatus).toBe("unscored");
     expect(jobFor(theirs.id)).toBeUndefined();
+  });
+
+  it("失败停住后只读快照可见，且不改队列、不看见别人的任务", async () => {
+    const asset = await externalAsset();
+    const now = "2026-12-04T00:00:00.000Z";
+    await runLifecycleScoreTick(
+      handle.db,
+      { chat: chat({ scoreError: true }), model: "test-model" },
+      { now },
+    );
+    const stuck = jobFor(asset.id);
+    expect(stuck?.state).toBe("pending");
+
+    for (let attempt = 1; attempt < LIFECYCLE_SCORE_MAX_ATTEMPTS; attempt += 1) {
+      await runLifecycleScoreTick(
+        handle.db,
+        { chat: chat({ scoreError: true }), model: "test-model" },
+        { now: new Date(Date.parse(now) + attempt * 120_000).toISOString() },
+      );
+    }
+
+    const failed = jobFor(asset.id);
+    expect(failed?.state).toBe("failed");
+    const snapshot = JSON.stringify(failed);
+
+    const status = readLifecycleQueueStatus(handle.db, "u1", {
+      env: { LIFECYCLE_SCORE_ENABLED: "false" },
+    });
+    expect(status.workerEnabled).toBe(false);
+    expect(status.stopped).toBe(true);
+    expect(status.failed).toBe(1);
+    expect(status.latestFailure).toMatchObject({
+      objectId: asset.id,
+      title: "待评分",
+      attempts: LIFECYCLE_SCORE_MAX_ATTEMPTS,
+    });
+    expect(status.latestFailure?.message).toContain("模型连接失败");
+    expect(lifecycleQueueNote(status)).toContain("评分已停止");
+    expect(JSON.stringify(jobFor(asset.id))).toBe(snapshot);
+    expect(readLifecycleQueueStatus(handle.db, "u2").failed).toBe(0);
+    expect(readLifecycleQueueStatus(handle.db, "u2").stopped).toBe(false);
+
+    expect(
+      lifecycleQueueNote({
+        workerEnabled: true,
+        pending: 2,
+        running: 1,
+        failed: 0,
+        stopped: false,
+        latestFailure: null,
+      }),
+    ).toContain("待处理 2");
+    expect(
+      lifecycleQueueNote({
+        workerEnabled: true,
+        pending: 0,
+        running: 0,
+        failed: 0,
+        stopped: false,
+        latestFailure: null,
+      }),
+    ).toBeNull();
   });
 });

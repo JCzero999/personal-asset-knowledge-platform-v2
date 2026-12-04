@@ -19,7 +19,11 @@ interface WorkerGlobal {
 
 const holder = globalThis as unknown as WorkerGlobal;
 
-function hasRagflowConfig(env: NodeJS.ProcessEnv): boolean {
+/** 与同步 worker 相同：缺 RAGFlow 或显式关闭时不启动。 */
+export function importWorkerShouldStart(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (env.IMPORT_WORKER_ENABLED === "false") return false;
   return Boolean(env.RAGFLOW_BASE_URL?.trim() && env.RAGFLOW_API_KEY?.trim());
 }
 
@@ -54,10 +58,7 @@ export function startImportWorker(): void {
   if (holder.__pakpImportTimer) {
     return;
   }
-  if (process.env.IMPORT_WORKER_ENABLED === "false") {
-    return;
-  }
-  if (!hasRagflowConfig(process.env)) {
+  if (!importWorkerShouldStart(process.env)) {
     return;
   }
 

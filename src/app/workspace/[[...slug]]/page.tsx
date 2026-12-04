@@ -23,8 +23,10 @@ import {
   listObjects,
   summarizeObjects,
 } from "@/server/services/object-service";
+import { readLifecycleQueueStatus } from "@/server/services/lifecycle-service";
 import { listVocabulary } from "@/server/services/vocabulary-service";
 import { requireSession, resolveAuthMode } from "@/server/session";
+import type { LifecycleQueueStatus } from "@/lib/lifecycle-score";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -98,6 +100,13 @@ export default async function WorkspacePage({
   // 只把画点需要的字段送进浏览器（ADR-031 第 6 条）。
   const galaxyObjects = galaxyView ? toGalaxyObjects(objects) : [];
 
+  let lifecycleQueue: LifecycleQueueStatus | null = null;
+  try {
+    lifecycleQueue = readLifecycleQueueStatus(db, session.sub);
+  } catch {
+    lifecycleQueue = null;
+  }
+
   let selected: BusinessObject | null = null;
   let selectedRefs: ContentRef[] = [];
 
@@ -125,6 +134,7 @@ export default async function WorkspacePage({
       selected={selected}
       selectedRefs={selectedRefs}
       vocabulary={vocabulary}
+      lifecycleQueue={lifecycleQueue}
       signOutHref={resolveAuthMode() === "logto" ? "/api/logto/sign-out" : null}
     />
   );
