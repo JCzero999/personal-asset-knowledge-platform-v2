@@ -53,6 +53,8 @@ import type {
 } from "@/server/services/graph-service";
 
 import { GraphSearchBar } from "./graph-search-bar";
+import { GlassAlphaControl } from "./graph/glass-alpha-control";
+import { GraphFocusPicker } from "./graph/graph-focus-picker";
 import { GraphStage2D } from "./graph/graph-stage-2d";
 import { Icon } from "./icon";
 
@@ -990,11 +992,8 @@ export function GraphExplorer({
   const pathVisible = Boolean(activeSelectedId && activePathTo);
   const pathHops = highlight.path ? highlight.path.length - 1 : null;
 
-  const focusOptions = useMemo(() => {
-    const options = [...labels];
-    if (focus && !options.includes(focus)) options.unshift(focus);
-    return options;
-  }, [labels, focus]);
+  // 中心选项不再在这里拼：`GraphFocusPicker` 自己过滤，并把当前中心置顶
+  // （ADR-033 第 2 条）。URL 的 ?focus 仍是唯一状态。
 
   const modeHint =
     decision.reason === "url-3d" || decision.reason === "auto-3d"
@@ -1257,33 +1256,27 @@ export function GraphExplorer({
                   {counts.unknown > 0 ? ` · 状态未知 ${counts.unknown}` : ""}
                 </p>
               ) : null}
+              {/* ADR-033 第 1 条：口径写进界面，不再让人猜抽的是作品还是资产。 */}
+              <p className="graph-status-note">
+                实体来自已上传正文的作品；资产需自己上传或编写正文后才进图谱。
+              </p>
             </div>
           </div>
         </div>
 
         <div className="graph-toolbar-actions" id="graph-controls" data-open={barOpen ? "true" : "false"}>
-          <label className="graph-toolbar-field">
+          <div className="graph-toolbar-field">
             <span>中心</span>
-            <select
-              value={focus ?? ""}
-              onChange={(event) => {
-                const next = event.target.value;
-                if (next) {
-                  setSelectedId(null);
-                  setView({ focus: next });
-                }
-              }}
-              aria-label="选择中心实体"
+            <GraphFocusPicker
+              labels={labels}
+              value={focus}
               disabled={labels.length === 0}
-            >
-              {focusOptions.length === 0 ? <option value="">暂无实体</option> : null}
-              {focusOptions.map((label) => (
-                <option key={label} value={label}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={(label) => {
+                setSelectedId(null);
+                setView({ focus: label });
+              }}
+            />
+          </div>
 
           <label className="graph-toolbar-field">
             <span>邻域</span>
@@ -1329,6 +1322,8 @@ export function GraphExplorer({
             </button>
           ) : null}
 
+          <GlassAlphaControl />
+
           {/* 数据操作（刷新 / 同步）成组：窄一点的卡里换行时整组一起走，
               不会只剩一个按钮掉在第二行。 */}
           <div className="graph-toolbar-group">
@@ -1352,6 +1347,11 @@ export function GraphExplorer({
             </button>
           </div>
         </div>
+
+        {/* ADR-033 第 2 条：换中心 = 换一片关系网，这句旁注负责解释「为什么图变了」。 */}
+        <p className="graph-toolbar-note">
+          图谱按中心展开 1–2 跳邻域；换中心 = 换一片关系网，双击图中实体也能设为中心。
+        </p>
 
         <button
           className="graph-bar-toggle"

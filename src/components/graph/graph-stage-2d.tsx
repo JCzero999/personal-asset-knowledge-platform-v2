@@ -6,14 +6,19 @@
  * 只消费 `GraphViewModel` + `GraphHighlight`：类型 / 形状 / 颜色 / 度数 / 邻域 / 路径
  * 全部来自冻结件，组件里不出现类型名、色值、形状映射，也不自己做 BFS。
  *
- * 交互：单击选中、双击聚焦、拖动平移、滚轮 / 双指缩放、Shift+单击选路径终点；
- * 键盘：Tab 进入画布，方向键在节点间空间移动，Enter 选中，F / Space 聚焦，
+ * 交互：单击选中、双击聚焦、拖动平移（左键、右键、空格 + 左键三种都行）、
+ * 滚轮 / 双指缩放、Shift+单击选路径终点；
+ * 键盘：Tab 进入画布，方向键在节点间空间移动，Enter 选中，F 聚焦，
  * Esc 取消选中，+ / − 缩放，0 适配。
+ *
+ * 空格只做平移修饰键，不再兼作「聚焦」：按住空格再拖是平移，
+ * 否则一次平移会被当成「把画布中心换到当前节点」。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { ENTITY_STYLE, type GraphNode, type GraphViewModel } from "@/lib/graph-model";
+import { isSpacePanHeld, subscribeSpacePan } from "@/lib/space-pan";
 import {
   anchorsForSize,
   layoutForce2d,
@@ -47,6 +52,8 @@ interface Camera {
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 2.4;
 const DEFAULT_CAMERA: Camera = { scale: 1, x: 0, y: 0 };
+/** 拖动结束后的这段时间里，click / dblclick 视为拖拽的残余，不参与选中与聚焦。 */
+const DRAG_CLICK_GUARD_MS = 300;
 
 /** 尚未量到画布尺寸时的空布局：首帧不出图，等 ResizeObserver 报出真实宽度再排。 */
 const EMPTY_LAYOUT: Layout2DResult = {
@@ -78,7 +85,26 @@ export function GraphStage2D({
   });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
-  const dragRef = useRef<{ x: number; y: number; camX: number; camY: number } | null>(null);
+  /**
+   * 空格按压状态：3D 舞台与工作台星系共用同一份，这里订阅是为了拿光标反馈，
+   * 同时保证 2D 单独挂载时 window 监听也有人安装。
+   */
+  const spaceHeld = useSyncExternalStore(subscribeSpacePan, isSpacePanHeld, () => false);
+  const [dragging, setDragging] = useState(false);
+  /**
+   * 当前这次拖拽：记按下时的指针、相机起点与「是否真的移动过」。
+   * 右键单独走这条路径（不进双指表），左键与触摸照旧。
+   */
+  const dragRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    camX: number;
+    camY: number;
+    moved: boolean;
+  } | null>(null);
+  /** 拖动结束时记一下时间：紧接着的那次 click 要吞掉，否则平移会变成选中节点。 */
+  const dragEndAtRef = useRef(0);
   const pinchRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchDistanceRef = useRef<number | null>(null);
   const nodeRefs = useRef<Map<string, SVGGElement | null>>(new Map());
@@ -237,15 +263,58 @@ export function GraphStage2D({
   }, [camera.scale, zoomAt]);
 
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (event.button !== 0) return;
+    const right = event.button === 2;
+    if (!right && event.button !== 0) return;
+
+    // 右键拖拽 = 平移：不参与双指手势，单独一条指针路径。
+    if (right) {
+      if (dragRef.current) return;
+      event.preventDefault();
+      dragRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        camX: camera.x,
+        camY: camera.y,
+        moved: false,
+      };
+      setDragging(true);
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      return;
+    }
+
     pinchRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pinchRef.current.size === 1) {
-      dragRef.current = { x: event.clientX, y: event.clientY, camX: camera.x, camY: camera.y };
+      dragRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        camX: camera.x,
+        camY: camera.y,
+        moved: false,
+      };
+      setDragging(true);
     }
     (event.target as Element).setPointerCapture?.(event.pointerId);
   };
 
   const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    // 双指进行中不跟单指平移抢：这时候位移属于缩放。
+    if (drag && drag.pointerId === event.pointerId && pinchRef.current.size < 2) {
+      if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) {
+        drag.moved = true;
+      }
+      if (drag.moved) {
+        setCamera((current) => ({
+          ...current,
+          x: drag.camX + (event.clientX - drag.x),
+          y: drag.camY + (event.clientY - drag.y),
+        }));
+        return;
+      }
+    }
+
     if (!pinchRef.current.has(event.pointerId)) return;
     pinchRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
@@ -255,25 +324,35 @@ export function GraphStage2D({
       const previous = pinchDistanceRef.current;
       pinchDistanceRef.current = distance;
       if (previous && previous > 0) zoomAt(camera.scale * (distance / previous));
-      return;
     }
-
-    const drag = dragRef.current;
-    if (!drag) return;
-    setCamera((current) => ({
-      ...current,
-      x: drag.camX + (event.clientX - drag.x),
-      y: drag.camY + (event.clientY - drag.y),
-    }));
   };
 
   const endPointer = (event: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (drag && drag.pointerId === event.pointerId) {
+      if (drag.moved) dragEndAtRef.current = performance.now();
+      dragRef.current = null;
+      setDragging(false);
+    }
     pinchRef.current.delete(event.pointerId);
     if (pinchRef.current.size === 0) {
-      dragRef.current = null;
       pinchDistanceRef.current = null;
+      if (dragRef.current) {
+        // 右键不在双指表里：手指/右键都松掉后统一清干净。
+        dragRef.current = null;
+        setDragging(false);
+      }
     }
   };
+
+  /** 刚拖完就落下的那次 click / dblclick 是拖拽的尾巴，不能当成选中或聚焦。 */
+  const consumeDragClick = useCallback(() => {
+    if (performance.now() - dragEndAtRef.current < DRAG_CLICK_GUARD_MS) {
+      dragEndAtRef.current = 0;
+      return true;
+    }
+    return false;
+  }, []);
 
   const moveFocusTo = (direction: "up" | "down" | "left" | "right") => {
     if (!rovingId) return;
@@ -312,7 +391,6 @@ export function GraphStage2D({
           onSelect(rovingId);
         }
         return;
-      case " ":
       case "f":
       case "F":
         if (rovingId) {
@@ -361,12 +439,16 @@ export function GraphStage2D({
           centerNode ? `，中心是 ${centerNode.id}` : ""
         }。方向键移动，回车选中，F 聚焦，按 3 切换到星系视图。`}
         tabIndex={0}
+        style={{ cursor: dragging ? "grabbing" : spaceHeld ? "grab" : undefined }}
         onKeyDown={onKeyDown}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
+        // 右键是平移手势：菜单不能在半路弹出来打断拖拽。
+        onContextMenu={(event) => event.preventDefault()}
         onDoubleClick={(event) => {
+          if (consumeDragClick()) return;
           if (event.target === event.currentTarget) setCamera({ scale: 1, x: 0, y: 0 });
         }}
       >
@@ -452,11 +534,13 @@ export function GraphStage2D({
                   data-node-id={node.id}
                   onClick={(event) => {
                     event.stopPropagation();
+                    if (consumeDragClick() || isSpacePanHeld()) return;
                     setActiveId(node.id);
                     onSelect(node.id, { shiftKey: event.shiftKey });
                   }}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
+                    if (consumeDragClick() || isSpacePanHeld()) return;
                     onFocus(node.id);
                   }}
                   onPointerEnter={() => {

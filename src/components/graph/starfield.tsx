@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
   Color,
+  MOUSE,
   NoToneMapping,
   SRGBColorSpace,
   Vector3,
@@ -37,6 +38,8 @@ import {
   type GalaxyFraming,
 } from "@/lib/graph-camera";
 import type { QualityTier } from "@/lib/graph-quality";
+import { isSpacePanHeld, resetOrbitTarget, subscribeSpacePan } from "@/lib/space-pan";
+import { useThemeId } from "@/lib/use-theme";
 import type { GraphHighlight } from "@/lib/graph-selectors";
 import {
   createStarfieldPositions,
@@ -117,7 +120,14 @@ export function GalaxyCanvas3D({
     () => (typeof document === "undefined" ? null : (document.querySelector('[data-surface="graph"]') as HTMLElement | null)),
     [],
   );
-  const palette = useMemo(() => readGraphPalette(host), [host]);
+  const theme = useThemeId();
+  // 舞台令牌按主题各一套（ADR-035）：切主题后重读，画布、节点、边一起换色。
+  // theme 只作触发器，令牌值本身来自 CSS。
+  const palette = useMemo(
+    () => readGraphPalette(host),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- theme 仅作重读触发器
+    [host, theme],
+  );
   const fontFamily = useMemo(() => pickFontFamily(host), [host]);
   const anchorId = useMemo(() => inferAnchorNode(view, highlight), [view, highlight]);
 
@@ -127,6 +137,16 @@ export function GalaxyCanvas3D({
   }, [onError]);
 
   const contextLost = useRef(false);
+  const glRef = useRef<import("three").WebGLRenderer | null>(null);
+
+  // onCreated 只跑一次，切主题时要自己把清屏色换成新画布。
+  useEffect(() => {
+    if (!glRef.current) return;
+    glRef.current.setClearColor(
+      new Color().setRGB(palette.canvas[0], palette.canvas[1], palette.canvas[2], SRGBColorSpace),
+      1,
+    );
+  }, [palette]);
 
   const handleCreated = useCallback(
     ({ gl }: { gl: import("three").WebGLRenderer }) => {
@@ -136,6 +156,7 @@ export function GalaxyCanvas3D({
         palette.canvas[2],
         SRGBColorSpace,
       );
+      glRef.current = gl;
       gl.setClearColor(canvasColor, 1);
       gl.outputColorSpace = SRGBColorSpace;
       gl.toneMapping = NoToneMapping;
@@ -207,6 +228,8 @@ function SceneRoot({
   readonly anchorId: string | null;
 }) {
   const rotorRef = useRef<Group>(null);
+  // 控制器实例要在两处用：Controls 建它，CameraFraming 复位它（target 一起归零）。
+  const controlsRef = useRef<OrbitControls | null>(null);
   const labelCountRef = useRef(0);
   const size = useThree((state) => state.size);
 
@@ -249,8 +272,8 @@ function SceneRoot({
           labelCountRef={labelCountRef}
         />
       </group>
-      <Controls framing={framing} />
-      <CameraFraming layout={layout} framing={framing} />
+      <Controls framing={framing} controlsRef={controlsRef} />
+      <CameraFraming layout={layout} framing={framing} controlsRef={controlsRef} />
       <PointerBridge
         view={view}
         layout={layout}
@@ -301,11 +324,16 @@ function Starfield({ palette }: { palette: GraphPalette }) {
  * 相机
  * ------------------------------------------------------------------ */
 
-function Controls({ framing }: { framing: GalaxyFraming }) {
+function Controls({
+  framing,
+  controlsRef,
+}: {
+  framing: GalaxyFraming;
+  controlsRef: { current: OrbitControls | null };
+}) {
   const camera = useThree((state) => state.camera);
   const gl = useThree((state) => state.gl);
   const invalidate = useThree((state) => state.invalidate);
-  const controlsRef = useRef<OrbitControls | null>(null);
 
   /**
    * 最远距离：宽屏沿用 ADR 的 1100；画布窄到装不下时放到取景距离的 1.15 倍，
@@ -324,18 +352,31 @@ function Controls({ framing }: { framing: GalaxyFraming }) {
     controls.minDistance = GALAXY_CAMERA_MIN_DISTANCE;
     controls.rotateSpeed = 0.55;
     controls.zoomSpeed = 0.8;
-    controls.enablePan = false;
+    // 第十一轮：右键拖拽平移（OrbitControls 的默认右键映射就是 PAN）；
+    // 空格 + 左键由 `subscribeSpacePan` 把 LEFT 临时改成 PAN，松开还原旋转。
+    controls.enablePan = true;
+    controls.screenSpacePanning = true;
+    controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
     controls.target.set(0, 0, 0);
     const onChange = (): void => invalidate();
     controls.addEventListener("change", onChange);
     controls.update();
     controlsRef.current = controls;
+
+    const applyPanModifier = (held: boolean): void => {
+      controls.mouseButtons.LEFT = held ? MOUSE.PAN : MOUSE.ROTATE;
+      invalidate();
+    };
+    applyPanModifier(isSpacePanHeld());
+    const unsubscribeSpace = subscribeSpacePan(applyPanModifier);
+
     return () => {
+      unsubscribeSpace();
       controls.removeEventListener("change", onChange);
       controls.dispose();
       controlsRef.current = null;
     };
-  }, [camera, gl, invalidate]);
+  }, [camera, gl, invalidate, controlsRef]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -344,7 +385,7 @@ function Controls({ framing }: { framing: GalaxyFraming }) {
     // 之前的距离可能超出新上限（例如从竖屏切回宽屏），夹一次并排帧。
     controls.update();
     invalidate();
-  }, [maxDistance, invalidate]);
+  }, [maxDistance, invalidate, controlsRef]);
 
   useFrame(() => {
     controlsRef.current?.update();
@@ -359,26 +400,36 @@ function Controls({ framing }: { framing: GalaxyFraming }) {
  * - 只换画布尺寸（窗口拉伸、侧栏折叠）：保留用户此前的手动缩放倍数，
  *   不把「用户放大看细节」这一步重置掉；
  * - 自转不改变取景：`fitGalaxyCamera` 扫一整圈，任何转角都不会裁切。
+ *
+ * 重新取景时连 OrbitControls 的 target 一起归零：平移过之后 target 不在原点，
+ * 只把相机位置设回去的话，下一帧 update() 仍会按旧 target 摆镜头（看起来像没复位）。
  */
 function CameraFraming({
   layout,
   framing,
+  controlsRef,
 }: {
   layout: GalaxyLayoutResult;
   framing: GalaxyFraming;
+  controlsRef: { current: OrbitControls | null };
 }) {
   const camera = useThree((state) => state.camera);
   const invalidate = useThree((state) => state.invalidate);
   const applied = useRef<{ distance: number; layout: GalaxyLayoutResult } | null>(null);
 
   useEffect(() => {
+    const controls = controlsRef.current;
     const previous = applied.current;
+    // 平移之后 |position| 里混进了 target 的位移，按「到 target 的距离」量缩放倍数。
+    const currentDistance = controls
+      ? camera.position.distanceTo(controls.target)
+      : camera.position.length();
     const distance =
       previous && previous.layout === layout
         ? rescaleForViewport({
             nextFitDistance: framing.distance,
             previousFitDistance: previous.distance,
-            currentDistance: camera.position.length(),
+            currentDistance,
             maxDistance: Math.max(
               GALAXY_CAMERA_MAX_DISTANCE,
               Math.min(GALAXY_CAMERA_HARD_MAX_DISTANCE, framing.distance * 1.15),
@@ -387,12 +438,17 @@ function CameraFraming({
         : framing.distance;
 
     const [dx, dy, dz] = framing.direction;
-    camera.position.set(dx * distance, dy * distance, dz * distance);
-    camera.lookAt(0, 0, 0);
+    const position: [number, number, number] = [dx * distance, dy * distance, dz * distance];
+    if (controls) {
+      resetOrbitTarget(controls, camera, position);
+    } else {
+      camera.position.set(position[0], position[1], position[2]);
+      camera.lookAt(0, 0, 0);
+    }
     camera.updateProjectionMatrix();
     applied.current = { distance: framing.distance, layout };
     invalidate(2);
-  }, [camera, invalidate, layout, framing]);
+  }, [camera, controlsRef, invalidate, layout, framing]);
 
   return null;
 }
@@ -498,6 +554,8 @@ function PointerBridge({ view, layout, anchorId, rotorRef, onIntent }: PointerBr
 
     const onPointerMove = (event: PointerEvent): void => {
       if (event.buttons !== 0) return;
+      // 空格按住是平移模式：悬停高亮不跟着指针跳。
+      if (isSpacePanHeld()) return;
       const now = performance.now();
       if (now - lastHoverAt < 80) return;
       lastHoverAt = now;
@@ -512,17 +570,24 @@ function PointerBridge({ view, layout, anchorId, rotorRef, onIntent }: PointerBr
       onIntent("hover", undefined);
     };
     const onPointerDown = (event: PointerEvent): void => {
+      // 只有左键参与选中；右键是平移，中键是缩放。
+      if (event.button !== 0) {
+        downAt = null;
+        return;
+      }
       downAt = { x: event.clientX, y: event.clientY };
     };
     const onClick = (event: MouseEvent): void => {
       if (!downAt) return;
       const moved = Math.hypot(event.clientX - downAt.x, event.clientY - downAt.y);
       downAt = null;
-      if (moved > 5) return;
+      // 空格 + 左键是平移手势：松手时浏览器照样补一个 click，不能当成选中。
+      if (isSpacePanHeld() || moved > 5) return;
       const id = pick(event.clientX, event.clientY);
       if (id) onIntent("select", id, { shiftKey: event.shiftKey });
     };
     const onDoubleClick = (event: MouseEvent): void => {
+      if (isSpacePanHeld()) return;
       const id = pick(event.clientX, event.clientY);
       if (id) onIntent("focus", id);
     };

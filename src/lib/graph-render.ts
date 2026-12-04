@@ -227,6 +227,56 @@ export function readGraphPalette(host: HTMLElement | null): GraphPalette {
   };
 }
 
+/**
+ * 作品星系的场景配色（ADR-035）。
+ *
+ * 原来这组颜色写死在 `object-scene.tsx` 的常量里，主题换了画布读不到。
+ * 现在从 `.galaxy-shell` 上读同一批 `--galaxy-node-*` / `--graph-*` 令牌，
+ * 与 /graph 的舞台共用一份主题覆盖块；读不到时回落到 /graph 的回退值。
+ */
+export interface ObjectScenePalette {
+  readonly canvas: LinearRGB;
+  readonly core: LinearRGB;
+  readonly work: LinearRGB;
+  readonly asset: LinearRGB;
+  readonly category: LinearRGB;
+  readonly tag: LinearRGB;
+  readonly skeleton: LinearRGB;
+  readonly leaf: LinearRGB;
+}
+
+const OBJECT_SCENE_FALLBACK: Readonly<Record<string, string>> = {
+  "--graph-canvas": GRAPH_TOKEN_FALLBACK["--graph-canvas"],
+  "--graph-core": GRAPH_TOKEN_FALLBACK["--graph-core"],
+  "--galaxy-node-work": "#e9c08a",
+  "--galaxy-node-asset": "#8fa6b8",
+  "--galaxy-node-category": "#f2d9ae",
+  "--galaxy-node-tag": "#cfb894",
+  "--galaxy-node-skeleton": "#c8a978",
+  "--galaxy-node-leaf": "#9b8f7f",
+};
+
+export function readObjectScenePalette(host: HTMLElement | null): ObjectScenePalette {
+  const element = host ?? (typeof document !== "undefined" ? document.documentElement : null);
+  const style = element ? getComputedStyle(element) : null;
+
+  const linear = (token: string): LinearRGB => {
+    const rgba = readToken(style, token, OBJECT_SCENE_FALLBACK[token]);
+    return rgbaToLinear(rgba);
+  };
+
+  return {
+    canvas: linear("--graph-canvas"),
+    core: linear("--graph-core"),
+    work: linear("--galaxy-node-work"),
+    asset: linear("--galaxy-node-asset"),
+    category: linear("--galaxy-node-category"),
+    tag: linear("--galaxy-node-tag"),
+    skeleton: linear("--galaxy-node-skeleton"),
+    leaf: linear("--galaxy-node-leaf"),
+  };
+}
+
 export function shapeIndex(shape: GraphNodeShape): number {
   return SHAPE_INDEX[shape] ?? SHAPE_INDEX.circle;
 }

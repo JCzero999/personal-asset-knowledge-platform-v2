@@ -71,7 +71,7 @@ async function seedDatabase(file) {
     insert into objects
       (id, type, title, description, library, source, origin, category_code, priority,
        owner_sub, created_at, updated_at)
-    values (?, 'asset', ?, ?, 'internal', 'handwritten', 'self', null, 'medium', ?, ?, ?)
+    values (?, 'asset', ?, ?, 'external', 'handwritten', 'self', null, 'medium', ?, ?, ?)
   `);
   const now = new Date().toISOString();
   const run = sqlite.transaction(() => {
@@ -936,9 +936,9 @@ async function main() {
     await page.screenshot("graph-glass-2d-1920");
     await page.setViewport({ width: 1440, height: 900, dpr: 1, mobile: false });
 
-    /* ---------- 四套主题：玻璃文字色必须一致 ---------- */
+    /* ---------- 八套主题（ADR-038）：玻璃文字色跟各自的舞台正文色 ---------- */
     const themeColors = {};
-    for (const theme of ["galaxy", "pine", "sand", "midnight"]) {
+    for (const theme of ["galaxy", "glass", "pine", "sand", "midnight", "qingci", "amber", "mist"]) {
       await page.evaluate(`localStorage.setItem('pakp.theme', ${JSON.stringify(theme)})`);
       await page.goto(`${BASE}/graph?mode=2d`);
       await page.waitFor("Boolean(document.querySelector('.g2-stage svg'))", 60000);
@@ -946,19 +946,247 @@ async function main() {
       themeColors[theme] = await page.evaluate(`(() => {
         const el = document.querySelector('.graph-bar-title');
         const chip = document.querySelector('.graph-stage-head');
+        const bar = document.querySelector('.graph-bar');
         const cs = el ? getComputedStyle(el) : null;
+        const host = document.querySelector('[data-surface="graph"]');
+        const stage = host ? getComputedStyle(host) : null;
         return {
           title: cs ? cs.color : null,
           stageHeadBg: chip ? getComputedStyle(chip).backgroundColor : null,
+          cardBg: bar ? getComputedStyle(bar).backgroundColor : null,
+          nodeConcept: stage ? stage.getPropertyValue('--graph-node-concept').trim() : null,
+          nodeWork: stage ? stage.getPropertyValue('--graph-node-work').trim() : null,
+          accent: stage ? stage.getPropertyValue('--graph-accent').trim() : null,
+          canvas: stage ? stage.getPropertyValue('--graph-canvas').trim() : null,
+          core: stage ? stage.getPropertyValue('--graph-core').trim() : null,
         };
       })()`);
-      // galaxy 就是桌面那两张，另外三套各留一张，方便并排看玻璃观感是否一致
+      // galaxy 就是桌面那两张，另外四套各留一张，方便并排看玻璃观感是否一致
       if (theme !== "galaxy") await page.screenshot(`graph-glass-2d-${theme}`);
+      // 玻璃星海的重点在面板容器：顺手留一张工作台列表，确认主题不只是换了配色。
+      if (theme === "glass") {
+        await page.goto(`${BASE}/workspace?view=list`);
+        await page.waitFor("Boolean(document.querySelector('.app-frame'))", 60000);
+        await sleep(900);
+        await page.screenshot("theme-glass-workspace-1440");
+      }
     }
     note("theme title colors", themeColors);
-    const uniqueTitles = new Set(Object.values(themeColors).map((item) => item.title));
-    if (uniqueTitles.size !== 1) {
-      problems.push(`四套主题下玻璃标题色不一致：${JSON.stringify(themeColors)}`);
+    // ADR-035 起标题色跟着各主题的舞台正文色走，不再要求五套同一色；
+    // 真正要守住的是「标题 = 自己的 --graph-core」和「暖沙仍是暖的」。
+
+    // 玻璃星海的卡片必须跟着主题走同一族的冷调深空黑（蓝分量高于红），
+    // 而不是一块中性灰。ADR-034 之后两套深空主题都是冷调，只验证材质生效。
+    // Chrome 对 color-mix 的结果回 `color(srgb r g b / a)`，普通背景回 rgba()，两种都要认。
+    const parseRgb = (value) => {
+      if (!value) return null;
+      const rgba = /rgba?\(([^)]+)\)/.exec(value);
+      if (rgba) {
+        const parts = rgba[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+        return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] ?? 1 };
+      }
+      const srgb = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(value);
+      if (srgb) {
+        return {
+          r: Number(srgb[1]) * 255,
+          g: Number(srgb[2]) * 255,
+          b: Number(srgb[3]) * 255,
+          a: srgb[4] === undefined ? 1 : Number(srgb[4]),
+        };
+      }
+      return null;
+    };
+    // 舞台配色也得跟着主题走（ADR-035）：暖沙保留暖金，深空 / 玻璃是冷调，
+    // 至少不能八套主题共用同一份暖金色。
+    const hexRgb = (value) => {
+      const match = /^#([0-9a-f]{6})$/i.exec(value ?? "");
+      if (!match) return null;
+      const int = Number.parseInt(match[1], 16);
+      return { r: (int >> 16) & 255, g: (int >> 8) & 255, b: int & 255 };
+    };
+    for (const [theme, item] of Object.entries(themeColors)) {
+      const core = hexRgb(item.core);
+      const title = parseRgb(item.title);
+      if (!core || !title) {
+        problems.push(`${theme} 读不到标题色 / 舞台正文色`);
+        continue;
+      }
+      const drifted = ["r", "g", "b"].some((channel) => Math.abs(core[channel] - title[channel]) > 1);
+      if (drifted) {
+        problems.push(`${theme} 的玻璃标题色没跟着舞台正文色走：${item.title} vs ${item.core}`);
+      }
+    }
+    const stageNodes = Object.fromEntries(
+      Object.entries(themeColors).map(([theme, item]) => [theme, item.nodeConcept]),
+    );
+    note("graph stage node colors", stageNodes);
+    const warmNode = hexRgb(stageNodes.sand);
+    if (!warmNode) {
+      problems.push(`暖沙读不到舞台节点色：${stageNodes.sand}`);
+    } else if (!(warmNode.r > warmNode.g && warmNode.g > warmNode.b)) {
+      problems.push(`暖沙的舞台节点色不是暖金：${stageNodes.sand}`);
+    }
+    for (const theme of ["galaxy", "glass", "qingci", "midnight", "mist"]) {
+      const cool = hexRgb(stageNodes[theme]);
+      if (!cool || !(cool.b > cool.r)) {
+        problems.push(`${theme} 的舞台节点色不是冷调：${stageNodes[theme]}`);
+      }
+    }
+    const amberNode = hexRgb(stageNodes.amber);
+    if (!amberNode) {
+      problems.push(`琥珀深渊读不到舞台节点色：${stageNodes.amber}`);
+    } else if (!(amberNode.r > amberNode.g && amberNode.g > amberNode.b)) {
+      problems.push(`琥珀深渊的舞台节点色不是暖金：${stageNodes.amber}`);
+    }
+    if (stageNodes.galaxy === stageNodes.sand) {
+      problems.push("深空银河的图谱舞台还是暖沙那一套色");
+    }
+    for (const theme of Object.keys(themeColors)) {
+      if (!themeColors[theme].accent || !themeColors[theme].canvas) {
+        problems.push(`${theme} 主题读不到舞台强调色 / 画布色`);
+      }
+    }
+
+    const glassCard = parseRgb(themeColors.glass.cardBg);
+    const galaxyCard = parseRgb(themeColors.galaxy.cardBg);
+    note("graph card bg", { glass: themeColors.glass.cardBg, galaxy: themeColors.galaxy.cardBg });
+    if (!glassCard) {
+      problems.push("玻璃星海的图谱卡读不到背景色");
+    } else if (glassCard.b <= glassCard.r + 6) {
+      problems.push(`玻璃星海的图谱卡不是主题的冷调：${themeColors.glass.cardBg}`);
+    }
+    if (glassCard && galaxyCard && themeColors.glass.cardBg === themeColors.galaxy.cardBg) {
+      problems.push("玻璃星海与深空银河的图谱卡底色完全相同，主题没有生效");
+    }
+
+    /* ---------- 主题菜单不能被带滤镜的侧栏关在怀里 ---------- */
+    await page.evaluate(`localStorage.setItem('pakp.theme', 'glass')`);
+    await page.goto(`${BASE}/graph?mode=2d`);
+    await page.waitFor("Boolean(document.querySelector('.g2-stage svg'))", 60000);
+    await sleep(600);
+    const triggerReady = await page.evaluate(`(() => {
+      const trigger = document.querySelector('.theme-switch-trigger--rail');
+      if (!trigger) return false;
+      trigger.click();
+      return true;
+    })()`);
+    if (!triggerReady) problems.push("图标栏底部找不到账户 / 主题按钮");
+    await page.waitFor("Boolean(document.querySelector('.theme-switch-panel'))", 5000);
+    await sleep(400);
+    const menuState = await page.evaluate(`(() => {
+      const panel = document.querySelector('.theme-switch-panel');
+      const layer = document.querySelector('.theme-switch-layer');
+      if (!panel) return null;
+      const rect = panel.getBoundingClientRect();
+      return {
+        left: Math.round(rect.left),
+        bottom: Math.round(window.innerHeight - rect.bottom),
+        width: Math.round(rect.width),
+        layerInBody: layer ? layer.parentElement === document.body : false,
+        inViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+      };
+    })()`);
+    note("theme menu", menuState);
+    if (!menuState) {
+      problems.push("主题菜单没有打开");
+    } else {
+      if (!menuState.inViewport) problems.push(`主题菜单跑出视口：${JSON.stringify(menuState)}`);
+      if (menuState.left < 80 || menuState.left > 110) {
+        problems.push(`主题菜单没有贴在图标栏右侧：left=${menuState.left}`);
+      }
+      if (menuState.bottom > 40) {
+        problems.push(`主题菜单没有贴着页面底部：距底 ${menuState.bottom}px`);
+      }
+      if (!menuState.layerInBody) problems.push("主题菜单没有挂到页面根节点，仍会被侧栏的滤镜困住");
+    }
+    await page.screenshot("theme-menu-glass-1440");
+
+
+    /* ---------- ADR-033：透明度滑杆改的是全局变量并记住 ---------- */
+    await page.evaluate(`localStorage.removeItem('pakp.graph.glassAlpha')`);
+    await page.evaluate(`localStorage.setItem('pakp.theme', 'galaxy')`);
+    await page.goto(`${BASE}/graph?mode=2d`);
+    await page.waitFor("Boolean(document.querySelector('.g2-stage svg'))", 60000);
+    await sleep(900);
+
+    const alphaState = await page.evaluate(`(() => {
+      const read = (selector) => {
+        const el = document.querySelector(selector);
+        return el ? getComputedStyle(el).backgroundColor : null;
+      };
+      return {
+        variable: getComputedStyle(document.documentElement).getPropertyValue('--graph-glass-alpha').trim(),
+        card: read('.graph-bar'),
+        stored: localStorage.getItem('pakp.graph.glassAlpha'),
+        trigger: Boolean(document.querySelector('.graph-alpha-trigger')),
+      };
+    })()`);
+    note("glass alpha 默认", alphaState);
+    if (alphaState.variable !== "72%") {
+      problems.push(`透明度变量默认不是 72%：${alphaState.variable}`);
+    }
+    if (!alphaState.trigger) problems.push("控制条里找不到「卡片透明度」按钮");
+
+    if (alphaState.trigger) {
+      await page.evaluate(`document.querySelector('.graph-alpha-trigger').click()`);
+      await sleep(300);
+      const sliderReady = await page.waitFor("Boolean(document.querySelector('.graph-alpha-range'))", 5000);
+      if (!sliderReady) problems.push("透明度浮层没有打开");
+      const changed = await page.evaluate(`(() => {
+        const range = document.querySelector('.graph-alpha-range');
+        if (!range) return null;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(range, '30');
+        range.dispatchEvent(new Event('input', { bubbles: true }));
+        return {
+          min: range.min,
+          max: range.max,
+          variable: getComputedStyle(document.documentElement).getPropertyValue('--graph-glass-alpha').trim(),
+          stored: localStorage.getItem('pakp.graph.glassAlpha'),
+          card: getComputedStyle(document.querySelector('.graph-bar')).backgroundColor,
+        };
+      })()`);
+      note("glass alpha 拖到 30%", changed);
+      if (!changed) {
+        problems.push("透明度滑杆不存在");
+      } else {
+        if (changed.min !== "30" || changed.max !== "100") {
+          problems.push(`滑杆范围应为 30–100，实际 ${changed.min}–${changed.max}`);
+        }
+        if (changed.variable !== "30%") {
+          problems.push(`拖到 30% 后变量没跟上：${changed.variable}`);
+        }
+        if (changed.stored !== "30") {
+          problems.push(`透明度没写进本地偏好：${changed.stored}`);
+        }
+        if (changed.card === alphaState.card) {
+          problems.push(`透明度变了但卡片底色没变：${changed.card}`);
+        }
+      }
+
+      await page.goto(`${BASE}/graph?mode=2d`);
+      await page.waitFor("Boolean(document.querySelector('.g2-stage svg'))", 60000);
+      await sleep(600);
+      const persisted = await page.evaluate(
+        `getComputedStyle(document.documentElement).getPropertyValue('--graph-glass-alpha').trim()`,
+      );
+      note("glass alpha 刷新后", persisted);
+      if (persisted !== "30%") problems.push(`透明度刷新后丢失：${persisted}`);
+
+      await page.evaluate(`(() => {
+        const button = document.querySelector('.graph-alpha-trigger');
+        if (button) button.click();
+      })()`);
+      await sleep(300);
+      const restored = await page.evaluate(`(() => {
+        const reset = document.querySelector('.graph-alpha-reset');
+        if (!reset) return null;
+        reset.click();
+        return getComputedStyle(document.documentElement).getPropertyValue('--graph-glass-alpha').trim();
+      })()`);
+      note("glass alpha 恢复默认", restored);
+      if (restored !== "72%") problems.push(`恢复默认没回到 72%：${restored}`);
+      await page.evaluate(`localStorage.removeItem('pakp.graph.glassAlpha')`);
     }
 
     /* ---------- 3D ---------- */
