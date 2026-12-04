@@ -6,7 +6,7 @@
 ## 1. 项目一句话
 以 RAGFlow 为统一内容存储与检索底座，在其上实现资产管理和四阶段工作流，结合 LightRAG 提供知识图谱能力，通过 Logto 提供登录注册的个人知识工作台。
 
-> **实现状态（ADR-006 / ADR-009 / ADR-010）**：业务侧 Next.js 骨架已落地（App Router + TypeScript），**数据层与 HTTP 接口均已实现**：SQLite + Drizzle 持久化（见第 5 节）、`/api/objects` 系列的对象 CRUD、作品状态迁移、跨库迁移与归档、内容上传、内容引用列表、内容原文下载、内容检索 `GET /api/search`、解析触发与状态轮询 `POST /api/parse/run`、`/api/health` 健康检查，以及 `/workspace`、`/search`、`/graph`、`/admin` 加两个词表管理页共六个页面（共用三栏框架，ADR-013）。**形态与标签已词表化**（ADR-016，见 5.9）：内置 6 种形态之外可自定义，标签是全站共用的词表，`GET /api/vocabulary` 是唯一读取入口；管理页 `/admin/vocabulary/formats` 与 `/admin/vocabulary/tags`（ADR-019）从第二列目录底部的「管理」分组进入，仅管理员可见。登录态来自 `AUTH_MODE`：`mock`（开发默认）使用固定本地身份，`logto` 走 Logto 真实登录（三条 `/api/logto/*` 路由）。**RAGFlow 已接入**：内容上传、`sync_jobs` outbox 投递（进程内 worker）、解析状态轮询、检索与下载均已实现，上传 → 解析 → 检索 → 下载 → 归档后检索为 0 的链路已在真实 RAGFlow v0.20.5 上端到端跑通。**LightRAG 知识图谱已接入**：本机 Python 进程 + Ollama + 复用 RAGFlow 的 Embedding，`/api/graph/*` 五条接口与 `/graph` 页可用，实体抽取与 `mix` 问答已实测（见 5.7）。**尚未实现**：图谱多用户隔离（LightRAG 单 workspace）、图谱自动同步、基于 RAGFlow 的多轮问答会话（需要 chat model）。接口契约见 [06_API.md](06_API.md)。当前 `src/` 是新建实现，不是旧系统代码。
+> **实现状态（ADR-006 / ADR-009 / ADR-010）**：业务侧 Next.js 骨架已落地（App Router + TypeScript），**数据层与 HTTP 接口均已实现**：SQLite + Drizzle 持久化（见第 5 节）、`/api/objects` 系列的对象 CRUD、作品状态迁移、跨库迁移与归档、内容上传、内容引用列表、内容原文下载、内容检索 `GET /api/search`、解析触发与状态轮询 `POST /api/parse/run`、`/api/health` 健康检查，以及 `/workspace`、`/search`、`/graph`、`/admin` 加两个词表管理页共六个页面（共用三栏框架，ADR-013）。**形态与标签已词表化**（ADR-016，见 5.9）：内置 6 种形态之外可自定义，标签是全站共用的词表，`GET /api/vocabulary` 是唯一读取入口；管理页 `/admin/vocabulary/formats` 与 `/admin/vocabulary/tags`（ADR-019）从第二列目录底部的「管理」分组进入，仅管理员可见。登录态来自 `AUTH_MODE`：`mock`（开发默认）使用固定本地身份，`logto` 走 Logto 真实登录（三条 `/api/logto/*` 路由）。**RAGFlow 已接入**：内容上传、`sync_jobs` outbox 投递（进程内 worker）、解析状态轮询、检索与下载均已实现，上传 → 解析 → 检索 → 下载 → 归档后检索为 0 的链路已在真实 RAGFlow v0.20.5 上端到端跑通。**LightRAG 知识图谱已接入**：本机 Python 进程 + Ollama + 复用 RAGFlow 的 Embedding，`/api/graph/*` 五条接口与 `/graph` 页可用，实体抽取与 `mix` 问答已实测（见 5.7）。**尚未实现**：图谱多用户隔离（LightRAG 单 workspace）、图谱自动同步、基于 RAGFlow 的多轮问答会话（需要 chat model）。**批量导入已落地**（Phase 6L / ADR-032）：`/import` 页 + `import_jobs` / `import_items` 两张表 + 进程内 `import-worker-runtime`，把混格式文件逐份转成外库作品草稿，并按 AI 分类结果自动提炼资产；`.md` / `.txt` / `.html` 已用真 RAGFlow + 真模型端到端验收。接口契约见 [06_API.md](06_API.md)。当前 `src/` 是新建实现，不是旧系统代码。
 
 ## 2. 逻辑架构（高层）
 
@@ -41,6 +41,7 @@
 | **内容底座** | 文档存储、解析、分块、向量化、检索、问答 | RAGFlow Docker | **唯一内容真相源**（ADR-005） |
 | **业务层：资产** | 内库/外库、分类、标签、优先级等元数据与业务规则 | Next.js API + 轻量元数据存储 | 内容本身存在 RAGFlow，业务侧只存元数据与映射 |
 | **业务层：工作流** | 四阶段状态流转（draft → finished → published → practiced） | Next.js API + 状态机 | 状态与流转规则保留，内容指向 RAGFlow 文档 |
+| **批量导入** | 混格式文件一次进库：解析、转 Markdown、AI 分类 / 打标签、自动提炼 | Next.js API + RAGFlow + 绑定模型 | 每份文件落一条外库草稿；Filee（C# 桌面应用）不参与服务端链路（ADR-032） |
 | **知识图谱** | 实体关系构建与查询 | LightRAG | 共用 Embedding，独立存储（ADR-001） |
 | **配置** | 模型、Embedding、服务地址、密钥 | .env + 少量配置文件 | 密钥不进内容存储 |
 
@@ -76,12 +77,12 @@ Knowledge Graph (LightRAG)
 |----|------|------|----------|
 | **domain** | `src/domain/` | 纯类型、取值集合与规则：`objects.ts`（Asset / Work 类型与取值）、`content-ref.ts`（内容引用）、`workflow.ts`（四阶段状态机）、`errors.ts`（带稳定错误码的 `DomainError`） | 不引入任何 IO，不依赖数据库或框架 |
 | **server.ports** | `src/server/ports/` | 仓储端口接口：`ObjectRepository`、`ContentStore` | 不做权限、不发起外部调用 |
-| **server.db** | `src/server/db/` | 连接与表结构：`client.ts`（单例连接 + 迁移）、`schema.ts`（七张表）、`id.ts`（ULID） | 不写业务判断 |
+| **server.db** | `src/server/db/` | 连接与表结构：`client.ts`（单例连接 + 迁移）、`schema.ts`（当前 **18 张表**，以代码为准）、`id.ts`（ULID） | 不写业务判断 |
 | **server.repositories** | `src/server/repositories/` | 端口的 SQLite 实现：`SqliteObjectRepository`、`SqliteContentStore`、`tag-links.ts`（对象 ↔ 标签的写入，按归一化键复用或新建标签）；负责把数据库约束错误翻译成领域错误 | 不调用 RAGFlow |
 | **server.http** | `src/server/http/` | 统一响应信封 `ok` / `created` / `empty` / `fail` / `fromError`，错误码→HTTP 状态映射 | 不写业务逻辑 |
 | **server.adapters.ragflow** | `src/server/adapters/ragflow/` | RAGFlow 的**唯一**外部入口（ADR-009）：dataset 查询/创建、文档上传/改名/删除、`meta_fields` 整体更新、文档状态列表（解析进度）、触发解析、分块原文读取、检索、下载 | 不做业务映射、重试或 outbox；归属、归档与库别过滤在服务层 |
 | **server.adapters.lightrag** | `src/server/adapters/lightrag/` | LightRAG 的**唯一**外部入口（ADR-010）：文本入库、文档分页与删除、实体标签、邻域子图、`mix` 问答；API Key 走 `X-API-Key`，慢请求超时 180 秒 | 不做归属过滤或图文本构造，那些在服务层 |
-| **server.services** | `src/server/services/` | 用例编排：`object-service.ts`（请求解析、字段校验、归属校验）、`content-service.ts`（上传、替换、列表、下载）、`sync-service.ts`（outbox 投递）、`parse-service.ts`（解析状态轮询）、`search-service.ts`（检索编排、参数校验、混合召回与降级）、`lexical-search-service.ts`（SQLite 词法检索与六级排序）、`graph-service.ts`（图谱文本、同步判重、邻域与问答引用回映射）、`vocabulary-service.ts`（形态与标签的读写、使用次数、迁移与合并） | 不直接拼 SQL，不绕过适配器调用 RAGFlow / LightRAG |
+| **server.services** | `src/server/services/` | 用例编排：`object-service.ts`（请求解析、字段校验、归属校验）、`content-service.ts`（上传、替换、列表、下载）、`sync-service.ts`（outbox 投递）、`parse-service.ts`（解析状态轮询）、`search-service.ts`（检索编排、参数校验、混合召回与降级）、`lexical-search-service.ts`（SQLite 词法检索与六级排序）、`graph-service.ts`（图谱文本、同步判重、邻域与问答引用回映射）、`vocabulary-service.ts`（形态与标签的读写、使用次数、迁移与合并）、`import-service.ts`（批量导入作业、去重、阶段推进、取消与重试）、`import-ai.ts`（导入分类与提炼提示、输出解析）、`import-markdown.ts`（分块拼 Markdown） | 不直接拼 SQL，不绕过适配器调用 RAGFlow / LightRAG |
 
 调用方向是单向的：`route handler → services → ports ← repositories → db`。`domain` 被所有上层引用，自己不知道谁在用它。route handler 的厚度上限为 15 行（ADR-009）。
 
@@ -92,7 +93,9 @@ Knowledge Graph (LightRAG)
 - 连接固定开启 `journal_mode = WAL`、`foreign_keys = ON`、`busy_timeout = 5000`。
 - 打开连接时执行 `drizzle/` 下的迁移，因此迁移可重复执行；测试用 `openDatabase({ file: ":memory:" })` 建内存库，不碰真实文件。
 
-### 5.2 七张表
+### 5.2 核心表
+
+只展开业务主链路；账号 / 角色 / 权限、审计、设置、使用事件、价值历史与导入作业的完整列以 `src/server/db/schema.ts` 为准（当前共 18 张表）。
 
 | 表 | 承担什么 | 要点 |
 |----|----------|------|
@@ -103,6 +106,8 @@ Knowledge Graph (LightRAG)
 | **`categories`** | 分类词表（ADR-023，原 `work_formats`） | `code` 是主键且**创建后不可改**，对象只存 code，所以改名只需改一行、全站立即生效；`normalized` 唯一，重名判定与标签同一套归一化规则；`state` 为 `active` / `archived`（CHECK 限定），停用项不进新建 / 编辑面板但历史对象照常显示；`is_system = 1` 的 7 个种子分类（含兜底 `uncategorized`）不能删除，`uncategorized` 也不能停用，它是删除分类时的迁移目标；启用分类上限 30 个，`sort_order` 决定面板顺序 |
 | **`tags`** | 标签词表 | `normalized`（全角转半角、空白压缩、小写）**唯一**，查重与合并都按它；`label` 保留首次创建时的写法；重命名只改这一行，因为 `object_tags` 存的是 `tag_id` |
 | **`object_tags`** | 对象 ↔ 标签的多对多链接 | 复合主键 `(object_id, tag_id)`，两侧外键级联删除；**软删对象保留链接**，使用次数靠 `join objects ... deleted_at IS NULL` 排除，否则「看不见的引用」会挡住标签删除 |
+| **`import_jobs`** | 一次批量导入的作业头（ADR-032） | `owner_sub` 归属、`status`（`queued` / `running` / `done` / `failed` / `cancelled`，`paused` 预留）、`auto_extract`、`total` / `done` / `failed` / `skipped`、`model_calls`、`summary_json`（新建标签 / 分类 / 停止原因）与 `error`；列表按 `created_at` 倒序取 50 条 |
+| **`import_items`** | 作业里的单个文件 | 一个文件 = 一条条目 = 一个外库作品草稿（`object_id` 指向草稿，重复命中时指向已有对象）；`stage` 是进度真相，另有 `content_hash`、`attempts`、`resume_stage`、`retry_at`、`ai_category` / `ai_tags_json` / `ai_confidence`、`assets_created`、`error`；不存正文 |
 
 ### 5.3 CHECK 约束（数据库兜底）
 
@@ -225,6 +230,17 @@ CONSTRAINT "objects_asset_only_fields" CHECK(type = 'asset' OR (
 - **跨库迁移**：`POST /api/objects/{id}/library` 只保留「内库 → 外库」（降级，需理由，写 `library_events` + `audit_events`）。作品迁入内库被拒（`WORK_MUST_BE_EXTERNAL`）；外库资产迁入内库同样被拒（`LIBRARY_ENTRY_DENIED`）——它只能经 AI 高分或人工复核进入内库，手工改库别会绕过打分与 5 维评估。
 - **存量迁移**：`drizzle/0010_asset_pipeline.sql` 把旧模型的内库作品转成内库资产（`source_type=practiced_work`、`origin_work_id` 回指、标签随资产复制、`settled_asset_id` 回填），原作品回到外库**保留**（不归档，`practiced` 作品继续出现在默认列表与检索里）；所有存量资产回填 `source_type`（`ai_extracted` → `ai_extract`，其余 → `external_direct`）、`ai_status=unscored`；**内库**存量资产等级统一兜底 C 并标 `value_scores.source=migration`，外库资产 `value_*` 保持 NULL。
 
+### 5.13 图谱与星系的视觉层（ADR-033 / ADR-034 / ADR-035）
+
+- **单一玻璃材料**：`.graph-glass` 是唯一卡片材料——`backdrop-filter: blur(14px) saturate(130%)`、金色发丝边、内侧高光、`::before` 跟随光标的径向高光（`--mx/--my`）、`::after` 160° 静态反光、`--rx/--ry` 决定 3° 倾斜。`/graph` 的三张浮卡（控制卡、实体详情卡、底部问图谱）与工作台星系的筛选卡、详情卡都只用这一个类；`.galaxy-card` 只剩定位与圆角，**不再自带第二套玻璃样式**（否则 `::after` 反光叠两层、静态光斑压住指针高光）。
+- **透明度是全局变量**：`--graph-glass-alpha`（默认 72%，范围 30–100）只在 `html` 上声明一次，`--graph-glass-bg` 由它 `color-mix` 派生（`--graph-glass-fill` 只在降级时覆盖成 92% 实色）。`src/components/graph/glass-alpha.ts` 负责读 `localStorage["pakp.graph.glassAlpha"]`、写 `html` 行内变量并广播事件；`GlassAlphaControl` 在 `/graph` 控制卡里拖动调节，`ThemeSwitcher` 每次挂载时把存过的值回填（图标栏在每个页面都在，所以切页后两张卡是同一浓度）。偏好不进 URL、不进数据库。
+- **五套主题**：`galaxy`（默认）、`glass`（玻璃星海）、`pine`、`sand`、`midnight`。每个主题必须给出同一组 98 个令牌（`check:theme` 五块严格相等），颜色字面量只允许出现在主题块里（`scripts/check-theme.mjs` 白名单 26 处）。两套深空主题（ADR-034）都是冷调：深空银河将近黑靛蓝的底 + 月白偏紫的强调色 `#b4bcff`，玻璃星海沿用同一族配色只把面层换成更透的玻璃，页面底色保持不透明星云；无 `backdrop-filter` 或系统「减少透明」时回 `var(--surface)` 实色。
+- **主题菜单挂在 body 上**：玻璃星海给 `.nav-rail` / `.directory` / `.panel` 加了 `backdrop-filter`，而带滤镜的祖先会成为 `position: fixed` 后代的包含块，菜单的 `fixed inset: 0` 会被缩进侧栏。`ThemeSwitcher` 因此用 `createPortal` 把浮层挂到 `document.body`，并给浮层带上 `theme-switch--rail|home` 类以命中原有定位规则；挂载态用 `useSyncExternalStore` 读，不在 effect 里 setState。
+- **玻璃星海下的图谱卡**：`[data-theme="glass"] [data-surface="graph"]` 把 `--graph-glass-bg` 换成 `--card-glass × (--graph-glass-alpha × 1.4)`（1.4 让默认 72% 等于 `--card-glass` 的 50% 不透明度，与面板同浓度）、边框换成 `--card-glass-border`、两层反光换成强调色，使 `/graph` 的浮卡与同页目录 / 面板是同一种玻璃材质；舞台配色自 ADR-035 起跟着主题走（同一作用域里还有一组舞台令牌覆盖）。注意 `--surface` / `--surface-2` 在 `[data-surface="graph"]` 里已被重定义（画布与强调色的混合），不能当卡片底色。
+- **容器与浮卡同一种玻璃（ADR-034）**：深空银河下 `.nav-rail` / `.directory` / `.record-list` / `.panel` / `.object-panel` / `.overview` / `.dialog` / `.toast` / 主题菜单面板统一用 `--card-glass` + `blur(14px) saturate(130%)` + 发丝边 + 160° 强调色渐变 + 内侧高光；`.app-frame` / `.record-detail` 让出实色 `--paper` 才能让页面星场透上来（否则模糊是黑压黑）。工作台星系的两张浮卡靠 `[data-surface-galaxy]`（`.galaxy-shell` 上的钩子）把 `--graph-glass-bg` 接回 `--card-glass × (alpha × 1.2)`（默认 72% × 1.2 = 86%，正好等于目录的不透明度）。两条降级：`@supports not (backdrop-filter)` 与 `prefers-reduced-transparency: reduce` 都回 `var(--surface)`。
+- **舞台跟着主题走（ADR-035）**：`[data-theme="X"] [data-surface="graph"]` 覆盖画布、六类节点、星盘底、正文、两级边、强调色与作品星系的 6 个层级色（`[data-mode="2d"]` 另给画布与边色），暖沙沿用基础块的暖金；午夜蓝单独把玻璃描边改为 26% 的正文色。运行时靠 `useThemeId()`（`MutationObserver` + `useSyncExternalStore`）订阅 `<html data-theme>`：`starfield.tsx` 重读令牌并同步 `setClearColor`，`object-scene.tsx` 通过 `ScenePaletteContext` 取色且外层 `key={theme}` 重建，首页 `galaxy-scene.tsx` 按主题重建渲染器。首页配色在 `GALAXY_PALETTES`（五套主题 × 13 色），静态底图由 `/galaxy/poster?theme=X` + `phase5-capture.mjs poster` 生成 `public/galaxy/{theme}-{1920x1080,1170x2532}.jpg`，`galaxyPosterFor()` 选图、未知主题回落深空银河；`--cosmic-*` 也按主题覆盖。
+- **星系是确定性的层级图**：`layoutObjectGalaxy`（`src/lib/object-galaxy.ts`）把对象排成「星核 → 大类 → 标签 → 对象」四层，角度由**全集**决定——调用方传 `categoryOrder`（全部启用且有数据的大类，按词表顺序），扇区按它分配，筛选只隐藏节点不重排；标签的唯一归属按「标签 × 大类」计数决定。`object-scene.tsx` 画两层线（骨架：星核→大类→标签；叶：标签→对象），叶边超过 `GALAXY_LOD_THRESHOLD = 600` 时抽稀，整体上限 `GALAXY_LIMIT = 2000`。旋转按时间累积（0.05 rad/s）+ `frameloop="demand"`，标签投影后做屏幕矩形互斥，被压住的隐藏。
+
 ## 6. 主要数据流
 
 1. **用户登录** → Logto 完成认证，前端获得身份。
@@ -237,6 +253,7 @@ CONSTRAINT "objects_asset_only_fields" CHECK(type = 'asset' OR (
 5. **四阶段流转** → 仅更新业务侧状态；内容仍留在 RAGFlow，不随状态物理移动文件。**「已发布 → 已实践」是唯一会新建对象的流转**：同一事务里创建内库资产并完成 5 维评估（ADR-029），原作品只改状态与元数据。
 6. **AI 提炼 / 打分 / 复核 / 价值评估** → 全部在服务端完成：提炼与打分走绑定模型（ADR-025），模型不可用时价值评估退回确定性兜底并标注来源；前端只读结果与按钮，不在浏览器里做任何判定。
 7. **形态 / 标签维护** → 管理员改词表只写 `work_formats` / `tags` / `object_tags`，对象本身不动（改名是 O(1)）；只有「删除仍被引用的形态」会在同一事务里把引用迁到目标形态、`revision + 1` 并逐条入队 `sync_jobs`，worker 再把新 `format` 投递进 RAGFlow 的 `meta_fields`。标签的删除 / 合并按调用方选择处理 `object_tags`，不触碰内容底座。
+8. **批量导入（ADR-032）** → `/import` 一次上传最多 100 份文件，每份建一条外库作品草稿并写 `import_jobs` / `import_items`。`import-worker-runtime` 每 5 秒推进一轮：`uploaded → parsing → converting → classifying → ready → extracting → done`。非纯文本先以 `attachment` 进 RAGFlow 解析，分块拼成 Markdown 后以 `primary` 挂回；纯文本直接作主内容。分类与标签走词表并受置信度闸门约束，新建词条记进作业总结；自动提炼复用 `extractAssetsFromWork`，资产生到外库。模型不可用或达到 200 次调用上限时只停止提炼，草稿留在「待提炼」，不影响已建内容。
 
 ## 7. 与旧系统的关键差异
 

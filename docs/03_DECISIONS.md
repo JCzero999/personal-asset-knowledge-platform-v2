@@ -2672,11 +2672,11 @@ v2.0 把「资产怎么进内库」钉死了，但进库之后是静态的：`us
 | ADR-015 | 批量归档 / 导出 / 删除 | 已采纳 | 列表复选框 + 批量条；复用单条接口逐项执行；导出拼一份 Markdown |
 | ADR-016 | 作品形态与标签的词表化数据模型 | 已采纳 | 形态建表 + `objects.format` 外键（code 作主键，现有值天然合法）；标签 `tags` + `object_tags` 多对多；对外仍返回字符串，仓储水合；`/api/vocabulary` 作唯一读取入口 |
 | ADR-017 | 多主题系统 | 已采纳 | CSS 变量 + `[data-theme]`；主题只覆盖语义 token 层；内联脚本防闪；107 处品牌色阶 + 79 处硬编码分 3 批迁移 |
-| ADR-018 | 银河首页与导航调整 | 已采纳 | `/` 升级为银河首页，`/workspace` 不动；Canvas 2D 星图零依赖 + 四级降级；logo 改回首页；抽屉复用 `nav-items` 单一来源 |
+| ADR-018 | 银河首页与导航调整 | 已采纳 | `/` 升级为银河首页，`/workspace` 不动；Canvas 2D 星图零依赖 + 四级降级；logo 改回首页；抽屉复用 `nav-items` 单一来源（**抽屉已由 ADR-042 取代为常驻左栏**，`nav-items` 单一来源不变） |
 | ADR-019 | 管理后台用户 / 角色 / 权限模型 | 已采纳·已实施（`GET /api/admin/audit/export` 未实现） | 废止 ADR-003 的 RBAC 限制、取代 ADR-012 的角色来源（多租户与对象级 ACL 仍不做；读侧按 `owner_sub` 过滤见 ADR-011）；Logto 只做身份，本地五表做授权；13 项权限 × 4 角色；`requirePermission` 为唯一强制层 + 全路由覆盖测试；审计同事务落库 |
 | ADR-020 | 深空视觉主题与 Three.js 星系首页 | 已实施 | 首页背景改 three.js 3D 星系（90s 自转 + 呼吸 + 视差）、三段降级（WebGL → 自渲染静态图 → CSS 星点）；全局 `:root` 重写为深空 + 暖金，`--green-*` 降为金阶别名；子页面只留静态星点。取代 ADR-018 第 6~8 条。**第 8 条（全局单主题）由 ADR-021 修订** |
 | ADR-021 | 多主题恢复与默认主题决策 | 已采纳·token 层已实施 | 恢复 `pine / galaxy / sand / midnight` 四套，默认 `galaxy`（保持上线观感）；**token 契约 = 三层 129 名（98 主题 × 四块集合相等 + 31 几何只在 `:root`）**，`--bg` / `--accent*` 属 L2 语义层权威名，`--green-*` / `--gold-*` 为冻结别名；`pine` 逐字等于 Phase 5 之前的 `:root`（36 回填 + 62 补值）；`check-theme.mjs` 断言集合、层位、别名、重复表达与字面量基线；首页固定 cosmic 不随主题变；入口在账号菜单与首页头像菜单，`localStorage["pakp.theme"]` + 首帧脚本防闪 |
-| ADR-022 | 知识图谱 3D 渲染与 2D 降级 | 已采纳·已实施（生产运行时已复验；真机 GPU 帧时序、2000 节点、真实 Logto / LightRAG 未测） | `/graph` 主视图改 three.js + @react-three/fiber 的 3D 银河、选中后可切 2D 聚焦；两套渲染器共用一个 `GraphViewModel`；不引 drei / postprocessing；`frameloop="demand"` 空闲零帧；150 节点 60fps、2000 节点抽稀可用；舞台固定深空不随主题；补 `maxNodes` 透传与 `failed` 渲染 |
+| ADR-022 | 知识图谱 3D 渲染与 2D 降级 | 已采纳·已实施（生产运行时已复验；真机 GPU 帧时序、2000 节点、真实 Logto / LightRAG 未测） | `/graph` 主视图改 three.js + @react-three/fiber 的 3D 银河、选中后可切 2D 聚焦；两套渲染器共用一个 `GraphViewModel`；不引 drei / postprocessing；`frameloop="demand"` 空闲零帧；150 节点 60fps、2000 节点抽稀可用；舞台固定深空不随主题（舞台配色已由 ADR-035 改为逐主题）；补 `maxNodes` 透传与 `failed` 渲染 |
 | ADR-023 | 分类词表统一与迁移 | 已采纳·已实施 | 废止「作品形态 / 自由文本分类」双轨：`work_formats` 升级为 `categories`、`objects.format` → `category_code`、自由值折叠进同一词表（多余值转标签）；分类单选、标签多选；全站文案 / 路由 / 权限 / API 统一为「分类」，含迁移 SQL、命名矩阵与回滚留档 |
 | ADR-024 | 检索的模糊查询与语义混合 | 已采纳·已实施 | SQLite `instr` 元数据子串匹配（标题 / 描述 / 分类 / 标签）+ RAGFlow 语义并行混合；对象级六级权重排序、3s 超时降级；`/api/search` 增量扩展 `mode` 与 `lexical`；首页 200ms 防抖预览 8 条 |
 | ADR-025 | 大模型供应商配置与凭据存储 | 已采纳·已实施（2026-11-13） | 配置落 `settings` 单行加密 JSON（AES-256-GCM，密钥来自专用变量 `SETTINGS_ENC_KEY`，非 `AUTH_SECRET`，也不复用 Logto 密钥）；接口只回掩码与 `hasKey`；`settings:read/write`（权限 13 → 15，仅 owner/admin）；`test` 最小请求、`apply` 逐键改 `infra/lightrag/.env` + 只重启 `lightrag-server` + 60s 健康检查 + 失败回滚；迁移编号 `0009`；修订 ADR-010 的 LLM 固定条款 |
@@ -2684,7 +2684,512 @@ v2.0 把「资产怎么进内库」钉死了，但进库之后是静态的：`us
 | ADR-027 | /graph 全屏星图画布 + 液态玻璃浮层 | 已采纳·已实施（2026-11-13） | 内容区取消 1180 上限，画布铺满作背景层；**控制卡贴左上（`min(880px, 100% − rail − 48px)`）+ 详情卡贴右上（356/60%）顶边同线、间距 ≥16px**；玻璃 = 72% 底 + `blur(14px) saturate(130%)` + 22% 边框 + 1px 内高光 + **指针径向高光 + 160° 斜向反光 + ≤3° 倾斜**（9 令牌，新增 6 个写在 `[data-surface="graph"]` 块内，字面量基线仍 26）；玻璃内禁用主题 `--text-*`；不支持模糊 / `low` / reduced-transparency 退 92% 实色；移动端单行控制条 + 底部抽屉，画布层 `inset: 0` 只缩进 2D 舞台盒子；`check:theme` 基线 26 与 ADR-022 的档位、DPR、draw call 预算均不变 |
 | ADR-028 | 图谱问答改用绑定模型 + 点选语义统一 + 页底搜索卡 + 相关文档入口 | 已采纳·实施中（2026-11-14） | 点选只有 `handleSelect` 一个入口，3D 意图回传 `shiftKey`；LightRAG 只出上下文（`only_need_context`，失败回落 `response`），答案由 ADR-025 绑定模型生成，响应带 `model`/`provider`，密钥仅服务端；无引用即空答案（ADR-011）；右下问答卡改为页底居中玻璃搜索卡 + 上方答案卡，移动端抽屉打开时隐藏；新增 `GET /api/graph/entity/documents` 由 `file_path` 反查原文（≤10 条、账号过滤）；材质令牌与字面量基线 26 不变 |
 | ADR-029 | 按规格 v2.0 重构资产生命周期 | 已采纳（2026-11-14） | 作品只在外库，`draft→finished→published→practiced`；「已实践」单事务自动沉淀内库资产（`source_type=practiced_work` + 5 维评级，作品保留外库不归档），无中间态。AI 提炼仅草稿触发、产物为外库资产；六维打分（20/25/20/15/10/10）≥75 自动入库、60–74 人工复核、<60 留外库；内库资产强制 5 维分与 S/A/B/C，模型不可用走确定性兜底并标 `value_scores.source`；迁移存量内库作品转资产、存量资产兜底 C；动态调整留待后续 |
-| ADR-030 | 有效调用、动态升降级、评估历史与正文轻量快照 | 已采纳·已实施（2026-11-14） | 「一次有效调用」= 详情停留 ≥8 秒 / 打开原文 / 复制 / 引用，落 `asset_usage_events`，同动作同人 1 小时去重；**上报只记数**，升降级由 `usage-review` 按 30 天窗口判定（降级优先、单次一级、S 封顶 C 兜底、24h 节流、锁定跳过、只替换复用维度）；`value_assessment_history` append-only，六条写入路径先历史后主表；内库资产存 `content_hash` + 正文前 2000 字快照，`origin_work_id` 仍是全文入口；新建内库需二次确认；`value-metrics` + 批量重评补兜底可观测性。**阈值不变**（校准样本不足）。**无后台定时任务** |
+| ADR-030 | 有效调用、动态升降级、评估历史与正文轻量快照 | 已采纳·已实施（2026-11-14） | 「一次有效调用」= 详情停留 ≥8 秒 / 打开原文 / 复制 / 引用，落 `asset_usage_events`，同动作同人 1 小时去重；**上报只记数**，升降级由 `usage-review` 按 30 天窗口判定（降级优先、单次一级、S 封顶 C 兜底、24h 节流、锁定跳过、只替换复用维度）；`value_assessment_history` append-only，六条写入路径先历史后主表；内库资产存 `content_hash` + 正文前 2000 字快照，`origin_work_id` 仍是全文入口；新建内库需二次确认；`value-metrics` + 批量重评补兜底可观测性。**阈值不变**（校准样本不足）。**无后台定时任务**（后台定时复核已由 ADR-039 取代） |
+| ADR-031 | 工作台「作品星系」视图 | 已采纳·已实施（2026-11-14） | `/workspace`（缺省）把内容区换成深空舞台：左上可收起筛选玻璃卡、右上可收起详情玻璃卡（两张默认都收起，单击选中 / 双击展开）；`view=list` 保留原三栏。布局是确定性螺旋盘（纯函数，O(n)，最多 2000 条轻量投影）；三点独立于图谱冻结件，一次 InstancedMesh 单 draw call、demand 帧循环；无 WebGL 降级到列表 |
+| ADR-032 | 批量导入、自动分类与批量提炼流水线 | 已采纳·已实施（2026-11-14） | 不引入 Filee（C#/Avalonia 桌面应用，无服务端 API）；复用 RAGFlow 解析：原文件作附件、解析出的分块拼成 Markdown 作主内容；一次导入 = 一个作业、一个文件 = 一个外库草稿（`origin=imported`）；AI 按正文分类 / 补标签，作业内最多新建 5 个标签、2 个分类且需高置信度；提炼复用现有草稿提炼 + 六维评分链路，进程内 worker 分阶段推进，单作业模型调用上限 200 |
+| ADR-033 | 图谱与星系的视觉补齐（玻璃卡、透明度、玻璃主题、层级星图） | 已采纳·已实施（2026-11-14） | 图谱口径写进界面（实体来自有正文的作品，资产不自动进图谱）；中心选择器可过滤、旁注说明换中心；星系两张卡补 `.graph-glass` 并用 30%–100% 滑杆调透明度（全局 CSS 变量 + `localStorage`）；新增第 5 套主题「玻璃星海」，默认仍是深空银河；星系改为「星核 → 大类 → 小类 → 对象」层级星图（分类定扇区、标签唯一归属、确定性纯函数、连线一次 draw call、>600 走 LOD），推翻 ADR-031 的「半径 = 新旧」与「不做连线」 |
+| ADR-034 | 深空银河改为冷调星云，目录与浮卡统一为同一种玻璃 | 已采纳·已实施（2026-11-14）；第 5 条与「首页固定深色」已由 ADR-035 取代 | 强调色由暖金改月白星辉（`--accent #b4bcff`），表面与文字保持冷底略提紫，页面星云改紫 + 深蓝；目录、列表列、面板、概览、弹窗、侧栏与浮卡共用同一种星空玻璃；玻璃星海同步换冷调；98 令牌名不变，`check:theme` / `check:contrast` 门槛不变 |
+| ADR-035 | 舞台跟着主题走（图谱、作品星系、首页星系） | 已采纳·已实施（2026-11-14） | 新增 `[data-theme="X"] [data-surface="graph"]` 覆盖 12 个舞台 token 与 6 个星系层级色（含 2D 阅读面），暖沙沿用原暖金、玻璃星海与深空银河共用冷调舞台；`useThemeId()` 运行时重读，切主题立即重建 3D 场景；`GALAXY_PALETTES` 与 `--cosmic-*` 逐主题配色；静态底图逐主题产出；`check:contrast` 改为逐套校验。ADR-022 第 2 条、ADR-034 第 5 条随之失效 |
+| ADR-036 | 导入作业「指定大类」与多推进者「推进租约」 | 已采纳·已实施（2026-11-14） | `import_jobs.category_code` 可指定大类，指定时 AI 只判小类、标签按主题起名（每作业新建标签上限 10）；`import_items` 增 `claimed_at` / `claimed_by`，`UPDATE … WHERE id = ? AND 未在租约内` 做 CAS 认领，租约 10 分钟、`finally` 释放、崩溃到期回收；多进程可并行推进同一批作业，单进程行为与 ADR-032 一致 |
+| ADR-037 | 图谱与作品星系支持平移，星系改三维体积分布 | 已采纳·已实施（2026-11-15） | 右键拖拽或空格 + 左键拖拽平移，左键仍旋转；空格期间不滚动、不选中、不打开，输入控件与失焦各有权衡；重新取景时 `OrbitControls.target` 与相机一起复位到原点；`layoutObjectGalaxy` 由薄盘改为三维体积分布，层级、连线、标签与确定性不变，2000 上限与 >600 LOD 不变（**簇形态随后由 ADR-043 定为圆锥扇体**） |
+| ADR-038 | 主题由五套扩为八套（青磁脉冲 / 琥珀深渊 / 雾紫极简） | 已采纳·已实施（2026-11-15） | 每套 7 个基色推导全部主题令牌，块集合与现有五套严格相等；同步主题注册表、3×3 主题菜单、图谱舞台（12 舞台 token + 6 星系节点色 + 2D 阅读面）、首页 cosmic 配色与 `GALAXY_PALETTES`，每套出桌面 / 移动两张静态底图；新增主题必须同时改 `globals.css` 与 `galaxy-config.ts` |
+| ADR-039 | 资产使用度每日自动复核与手动入口 | 已采纳·已实施（2026-11-15） | 进程内调度器随 Next 挂载（Node 运行时、unref 定时器、每 10 分钟检查），默认本地 03:10 后跑一次；`settings` 落 `usage_review:last_run` 原子去重、错过补跑；复核仍走 `runUsageReview`，身份 `sub=system:usage-review`；`/admin/system` 增「资产复核」面板与「立即复核」；取代 ADR-030 的「无后台定时任务」结论 |
+| ADR-040 | 导入「未提炼」可见状态、分批提炼与可配预算 | 已采纳·已实施（2026-11-15） | 条目新增终态 `pending_extract`（未提炼），`done` 只表示真处理完；作业新增 `partial`（部分完成），由 `pending_extract > 0` 派生；三种条目级停法（未开自动提炼 / 超本批或每日预算 / 未绑模型）一律落未提炼，并在同一轮把本作业其余 `ready` 归位（不调模型、跳过租约）；`POST /api/import/jobs/{id}/extract` 只做 CAS 入队（`partial|failed → running`、重置批次基线、不跑长任务，重复点击 409）；200 常量改为 `import:extract:batch_limit`（默认 400）与 `import:extract:daily_limit`（默认 1200），提炼专用计数 `extract_calls`、每日用量存 `settings`；迁移 0015 重建两表并回填（587 条未提炼 / 8 个 partial），0016 按条目重算四个计数（0015 只重算了 `pending_extract`，作业上缓存的 `done` 留在旧值）；取代 ADR-032 第 7 条「无整单续跑接口」 |
+
+| ADR-041 | 批量导入页「导入 / 提炼」分区导航与全局一键提炼 | 已采纳·已实施（2026-11-15） | `/import` 改为左侧分区目录（批量导入 / 批量提炼，带未提炼角标）+ 右侧分区内容，分区写进 URL `?tab=import|extract`；提炼区新增摘要、作业多选与「一键提炼全部」；新增 `POST /api/import/extract`（缺省 = 本人全部有未提炼的作业），逐单复用 `queueExtractBatch` 的 CAS 入队并汇总 `{queued, jobs, blocked, skipped}`，单个作业 409 不阻断其余作业；本批上限仍按作业、每日上限仍全局，界面必须显示「今日预计可提炼约 N 篇、其余明天继续」 |
+| ADR-042 | 首页常驻左栏取代三角抽屉，右上角图标进工作台，三条流程说明页 | 已采纳·已实施（2026-11-15） | `.galaxy-handle` / `.galaxy-drawer` / `.galaxy-overlay` 整体删除，改为常驻左栏（212 / 68 / 56px，玻璃底 + 左侧强调细线），宽度由 `--galaxy-rail-w` 驱动全页居中；右上角「进入工作台」文字链换成 38px 纯图标（悬停才出小提示）；首页右侧三张流程入口卡 + `/flows/main`、`/flows/work`、`/flows/asset` 三个静态 Server Component 页（不读会话、未登录可看），文案只在 `src/lib/flows.ts` 的 `FLOW_ENTRIES` 定义，不出现「状态机」；`FlowChain` 改栅格并用 `from` 把竖线钉在来源节点中线。取代 `13_DESIGN_V3.md` §4.7 与 `12_REQUIREMENTS_V3.md` R5 的抽屉口径 |
+| ADR-043 | 作品簇的立体形态定为「从小类张开的圆锥扇体」 | 已采纳·已实施（2026-11-15） | 方位角 ±62°（124°）+ 仰角 ±31°，球坐标 `out·(r cosθ cosφ) + side·(r sinθ cosφ) + up·(r sinφ)`；`r = R·√(apex² + (1−apex²)u)`，顶点空腔 0.16R；外缘半厚 ≈0.51R，厚宽比 0.625；保留 18° 绕径向外轴自转；纬度保险丝由「削平 y」改为沿顶点射线二分回缩；删 `fanHalfThickness` 与厚薄常量。取代「球体」与「平面扇面」两种中间形态，细化 ADR-037 的三维体积口径 |
+| ADR-044 | 首页左栏去掉底板，四项做成与右侧入口卡同结构的透明卡片列 | 已采纳·已实施（2026-11-15） | `.galaxy-rail` 删掉玻璃底、右边框与 `backdrop-filter`，整列只剩一条透明浮动导航（宽度 212 / 68 / 56 与 `--galaxy-rail-w` 居中算法不变）；四项与 `.galaxy-flow-card` 同结构：`--cosmic-glass` 底、1px `--cosmic-hairline`、`--r-lg`、同一组 padding、11px 小标位放图标、`--fs-15/600` 标题、`--fs-12` 一句话说明、右上角悬停浮出箭头；说明文案放在 `GalaxyRailItem.description`（首页按 `key` 传，流程页读 `FLOW_ENTRIES.desc`，未知条目不渲染）；`.galaxy-rail-nav` 撑满剩余高度并 `justify-content: center`，四项作为一组垂直居中，品牌留左上、返回链接留底部，账户与退出只在右上角账号菜单。用户口径：「不需要它的背景，不需要目录……把这 4 个修改成它右边 3 个入口一样……这四个上下要居中，不要贴到左上角」 |
+| ADR-045 | 稠密作品簇按成员数等比缩小点径，并放大最大簇的包围半径 | 已采纳·已实施（2026-11-15） | `objectClusterRadius = min(104, 12 + 5.2·N^0.45)`（587 成员 → 103.6，改前 `min(64, 12 + 5.2·∛N)` → 55.5）；新增 `clusterNodeScale(N) = N < 24 ? 1 : max(0.7, (24/N)^0.45)`，布局输出 `nodeScale: Float32Array`，`object-scene` 的实例缩放与拾取半径都乘它；`OBJECT_CLUSTER_NODE_MIN = 0.7` 是实测下限（0.2 → 1px 灰雾、0.4 → 1.95px，0.7 → 4.0px 默认 / 10.9px @2.16×，拾取半径 9–20px）。实测大簇三维最近邻中位 3.38 → 6.31、间距 ÷ 直径 0.11 → 1.02、相邻点相叠 100% → 48%；锥体常量、587/587 朝前、保险丝 0、逐字节确定性全部不变。已知边界：相机按整场包围球取景，默认视图点径受此上限约束，再放大需改 `SceneCamera` 内容取景（未做） |
+| ADR-046 | 首页入口卡与搜索框统一为左栏同款透明玻璃；批量导入页只留上传，宽度随窗口自适应 | 已采纳·已实施（2026-11-15） | 首页 `.galaxy-flow-card` 删掉 `@supports` 里的 `backdrop-filter: blur(16px) saturate(130%)`，与 `.galaxy-rail-item` 完全同款（`--cosmic-glass` + 1px `--cosmic-hairline` + `--r-lg` + `--cosmic-inset` + 悬停 `--cosmic-hover`）；`.galaxy-search` 由 `--cosmic-glass-solid`（0.82）换成 `--cosmic-glass`（0.46），静止态只留 `--cosmic-inset`，悬停换 `--cosmic-hover`，聚焦环不变。批量导入分区去掉右侧整列（作业标签 + 作业详情 + 提炼这批 + 汇总 + 逐条进度），只留目录 + 选择文件 + 导入选项；作业状态、提炼进度与失败计数只在批量提炼分区读；`.import-grid` / `.import-col` 换成 `.import-form`（`repeat(auto-fit, minmax(min(100%, 420px), 1fr))`），导入页左内边距由 `--sp-12` 收到 `--sp-6`、上限 1480，目录随之外移。`ImportJobView` 组件删除，`ImportStateNote` / `jobTones` / `ImportPhase` 移到 `import-shared.tsx`。用户口径：「首页我圈出来的这几个卡片也改成透明的，效果和左侧的四个卡片效果一样……这个批量导入的详情页不需要提炼相关的内容……把左侧的目录稍微往左拉一下，然后去掉提炼的那个我框选的区域……宽度做成自适应的那种」 |
+| ADR-047 | 批量提炼从「黑盒按钮」改成四步可解释流程：显式提炼会打开自动提炼，停下带原因与下一步，逐条进度按需展开 | 已采纳·已实施（2026-11-15） | `queueExtractBatch` 在 CAS 里同时写 `auto_extract = 1` 并清空上一批 `stopReason / stopCode`，`auto_off` 门槛只约束后台自动推进；`summary_json` 新增结构化 `stopCode`（`auto_off` / `per_batch` / `daily` / `no_model`），由 `beginExtract` 停机处写入，前端按 code 生成「为什么停 + 下一步」；批次面板新增 `.import-batch-next`，渲染「继续提炼 N 篇」或「去设置 → 大模型」；作业行加「看逐条 / 收起逐条」，`ExtractItemsPanel` 按需调 `GET /api/import/jobs/{id}`，四档筛选（进行中 / 未提炼 / 失败 / 全部）、最多 200 行、展开时才每 4 秒轮询；顶部加四步说明（入队 → 后台逐篇处理 → 逐篇落地 → 停下与继续）。ADR-046 删掉的常驻详情没有回来。用户口径：「我点击一键提炼这个按钮之外，我的操作太粗糙我不知道具体的处理细节，而且这个界面之后我不知道再怎么操作，像一个黑盒子」 |
+
+## ADR-031：工作台「作品星系」视图（列表之外的第二形态）
+
+- **状态**：已采纳·已实施（2026-11-14）；第 7 条（半径 = 新旧）与第 10 条（不做连线）已由 ADR-033 取代
+- **背景**：工作台主区一直是「第三列列表 + 右侧概览 / 详情」。内容量到一千、两千条时，第三列 340px 的列表只能一屏十几条，既看不出全貌，也没有「我的知识宇宙」的空间感。使用者要的是：进到「我的资产 / 作品」后，**除了左侧目录，其余区域就是由作品与资产构成的星系**；筛选收在左上角一张可收起的小卡里，详情收在右上角一张可收起的卡里（默认收起），点星系里的点时能拖拽、旋转，双击才展开详情；这个星系本身有两种形态——列表与 3D。
+- **决策**：
+  1. **视图是 URL 状态，不是隐藏开关**：`/workspace?view=` 只有两个值——缺省 / `galaxy`（星系，默认）与 `list`（沿用原来的三栏：目录 + 列表 + 概览 / 详情）。`WorkspaceFilters` 增加 `view`，`buildWorkspaceHref` 在 `list` 时写 `view=list`，其余筛选链接因此自动保留当前形态。目录、面包屑、首页五个指标卡都走同一套 href 生成，不需要各自补参数。
+  2. **布局范围**：只改右侧内容区。`NavRail` 与 `WorkspaceDirectory` 原样保留（与 ADR-027 对 `/graph` 的范围一致）。星系模式下 `.app-frame` 不收 `has-list`，内容区变成一块铺满的舞台。
+  3. **舞台复用深空令牌与玻璃配方**：舞台元素带 `data-surface="graph"` 复用 ADR-020 / 027 的 12 个深空令牌，两张浮卡用 `.graph-glass`（唯一的液态玻璃实现）。`--text-*` / `--surface-*` / `--line-*` 的重映射与 `/graph` 共用同一条选择器（`.graph-workspace.is-float, .galaxy-shell`），玻璃里不出现主题的浅色 / 深色实际取值。**不新增第二套深空 token**。
+  4. **筛选卡（左上）**：玻璃卡，内容就是现有 `ObjectFilters`（按钮组 + 搜索），外加「当前条件」可摘除胶囊与计数（N 颗星 · 作品 · 资产）。卡可收成「标题 + 计数 + 展开按钮」，**默认就是收起的小卡**（把整个星系让出来），展开后才出现筛选与「新建」；折叠状态属视觉偏好、不进 URL，存 `localStorage["pakp.galaxy.filters"]`，同一标签页内用自定义事件即时同步。窄屏同样默认收起，规则统一，不做按断点分叉。
+  5. **详情卡（右上）**：玻璃卡，宽 440px、最大高度 `calc(100% − 32px)`、内部滚动。**默认收起**；打开与否由 URL 决定——选中对象即 `/workspace/{id}?view=galaxy`，服务端照旧读对象 + 内容引用并渲染 `ObjectDetail`。单击 = 选中（本地高亮 + 底部选中条），**双击 = 打开详情**；选中条上的「打开详情」是触屏的等价入口；Esc 任何时候都回到 `/workspace`（不依赖闭包里的选中状态，避免双击后地址跳转那一帧失灵）。收起 = 回到 `/workspace?view=galaxy`（其余筛选原样）。详情卡不参与画布布局，打开 / 收起都不改变相机与画布尺寸（ADR-027 第 4 条同口径）。
+  6. **数据边界**：星系最多取 `GALAXY_LIMIT = 2000` 条，服务端直接映射成轻量 `GalaxyObject`（id / 标题 / 类型 / 库别 / 阶段 / 分类 / 标签 / 等级 / 更新时间），不把 `description`、正文快照等字段送进浏览器。复核状态与价值等级目前仍在页面层用 `filterByLifecycle` 裁一次（仓储查询尚未支持这两列）；因此筛选后的点数可能少于 2000，卡片按实际画出的点数计数。
+  7. **布局是纯函数**（`src/lib/object-galaxy.ts`）：**确定性螺旋盘**，不跑力导向、不进 Worker——O(n) 足够 2000 点。
+     - 半径 = 新旧：按 `updatedAt` 倒序排名，`r = R₀ + (R₁ − R₀)·√t`，最新在核心；
+     - 角度 = 分类扇区 + 随半径的螺旋扭转（每个分类一个扇区，扇区内用黄金角散开），分类因此成块、整体成臂；
+     - 高度 = 薄盘抖动（外圈更厚）；
+     - 大小 = 成熟度：作品按阶段、资产按 S/A/B/C 映射四档；
+     - 形状 + 颜色 = 类型：作品菱形暖金、资产圆点冷蓝（冗余编码，色盲可读）。
+     - 同一份对象集合必然得到逐字节相同的坐标（只允许 `hash(id)` 与排序作为随机源），与 ADR-022 的确定性纪律一致。
+  8. **渲染**：新增独立的 `src/components/galaxy/`，**不复用 / 不改动** `GraphViewModel`（冻结件）与 `graph-layout-3d`（三层盘 / hop 语义不适用于对象）。一次性 `InstancedMesh`（单 draw call）画全部点，片元着色器按 SDF 区分两种形状，并带一圈柔光让点在深空里成「星」；原点叠一团加法混合的核球辉光，给「越新越靠核心」一个看得见的重心。`frameloop="demand"`，空闲零帧；相机取景按布局包围盒与容器宽高比求值；拾取与 `/graph` 同法（屏幕投影 + 屏幕空间命中半径），拖动超过 6px 不算点击；悬停 / 选中显示标签，另有不超过 16 个「显著点」常驻标签。**<768px 只保留当前选中项的标签**（十个标签在手机上必然叠成一团），其余靠点击后的底部选中条阅读。`prefers-reduced-motion` 下不自动旋转，仍可手动拖拽。
+  9. **降级**：无 WebGL、three 加载失败、context 丢失 → 舞台内给出一句话说明与「切到列表」按钮，不空白、不报错；列表形态是星系视图的无障碍等价物（键盘与读屏用户走它）。
+  10. **不做**：不引入 drei / postprocessing；不做对象之间的连线（2000 点下只会糊成一片，关系阅读留给 `/graph`）；不做坐标持久化与自定义布局。
+
+- **后果**：
+  - 默认进入工作台看到的是星系，概览指标（问候语、五指标、作品进程、内容构成）仍在列表形态里，入口是左上卡或工具栏的「列表」。
+  - 现有验证脚本（`verify-v21-ui` 等）默认落在星系上，需显式带 `view=list` 才能点到原来的列表行；新增 `scripts/verify-galaxy.mjs` 覆盖星系本身。
+  - 2000 条的 SSR 数据量约 350KB（轻量投影后），首屏可接受；再往上需要服务端聚合或分页。
+
+---
+
+## ADR-032：批量导入、自动分类与批量提炼流水线
+
+- **状态**：已采纳·已实施（2026-11-14）
+- **背景**：从外部收进来的资料形态很杂（PDF、Word、PPT、Excel、TXT、Markdown、图片），一次可能几十到上百份，使用者不可能逐份打开、手工建条目、逐条点「AI 提炼」。需要一条能一次吃下一批文件的流水线：统一转成 Markdown、落到草稿、由 AI 判断分类并补标签、再由 AI 从草稿提炼出外库资产。使用者的真实量级是每次 ≤10，上限 ≤100，不会到成千上万；他同时提供了 [Filee](https://github.com/KnifeLemon/Filee) 供参考。
+- **决策**：
+
+  1. **不引入 Filee**。核实：Filee 是 C# / Avalonia 写的**桌面应用**（MIT，2026-09 创建，约 2.7 万星），263 种格式靠拖放互转，没有服务端库或 HTTP API；它的输出取向是 PDF / Office / 媒体互转，不把「转 Markdown」当目标格式。引入它等于为一个批处理链路多养一个 GUI 进程与一套运行时。**复用已在链路上的 RAGFlow**：PDF / DOCX / PPTX / XLSX / TXT / MD / 图片 OCR 都能解析成分块，客户端已有 `listChunks`，把分块按顺序拼成 Markdown 即可，不新增依赖。
+  2. **入口是独立页面 `/import`**，不塞进新建弹窗：进度、逐条阶段、失败原因和单条重试需要整页空间，导入也不该挡住工作台。工作台工具栏与「新建」对话框里各有一个入口（对话框内是说明 + 跳转，不重复搭一套上传器）。
+  3. **一次导入 = 一个 `import_job`；一个文件 = 一个 `import_item` = 一个外库作品草稿**。草稿固定 `type=work`、`library=external`、`status=draft`、`origin=imported`；`objects.source` 增加 `imported` 取值（迁移 0012 重建表），详情里该维度显示「外部导入」（与「来路」的「导入」区分开：前者说内容不是自己写的，后者说从外部收进来）。单次 ≤100 个文件、单文件沿用 `MAX_CONTENT_BYTES`；扩展名白名单取自 RAGFlow 能解析的类型，不合规在入库前拒绝。
+  4. **原始文档永远保留，Markdown 是加工产物**：原文件以 `role=attachment` 上传，解析成功后取分块拼成 Markdown（`# 标题` + 分块），再以 `role=primary` 上传；原附件不删、不改名。已是 `.md` / `.txt` 的文件跳过转换，直接作主内容。草稿自动挂「批量导入」标签，正文从主内容读取，与现有「AI 提炼」使用同一个读取口径。
+  5. **AI 分类一次调用一个文件**：输入文件名 + 正文前 4000 字 + **当前启用的分类与标签清单**；输出 `{ title?, category, tags[], confidence, summary }`。标题默认用去掉扩展名的文件名；模型给的新标题只有置信度 ≥0.7 才采用，避免改写过度。分类必须落在启用词表内，或按第 6 条新建。
+  6. **有条件地允许 AI 建词表项**（部分取代 ADR-023「标签不允许隐式创建」，仅限批量导入这条路径）：标签每次作业最多新建 5 个；分类最多新建 2 个且要求置信度 ≥0.8。所有新词条走现有领域校验（`normalizeTag` / `tagLabelProblem` / `deriveCategoryCode` / `categoryLabelProblem`），与既有词条归一化后重名则复用，不重复建；作业详情列出「本次新建的标签 / 分类」，事后可在管理页合并或停用。置信度不足时**不建**，草稿标「待人工确认」。其他路径（含草稿提炼）仍遵守 ADR-023，不隐式建标签。
+  7. **提炼复用现有链路**：直接调用「从草稿提炼」的服务（`extractAssetCandidates` → 外库资产 → `scoreExternalAsset` → ≥75 自动进内库 / 60–74 待复核 / <60 留外库），**不写第二套提炼或评分逻辑**。作业选项 `autoExtract` 默认开；单个作业模型调用上限 200（每文件 1 次分类 + 每份草稿 1 次提炼 + 每条候选 1 次六维评分），达到上限即停止自动提炼，剩余草稿留在「待提炼」，作业总结写明停止原因。**没有「整单继续提炼」的接口**：继续的入口是草稿本身的 AI 提炼（逐份），因为阈值判断留在使用者手里更可控；若真实使用中「续跑整单」成为高频动作，再单独加。
+  8. **后台推进，不在请求里跑长任务**：新增 import worker，复用 `sync-worker-runtime` 的进程内定时器模式（5 秒 tick、`unref()`、`IMPORT_WORKER_ENABLED=false` 单独关、`IMPORT_WORKER_INTERVAL_MS` 可调）。每轮只推进 1 个可推进的 item，阶段为 `uploaded → parsing → converting → classifying → ready → extracting → done / failed / skipped`。单条失败重试 2 次并指数退避；同一作业连续 5 条失败则整单置 `failed` 并保留现场，不再继续烧模型额度。
+  9. **去重按内容哈希**：原文件 SHA-256 与任何已有内容引用相同即 `skipped`，附上已有草稿链接；同一作业内重复文件只处理第一个。这样「同一批导入两次」不会产生两份草稿。
+  10. **恢复与取消**：worker 只靠数据库状态推进，进程重启后自动续跑；每个阶段写 `stage` / `attempts` / `error`，重试不清空已完成阶段。取消作业不影响已经建好的草稿与资产，只停止后续推进。
+  11. **安全**：沿用 `object:write` 权限与 `ownerSub` 隔离；文件名只取 basename；上传内容不执行、不解析 HTML；作业与条目都带归属校验，按 id 探测一律 404。
+
+- **数据模型**（迁移 `drizzle/0012_import_jobs.sql`）：
+  - `import_jobs`：`id` / `owner_sub` / `name` / `status`（queued / running / paused / done / failed / cancelled）/ `auto_extract` / `total` / `done` / `failed` / `skipped` / `model_calls` / `summary_json` / `error` / 时间戳。`summary_json` 只存作业级的事实：`{ newCategories: [{ code, label }], newTags: string[], stopReason: string | null }`；接口把它补成 `{ ..., modelCalls, assetsCreated }` 下发，其中 `modelCalls` 取 `model_calls` 列、`assetsCreated` 由条目汇总——同一个数字只有一份真相。默认作业名用**本机时间**（`批量导入 2026-11-14 18:20`），不是 UTC。
+  - `import_items`：`id` / `job_id`（级联删除）/ `filename` / `size_bytes` / `mime` / `content_hash` / `object_id` / `stage` / `attempts` / `error` / `ai_category` / `ai_tags_json` / `ai_confidence` / `assets_created` / 时间戳；`content_hash` 与 `stage` 各建索引，`(job_id, content_hash)` 唯一。
+  - `objects.source` 的 CHECK 增加 `imported`（与前几次枚举扩展一样重建表）。
+
+- **接口**（详见 `06_API.md`）：
+  - `POST /api/import/jobs`（JSON：`name?`、`autoExtract?`）建作业；
+  - `POST /api/import/jobs/{id}/items`（multipart：单文件）逐份上传，返回条目与重复判定；
+  - `GET /api/import/jobs`、`GET /api/import/jobs/{id}`（含逐条阶段与总结）；
+  - `POST /api/import/jobs/{id}/cancel`、`POST /api/import/items/{id}/retry`。
+  - 逐份上传而不是一次 multipart 提交 100 个文件：Next 的 `formData()` 会把整包读进内存，100 × 20MB 不可接受；逐份上传还能给出真实的单文件进度。
+
+- **后果**：
+  - 每个文件在 RAGFlow 里会有两份文档（原附件 + Markdown 主内容），存储约为原文的两倍；换来的是原文件永不丢、正文可编辑、提炼只读 Markdown。
+  - ADR-023 的「标签不隐式创建」在批量导入路径上被有条件取代；管理页需要能看到「本次导入新建」的词条。
+  - 100 个文件全自动提炼可能消耗数百次模型调用；上限 200 与预估提示是硬闸门，不依赖使用者自觉。
+  - 分类自动创建的上限（2 个 / 批、置信度 ≥0.8）是保守值；真实数据若显示分类经常不够用，再单独评估提高。
+
+---
+
+## ADR-033：图谱与星系的视觉补齐（玻璃卡、透明度、玻璃主题、层级星图）
+
+- **状态**：已采纳·已实施（2026-11-14）
+- **背景**：使用者对 `/graph` 与工作台星系提了六条意见：① 不清楚图谱抽取的是作品还是资产；② 中心一多就不知道该选哪个；③ 想让图谱页的卡片透明度可拖拽调整；④ 星系左上 / 右上两张卡不像 `/graph` 的玻璃卡；⑤ 想要一套「全站都是图谱卡那种效果」的主题；⑥ 星系没有连线、点孤零零地飘，而且旋转不丝滑，希望改成「发光圆球 → 大类 → 小类 → 作品」的结构。核实结论：图谱的实体来自**有正文内容的对象**（作品上传的原文），提炼出的资产只有摘录快照、没有独立文档，所以默认不进图谱；ADR-031 第 3 条本就要求两张卡用 `.graph-glass`，实现时漏了类名；第 10 条明确「不做对象之间的连线」，本轮由第 ⑥ 条推翻。
+- **决策**：
+  1. **图谱口径写进界面**：状态行与说明明确「实体来自已上传正文的作品；资产只有自己上传 / 编写正文后才会进图谱」，不再让人猜。抽取粒度仍是内容文档，不是对象本身。
+  2. **中心选择是「邻域浏览器」，不是全图开关**：图谱每次只加载一个中心实体的 1–2 跳邻域（既有机制，不改）。界面补三件事：中心选择器支持输入过滤（中心多时能搜）、旁注一句话说明「换中心 = 换一片关系网；双击图中任意实体也能设为中心」、以及当前中心在选项里始终置顶。**不做**推荐中心（没有可靠的度数数据，不编造）；想看全貌继续用 2D 聚焦或降低跳数。
+  3. **玻璃卡统一为唯一材质**：星系两张卡补上 `.graph-glass`（兑现 ADR-031 第 3 条），与 `/graph` 共用模糊、金边、内侧高光与静态斜向反光；指针跟随高光只在 `/graph` 已有的实现里生效，不为星系再加一套事件。卡片透明度由一个 30%–100% 的滑杆控制，写入全局 CSS 变量（`--graph-glass-fill` 的 alpha），同时作用于 `/graph` 与星系；偏好存 `localStorage`，不进 URL。键盘可调（range 原生），并提供「恢复默认」。
+  4. **新增第 5 套主题「玻璃星海」**（`data-theme="glass"`）：以深空银河的 98 个主题令牌为基准，把表面 / 卡片 / 弹窗改成半透明暖玻璃（模糊 + 金色细边 + 内侧高光），页面底色与文字保持深空银河的暖金深色系。**不替换深空银河**，默认主题仍是 `galaxy`；主题菜单从 2×2 改为可容纳 5 项。`check:theme` 的令牌集合仍要求五块严格相等，`check:contrast` 增加该主题组，对比度门槛不放宽。
+  5. **星系改为层级星图**（推翻 ADR-031 第 7 条「半径 = 新旧」与第 10 条「不做连线」）：
+     - 结构：**星核（发光球）→ 大类（分类词表）→ 小类（标签词表）→ 对象（作品 / 资产）**。分类是词表里的一级分类；标签按「在该分类下出现次数最多」唯一归属一个大类（次数相同按标签码点序），因此小类不会重复挂到多个大类下；未分类对象挂「未分类」节点，无标签对象直连所属大类。
+     - 布局：仍是确定性纯函数（无 IO / 随机只来自 `hash(id)`），三层同心环 + 扇区，分类决定扇区、标签决定子扇区、对象围绕所属小类散开；同一集合必得同一坐标。对象仍保留成熟度尺寸与类型形状。
+     - 连线：`LineSegments` 一次 draw call，低透明度；边不参与拾取。对象数 > 600 时进入 LOD：只画「星核 → 大类 → 小类」骨架，对象级边只给选中 / 悬停对象，避免 2000 点糊成一片。
+     - 交互：单击对象 = 选中，双击 = 打开详情（不变）；单击大类 / 小类节点 = 把该分类 / 标签加入筛选（复用现有筛选 URL），再点一次取消；星核不响应点击。
+     - 标签：大类与小类常驻文字标签（数量有限），对象标签沿用现有不超过 16 个显著点 + 选中项。
+     - 丝滑：自转改为按时间累加的角度（当前 0.006 rad/s 约 0.34°/s，低于可感知运动，看起来像卡顿），提高到约 3°/s；拖动仍走 OrbitControls 阻尼；标签 DOM 只在旋转 / 相机变化帧更新，隐藏点跳过写入。
+  6. **回退口径不变**：无 WebGL、three 加载失败、reduced-motion、列表视图都是既有退路；2000 点上限不变；连接线只存在于 3D 星系，列表形态不受影响。
+- **后果**：
+  - ADR-031 第 7 条的「越新越靠核心」不再是位置语义：新旧改由筛选、排序与节点亮度表达，需要在新版用户指南里改写。
+  - 星系多出两类节点与一层边，`ObjectSceneProps` 需要带上分类 / 标签的词表与归属；服务端仍只送 `GalaxyObject`，词表从现有 `VocabularySnapshot` 透传，不加接口。
+  - 5 套主题意味着 `check:theme` / `check-contrast` / 主题菜单 / 色点都要同步；以后新增主题的成本固定为「一份 98 令牌块 + 两处脚本登记」。
+  - 透明度是显示偏好，不写入数据库；换设备不跟随（与现有折叠 / 自转偏好同口径）。
+
+---
+
+## ADR-034：深空银河改为冷调星云，目录与浮卡统一为同一种玻璃
+
+- **状态**：已采纳·已实施（2026-11-14）；第 5 条（/graph 舞台不随主题）与「首页固定深色」已由 ADR-035 取代
+- **背景**：使用者在深空银河下提了两点：① 目录（左栏、列表列）与星系浮卡的颜色、效果不像同一种东西，他更喜欢浮卡那种效果和底色；② 深空银河不该是一套橙色配色，真实的深空应该更漂亮。核实：主题令牌的底色本来就是带紫的深空黑（`--surface #0e0c13`），偏橙来自强调色 `#e9c08a`（暖金）——它铺在按钮、选中项、头像、图标上，整站读起来就是橙色；目录是实色 `var(--surface)` + 一条细线，浮卡是 72% 画布玻璃 + 星辉细边 + 160° 斜向反光，两者确实是两套材质。
+- **决策**：
+  1. **强调色从暖金改为月白星辉**：`--accent #b4bcff`、hover `#d2d8ff`、按钮文字 `#0a0a15`；`--gold-*` / `--brand-*` 一并改成月白（令牌名保留，避免牵动 98 个令牌的集合）。状态色保留语义：成功绿、危险红、警告琥珀仍是状态色，不当装饰色用。
+  2. **表面与文字保持冷底、略提紫**：`--surface #0c0c17` / `--surface-2 #131322` / `--surface-3 #1a1a2c`；文字 `#eef0fa` / `#b9bed2` / `#8c92a8`。页面底星云由「暖金 + 灰紫」改为「紫 + 深蓝」两团，星点改月白。
+  3. **目录、列表列、面板、概览、弹窗、侧栏与浮卡共用同一种星空玻璃**：`--card-glass` 底 + `--hairline` 细边 + 160° 强调色反光 + 14px 模糊；浮卡额外的指针跟随高光与 3° 倾斜不扩散到常驻面板。`.app-frame` / `.record-detail` 让出实色底，页面星场透过半透明容器可见——这就是浮卡让使用者喜欢的那层效果。
+  4. **玻璃星海同步换成冷调玻璃**：它本来就是「深空银河的玻璃版」，底色、文字、强调色与银河一致，只保留半透明表面与更强的星场。两套主题从此是同一配色的实色版与玻璃版，不再是一个暖棕、一个冷黑。
+  5. **工作台星系舞台的玻璃细边与两层反光改为引用主题强调色**（`[data-surface-galaxy]` 作用域），`/graph` 舞台的 12 个令牌与节点色不动：那里固定深色、颜色承担语义，不属于主题体系。
+  6. 主题菜单的色点与提示随令牌走：银河 hint 改为「默认，冷调星云」，玻璃仍为「深空银河的玻璃版」。
+- **后果**：
+  - 98 个令牌名不变，`check:theme` 的集合与 `check:contrast` 的门槛不变；改的是值，必须两脚本复跑。
+  - 第八轮「玻璃主题的图谱卡用 `--card-glass`」的机制保留，卡片继续跟面板同色；只是这一族颜色从暖棕变成冷玻璃。
+  - 首页 / 登录的固定深色体系（`[data-surface="cosmic"]` 与 `GALAXY_PALETTE`）是独立配色，不在本次范围。
+
+---
+
+## ADR-035：舞台跟着主题走（图谱、作品星系、首页星系）
+
+- **状态**：已采纳·已实施（2026-11-14）
+- **背景**：第九轮把深空银河改成冷调星云后，使用者指出三处不一致：① 切到深空银河，`/graph` 的图谱星系（3D / 2D 节点、边、选中环）仍是暖金，与页面不是一个体系；② 工作台的「作品星系」同样是一团暖金；③ 首页搜索框后面的旋转星系是暖棕色。核实：图谱舞台的 12 个令牌写在 `[data-surface="graph"]` 的固定深色块里（ADR-022 的有意设计），作品星系的层级色是 `object-scene.tsx` 里的常量，首页场景用常量 `GALAXY_PALETTE` 且 CSS 的 `--cosmic-*` 也是暖色——三处都不读主题。
+- **决策**：
+  1. **图谱舞台按主题覆盖，暖沙保留原暖金**：新增 `[data-theme="X"] [data-surface="graph"]` 规则，覆盖 12 个舞台令牌中承担配色的 11 个（画布、六类节点、星盘底、正文、两级边、强调色）与 6 个「作品星系」层级色；2D 阅读面另给一份画布与两级边。玻璃令牌从画布派生、状态色保留语义，不重复写。暖沙本身是暖调，直接沿用基础块，不另写一套。
+  2. **玻璃星海与深空银河共用一套冷调舞台**，与两套主题共享同一配色的既有关系一致；午夜蓝给蓝调舞台，松林绿给绿调舞台。
+  3. **运行时重读，切换主题立即生效**：新增 `useThemeId()`（MutationObserver + `useSyncExternalStore`）订阅 `<html data-theme>`；图谱 3D 在主题变化时重读令牌并同步 `WebGLRenderer.setClearColor`；作品星系把配色放进 React Context，外层按 `key={theme}` 重建画布与缓存缓冲；首页场景按主题重建渲染器。
+  4. **首页星系逐主题配色**：`GALAXY_PALETTES` 给五套主题各一组 13 色，`createGalaxyRenderer` / 粒子构建器接受 `palette`；`--cosmic-*` 同步按主题覆盖（月白文字、冷调星云、玻璃浮层），暖沙沿用原暖金。
+  5. **静态底图逐主题生成**：`/galaxy/poster?theme=X` 显式指定配色，`phase5-capture.mjs poster` 一次产出 `public/galaxy/{theme}-1920x1080.jpg` 与 `-1170x2532.jpg` 共 10 张；`galaxyPosterFor(theme)` 选图，未知主题回落到深空银河。
+  6. **验收口径跟着改**：`check-contrast` 按主题合并舞台覆盖后逐套校验（节点 / 2D 边 / 玻璃组）；`verify-graph-glass` 的「五套标题同色」改为「标题 = 自己的舞台正文色」并新增舞台节点色冷暖断言；`phase5-capture theme` 的「首页不随主题变色」反转为「首页跟着主题走 + 静态图按主题选图」。
+- **后果**：
+  - 舞台不再是全局固定深色；ADR-022 第 2 条、ADR-031 的常量配色、ADR-034 第 5 条与「首页固定深色」的结论随之失效，改由本 ADR 承担。
+  - `check:theme` 的 98 令牌集合与字面量基线不变——主题作用域规则因选择器含 `[data-surface="graph"|"cosmic"]` 被 E7 豁免；`check:contrast` 从「舞台只算一次」变为「五套主题各算一次」，当前 5 × 41 组全部通过。
+  - 午夜蓝的冷蓝强调色作 22% 发丝边只有 1.46:1（看不见），该主题单独改用 26% 的正文色作玻璃描边。
+  - 切主题会重建 3D 场景（首帧多一次建缓冲）；2D 与列表不受影响。
+
+---
+
+## ADR-036：导入作业「指定大类」与多推进者「推进租约」
+
+- **状态**：已采纳·已实施（2026-11-14）
+- **背景**：把「得到大脑」里 587 篇已转文字的短视频笔记一次导入外库，要求「大类固定为姜胡说知识库、小类由 AI 判断」。ADR-032 的流水线只有一条：模型从现有分类里挑一个，挑不中才在置信度 ≥0.8 时新建——既不能强制某一个大类，也不允许「大类由作业决定、AI 只出标签」。另一方面，587 条按 5 秒一次的单线程推进要跑几个小时；多开推进者又没有互斥，同一条会被跑两遍（重复的分类调用、重复的标签写入）。
+- **决策**：
+  1. **作业可指定大类**：`import_jobs.category_code` 指向 `categories.code`，`createImportJob` 接受 `category`（名称或 code），复用现有分类就直接用，没有就按词表规则新建；分类已停用时拒绝建作业（`ValidationError`，`field=category`）。
+  2. **指定大类时 AI 只判小类**：分类提示词里的「现有分类」清单收敛为这一个；计划阶段强制 `newCategoryLabel = null`，命中结果恒为作业的分类。`import_items.ai_category` 记作业大类名，`ai_tags_json` 记模型给的标签。
+  3. **指定大类时标签按主题起名**：换掉系统提示词里「优先复用现有标签」那一条，改成「这份资料的小类，2–3 个能概括本篇主题的短词（2–8 字），只有主题确实相同时才复用」——否则 587 篇会被硬套进已有的几个宽泛标签。每作业新建标签上限由 5 放宽到 `IMPORT_TOPIC_MAX_NEW_TAGS = 10`（`VocabularyBudget.maxNewTags` 覆盖默认值），每作业最多 2 个的分类上限不变（此时不新建分类）。
+  4. **推进租约（CAS 认领）**：`import_items` 新增 `claimed_at` / `claimed_by`。`advanceImportOnce` 先按「阶段可推进、未失败、未在租约内」挑一条，再用 `UPDATE … WHERE id = ? AND (claimed_at IS NULL OR claimed_at <= now)` 做一次性认领；`changes = 0` 说明被别人抢走，直接返回「未推进」。租约默认 10 分钟（`claimMs` 可调），阶段跑完在 `finally` 里释放；推进者若崩溃，租约到期自动回到可推进队列。`workerId` 缺省为 `import-<pid>`。
+  5. **接口与界面**：「新增导入作业」可传可选 `category`，导入页给一个「指定大类」选择器（留空＝交给 AI）；作业详情显示该大类。
+- **后果**：
+  - 多进程 / 多实例可以并行推进同一批作业，互不重复；单进程行为与 ADR-032 完全一致（旧条目两列为 NULL）。
+  - 租约只保证不重复跑阶段，不保证顺序；同一条的上一阶段结果没写回时，下一位推进者看到的仍是旧阶段，会重新认领——阶段函数本身幂等（按内容哈希、按对象 revision）。
+  - 指定大类的作业不再产出新分类，分类词表只增标签。
+  - 「等待主内容解析」也计一次推进，轮询方需自行退避，避免把 CPU 打满。
+
+---
+
+## ADR-037：图谱与作品星系支持平移，作品星系改为三维体积分布
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：`/graph` 的 3D 舞台与工作台「作品星系」都只有旋转、没有平移：3D 舞台的左键被 OrbitControls 用作旋转，想看清画面边上一团节点只能转向或缩放；星系同样的取景由布局包围盒一次性算出，靠近后视点无法挪动。2D 图谱本来就支持左键平移，缺的只是 3D 这一侧。另一面，ADR-033 把星系改成「星核 → 大类 → 小类 → 作品」的层级星图后，对象仍沿薄盘铺开、高度只做小抖动（`layoutObjectGalaxy`），读起来还是一张盘，与「星系是一个体积」的观感不符。
+- **决策**：
+  1. **两处同时支持平移**：`/graph` 的 3D 舞台与工作台作品星系都可按住鼠标右键拖拽平移，或按住空格 + 左键拖拽平移。左键默认仍是旋转，不改既有手感；2D 图谱原本就能左键平移，本轮不动。
+  2. **空格是修饰键，不是快捷键**：空格按住期间页面不滚动，也不触发节点选中、悬停切换与双击打开；输入控件（`input` / `textarea` / `select` / `contenteditable`）获得焦点时不劫持空格，照常输入空格字符；窗口失焦清空按键状态，避免切回来时长按判定残留。
+  3. **平移是相机状态，重新取景要一起复位**：换主题、换布局、聚焦、改深度等导致相机重新取景的路径，`OrbitControls.target` 与相机位置一起复位到原点——只复位相机不复位 target 会让视角漂移，越切越偏。
+  4. **作品星系改为三维体积分布**：`layoutObjectGalaxy` 由「薄盘 + 高度抖动」改为三维体积分布。星核 → 大类 → 小类 → 作品的层级、连线、标签与点选语义全部不变；仍是确定性纯函数（唯一随机源 `hash01`），O(n)，2000 条上限，>600 条走 LOD。
+- **后果**：
+  - 平移只改相机，不改变任何节点坐标或命中判定：拾取、标签、双击打开、筛选高亮的既有口径一律不变。
+  - 立体化只改 y / z 的分布，`layoutObjectGalaxy` 的 golden 测试与「三轴展开」性质断言需同步更新；确定性要求不变（同一集合仍得同一坐标）。
+  - 相机取景按三维包围盒求值后，同一批数据的初始视距与薄盘时不同，`verify-galaxy` 一类截图基线需要重拍。
+
+---
+
+## ADR-038：主题从五套扩展为八套
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：现有五套主题（深空银河、玻璃星海、松林绿、暖沙、午夜蓝）覆盖了冷调、浅色纸感与深蓝，但缺少冷青科技感、暖金深色与低饱和紫三种取向。使用者的要求是新增**青磁脉冲**（冷青科技）、**琥珀深渊**（暖金）、**雾紫极简**（低饱和紫），五套变八套；**布局与信息层级完全不动，只改配色与氛围**。
+- **决策**：
+  1. **每套只定义 7 个基色**（底 / 卡片 / 主强调 / 次强调 / 正文 / 次文 / 边线），其余主题令牌从基色推导；主题令牌的块集合与现有五套**严格相等**，`check:theme` 的集合断言不放宽。
+     - 青磁脉冲：`#05080F` / `#0A101C` / `#22D3EE` / `#06B6D4` / `#E0F2FE` / `#94A3B8` / `#1E293B`
+     - 琥珀深渊：`#0C0A09` / `#1C1917` / `#F59E0B` / `#D97706` / `#FEF3C7` / `#A8A29E` / `#292524`
+     - 雾紫极简：`#0F0B14` / `#1A1523` / `#A78BFA` / `#8B5CF6` / `#EDE9FE` / `#A1A1AA` / `#2E2A3A`
+  2. **一次覆盖全部着色面**：主题注册表（`THEMES` 由 5 项扩为 8 项）、主题菜单（3 列 × 3 行）、图谱舞台（12 个舞台 token + 6 个星系节点色，含 2D 阅读面的画布与两级边，口径同 ADR-035）、首页 cosmic 配色（`--cosmic-*`）、`GALAXY_PALETTES`（每套一组 13 色）。少改任何一处，切主题后都会留下一块旧配色。
+  3. **默认主题仍是深空银河**，新三套不改变首屏观感与既有用户的 `localStorage["pakp.theme"]`。
+  4. **每套生成桌面 / 移动两张首页静态底图**，沿用 ADR-035 的 `/galaxy/poster?theme=X` 与 `phase5-capture`，命名 `public/galaxy/{theme}-1920x1080.jpg` 与 `-1170x2532.jpg`，未知主题回落深空银河。
+  5. **验收按八套各跑一遍**：`check:theme` 校验令牌完整性与块集合，`check:contrast` 对八套逐一校验全部配对（含舞台合并后的分组），门槛不放宽。
+- **后果**：
+  - 主题颜色的真相源仍是两处——`globals.css` 的令牌块与 `galaxy-config.ts` 的舞台 / 星河配色。新增主题必须同时进这两处，否则首页星河的 3D 与 CSS 渐变会不一致。
+  - 由基色推导出的派生色可能过不了对比度检查。处理方式是**就近调整那个派生色**，不是放宽阈值。
+  - 新增主题的固定成本：一份令牌块 + 两处脚本登记 + 图谱舞台与首页两套覆盖 + 两张静态底图；ADR-033 的 98 令牌块与两处脚本登记仍是下限。
+  - 主题菜单变成 8 项后，窄屏下需要按 3 列 × 3 行排布，菜单高度增加一屏内可容纳的范围，滚动行为要复验。
+
+---
+
+## ADR-039：资产使用度每日自动复核与手动入口
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：ADR-030 把降级规则说全了——四级（S / A / B / C）、最低 C、90 天未用或 60 天未用且近 30 天零调用触发、同资产 24 小时最多一次、锁定资产跳过、只替换复用维度；但落地只有 `POST /api/admin/usage-review` 一个手动接口，没有定时任务，界面也没有按钮。规则本身齐全，实际却不会发生：没人点，降级就一天也不会跑。ADR-030 的索引行因此写着「无后台定时任务」。
+- **决策**：
+  1. **进程内调度器随 Next 启动挂载**：Node 运行时，`unref()` 定时器，每 10 分钟检查一次「今天是否已跑、且已过触发时刻」，默认本地 03:10 之后运行。`USAGE_REVIEW_ENABLED=false` 关闭；`USAGE_REVIEW_HOUR` 调整触发小时。不引入外部 cron 或独立进程，与 `sync-worker-runtime` / 导入 worker 的既有形态一致。
+  2. **用 `settings` 表原子去重**：落 `usage_review:last_run`（本地日期）。多进程、重启都不会重复跑；错过的日子（例如停机）在下一个检查点补跑一次，不会连续补跑多天。
+  3. **复核逻辑不改**：调度器只负责「该跑了」，实际判定仍走 `runUsageReview`，系统身份 `sub=system:usage-review`；执行异常只记日志，不阻塞进程、不影响下一次检查。
+  4. **`/admin/system` 增加「资产复核」面板**：显示上次运行时间与结果，并提供「立即复核」按钮（`settings:write` 可见）。跑完展示扫描 / 调整（升级、降级分列）/ 锁定跳过 / 失败条数，并列出前若干条变化与原因，避免只给一个总数。
+- **后果**：
+  - **ADR-030 的「无后台定时任务」结论由本条取代**；降级规则本身（四级、阈值、24 小时节流、锁定跳过）不变。本 ADR 取代 ADR-030 中「不设后台定时任务」的结论，ADR-030 的索引行已同步标注这一取代关系。
+  - 24 小时节流仍是最终安全阀：定时任务与手动按钮在同一天重复触发，最多只会在节流允许的范围内产生调整，不会连续降级。
+  - 本地时间触发意味着同一部署换时区后运行时刻会变；跨时区部署需显式设置 `USAGE_REVIEW_HOUR`。
+
+---
+
+## ADR-040：导入「未提炼」可见状态、分批提炼与可配预算
+
+- **状态**：已实施（2026-11-15）
+- **背景**：ADR-032 的自动提炼只在流水线走到「待提炼」（`stage=ready`）那一刻判断一次，此后没有任何自动路径；判断不通过时条目被**直接写成 `done`**，只在 `error` 里留一句话。结果是库里的真实状态与界面上显示的状态相反——实测当前库：`import_items` 共 588 条，其中 **587 条 `stage=done`**、`error` 全部是「已按设置停在待提炼（未开启自动提炼）」，另有 1 条上传失败；`import_jobs` 共 8 个，**全部 `status=done`**、`auto_extract=0`、`model_calls` 等于各自成功分类的条目数（3 / 100 / 100 / 99 / 100 / 100 / 84 / 1），**没有任何一次提炼调用**。也就是说「587 篇卡在待提炼」在数据上表现为「587 篇已完成」。三处成因：
+  1. **上限是常量且计入分类**：`src/domain/import.ts:48` `IMPORT_MAX_MODEL_CALLS = 200`，`src/server/services/import-service.ts:205` 把它写进作业视图；分类在 `:1313` 就 `+1`、提炼在 `:1491` 再 `+1+N`，200 是「整条流水线」的总量。一份文件约 4 次调用，200 次只够约 50 份；587 份分类本身就要 587 次，走到提炼时必然越线。
+  2. **停止即伪装完成**：`import-service.ts:1441-1456` 的 `beginExtract` 在「未开自动提炼 / 超预算 / 未绑模型」三种情况下都调 `finish()` → `setItem(stage: "done", error: note)`，`countItems`（`:835`）只把 `done` 记进 `done`，`refreshJob`（`:874`）据此把作业判成 `done`。停止原因只留在两条自由文本里，任何「状态 = done」的读点（`:391` 取消、`:576` 上传闸门、`:759` 重试）都会把它当成真的处理完了。
+  3. **没有续跑入口**：ADR-032 第 7 条明确「没有整单继续提炼的接口」，单条重试对 `done` 明确拒绝（`:759`），批量操作栏只有归档 / 导出 / 批量重评 / 删除。587 篇只能逐份打开草稿手动提炼。
+  worker 侧无问题：`import-worker-runtime.ts` 每 5 秒认领一条、按 `stage` 推进、带 10 分钟推进租约（ADR-036），进程重启自动续跑。缺的是「谁在什么时候把它放回队列」。
+- **决策**：
+  1. **条目新增终态 `pending_extract`（界面「未提炼」），`done` 只表示「该处理的都处理了、该提炼的已经提炼过」**。`importItemStages` 增加该值，`activeImportItemStages` 不加（它在 worker 眼里是终点），`terminalImportItemStages` 加。语义上它与 `failed` / `skipped` 并列但可恢复：它唯一的前进路径是被「提炼这批」或单条界面动作重新入队回 `ready`。
+  2. **作业新增状态 `partial`（「部分完成」）**，由条目派生：`无进行中条目 && pending_extract > 0` → `partial`；`pending_extract = 0` → `done`。作业计数缓存增加 `pending_extract` 列（与 `total/done/failed/skipped` 同一口径，全部由 `refreshJob` 重算，不自增）。`partial` 视为**收尾态**：不可再上传（`:576` 拦）、不可取消（`:391` 拦），只能「提炼这批」。
+  3. **三种条目级停法（未开自动提炼 / 超预算 / 未绑模型）统一落 `pending_extract`，不再写 `done`**；第四种「作业已收尾」不是条目判定，而是「提炼这批」的前置条件（见第 6 条与文案表）。归位时**同一次推进内把本作业其余可归位的 `ready` 条目一并归位**（一条 `UPDATE`，条件含 `claimed_at IS NULL OR claimed_at <= now`，跳过被别的推进者租约中的条目）。理由：停法都是作业级而非条目级，照「每轮只推进一条」逐条空转 587 次、每次 5 秒要 49 分钟，且期间每 5 秒写一次库。这条是 ADR-032「每轮只推进 1 条」的**窄例外**：只写状态、不调模型、不跨作业。
+  4. **预算从常量改成设置项，并且只约束提炼**：新增两个键 `import:extract:batch_limit`（每批上限，默认 400）与 `import:extract:daily_limit`（每日上限，默认 1200），0 表示不限。**分类不计入预算**（每文件恰好 1 次、且不做就没法落到 `ready`，卡住分类会让状态机停在 `classifying`）；分类仍然计入作业累计的 `model_calls`，那只是观察值。新的提炼专用计数 `import_jobs.extract_calls` 与批次基线 `extract_budget_base`：本批已用 = `extract_calls − extract_budget_base`，判定在 `beginExtract` 里做（`>=` 上限即停），单条最多超出一个条目的开销（1 次提炼 + 至多 5 条候选各 1 次评分 = 6 次，`asset-ai.ts:370` `MAX_EXTRACTED_ASSETS = 5`）。
+  5. **每日上限用 `settings` 表的当日计数行**：`import:extract:daily_used:<YYYY-MM-DD>`（本地日期）。`bumpModelCalls` 同一处原子 `+n`；跨作业、跨进程只认这一行。新的一天首次写入时顺手删掉 7 天前的同类行。它是计数器不是密钥，**故意明文存 `value_encrypted` 列**（同 `usage-review-state.ts` 的理由：`SETTINGS_ENC_KEY` 轮换不能让「今天用掉多少」丢失）。计数器缺失或不可解析时按 0 计并记一条 warn——上限是节流器不是权限边界，宁可多花一次调用，也不让流水线因一行脏数据停摆。
+  6. **新增「提炼这批」：只入队，不跑长任务**。`POST /api/import/jobs/{id}/extract` 在一个事务里把 `pending_extract`（以及遗留的 `ready`）改回 `ready`，把作业 CAS 成 `running`、重置批次基线；真正的执行仍由同一个 worker、同一套租约推进。状态机因此只有一条路径：`pending_extract → ready → extracting → done | failed`。
+  7. **连续失败闸门按批次窗口计算**：`refreshJob` 的「尾部连续 5 条失败即整单 failed」改为只数 `updated_at >= (extract_started_at ?? created_at)` 的失败条目。否则：一个作业尾部已有 5 条历史失败时，新批次一触发就立刻被判死（`failed` 不在 `runnableImportJobStatuses`，worker 不会认领），「提炼这批」形同虚设。同时**作业被判 failed 时把未被租约的 `ready` 条目一并归位**到 `pending_extract`，避免留下「active 但永不推进」的条目让作业永远无法收尾。
+  8. **单条重试对 `pending_extract` 明确拒绝**：接口返回 409「该条停在未提炼，请用「提炼这批」或打开草稿单独提炼」。逐份提炼仍走 ADR-032 第 7 条给草稿本身留的入口，不新开第二条口径；若某条已被单独提炼过，下一批走到它会命中 `EXTRACT_DUPLICATE` 直接记 `done`，不会产生第二份资产。
+  9. **本条取代 ADR-032 第 7 条的「没有整单继续提炼的接口」与第 8 条的阶段清单**（阶段多一个终态），`autoExtract` 默认开、`ready` 仍是唯一自动提炼入口、租约与 5 秒节拍（ADR-036）全都不变。ADR-032 的「单作业上限 200」由第 4 条的每批 / 每日两个设置项取代。
+
+- **备选方案与取舍**（三个关键分歧）：
+
+  | 分歧 | 方案 | 结论 |
+  |---|---|---|
+  | 条目怎么表达「停在未提炼」 | **A. 新增终态 `pending_extract`**（选） | 与 ADR-032 确立的「`stage` 是唯一进度真相」一致；`done` 与未提炼不再共用同一个值，所有「状态 = done」的读点一次性变正确。代价：SQLite 改 CHECK 必须重建 `import_items`（约 600 行，秒级）。 |
+  | | B. 另加 `extract_state` 列，`stage` 保持 `done` | 不重建表、只 `ADD COLUMN`；但同一条目出现两个进度真相，`stage=done + extract_state=pending` 这种组合会被任何只读 `stage` 的代码（含已有的重试、上传、计数）判成已完成——正是这次要修的病根。 |
+  | | C. 条目不动，只让作业显示「部分完成」 | 零迁移；但 587 条仍写 `done`，逐条列表、筛选、单条操作全部说谎，且「筛出未提炼」无法实现。 |
+  | 每批预算怎么算 | **A. 提炼专用计数 + 批次基线**（选） | 一列 `extract_calls` 一列 `extract_budget_base`，分类不再蚕食提炼额度，批次之间互不影响，`model_calls` 保持总量真相。 |
+  | | B. 在 `model_calls` 上记基线偏移 | 少一列，但基线里混着分类调用（作业运行期分类与提炼交织），「每批 400」的含义会随分类量变化，等于把这次的 bug 换个地方。 |
+  | | C. 新建 `import_extract_batches` 表 | 可保存每批历史；但为了「本批已用」一个数字引入第三张表与级联关系，本期收益为负。 |
+  | 每日上限怎么记 | **A. `settings` 当日计数行**（选） | 一条 UPSERT 原子递增，跨作业跨进程一致，无需新表、无需迁移。 |
+  | | B. 给每次调用建明细表再求和 | 可审计到每次调用；但每次模型调用多一次写，且真正的成本审计应在模型供应商侧，本期不需要。 |
+
+- **数据模型**：迁移 `drizzle/0015_import_extract_backlog.sql`（编号接 `0014_import_claim`，按 0012 的「建新表 → 拷贝 → 删旧表 → 改名 → 重建索引」写法，单事务）。0006 之后没有 drizzle snapshot，迁移文件与 `meta/_journal.json` 都是手写的，本迁移同样追加 `idx: 15` 一条即可：
+
+  ```sql
+  -- 1) 重建 import_jobs：status 增 partial；新增 pending_extract / extract_calls /
+  --    extract_budget_base / extract_started_at；counts CHECK 同步扩项。
+  CREATE TABLE `__new_import_jobs` ( … 与 0012 定义逐字一致 …,
+    `status` text DEFAULT 'queued' NOT NULL,
+    `auto_extract` integer DEFAULT true NOT NULL,
+    `pending_extract` integer DEFAULT 0 NOT NULL,
+    `model_calls` integer DEFAULT 0 NOT NULL,
+    `extract_calls` integer DEFAULT 0 NOT NULL,
+    `extract_budget_base` integer DEFAULT 0 NOT NULL,
+    `extract_started_at` text,
+    CONSTRAINT "import_jobs_status_check" CHECK(status in
+      ('queued','running','paused','done','partial','failed','cancelled')),
+    CONSTRAINT "import_jobs_counts_check" CHECK(total >= 0 AND done >= 0 AND failed >= 0
+      AND skipped >= 0 AND pending_extract >= 0 AND model_calls >= 0
+      AND extract_calls >= 0 AND extract_budget_base >= 0));
+  INSERT INTO `__new_import_jobs` (…) SELECT …, 0, `model_calls`, 0, 0, NULL, … FROM `import_jobs`;
+  DROP TABLE `import_jobs`;
+  ALTER TABLE `__new_import_jobs` RENAME TO `import_jobs`;
+  CREATE INDEX `import_jobs_owner_idx` …; CREATE INDEX `import_jobs_status_idx` …;
+
+  -- 2) 重建 import_items：stage CHECK 增 'pending_extract'（resume_stage CHECK 不加，
+  --    它只表示「失败前可续跑的阶段」）。外键 object_id → objects、job_id → import_jobs 与
+  --    四个索引逐字保留（0012 的建表语句为准），重建期 FK 开关由 openDatabase() 在迁移外层处理。
+
+  -- 3) 回填旧数据（三条固定停止原因 → pending_extract）
+  UPDATE `import_items` SET `stage` = 'pending_extract'
+   WHERE `stage` = 'done' AND `assets_created` = 0
+     AND (`error` = '已按设置停在待提炼（未开启自动提炼）'
+       OR `error` = '待人工确认：尚未绑定大模型，未自动提炼'
+       OR `error` LIKE '达到模型调用上限 %，已停止自动提炼；草稿保留在待提炼');
+
+  -- 4) 作业侧重算与状态收敛
+  UPDATE `import_jobs` SET `pending_extract` = (SELECT count(*) FROM `import_items` i
+    WHERE i.`job_id` = `import_jobs`.`id` AND i.`stage` = 'pending_extract');
+  UPDATE `import_jobs` SET `status` = 'partial' WHERE `status` = 'done' AND `pending_extract` > 0;
+  ```
+
+  - **回填口径与实测基线**：当前库应得到 **587 条 `pending_extract`**（8 个作业分列为 3 / 100 / 100 / 99 / 100 / 100 / 84 / 1）、**8 个作业 `status='partial'`**、1 条 `failed`（上传失败）保持原样。`extract_calls` 与 `extract_budget_base` 一律回填 0：历史行没有提炼阶段的单独计数，而基线在每次「提炼这批」时取当时值，误差自洽；`model_calls` 仍是作业累计总量。`extract_started_at` 留 NULL（首次触发时写入）。
+  - **只改这三条固定文案，不做模糊匹配**：`extract()` 成功写 `error: null`、命中重复写「该草稿已提炼过，跳过」，都不会被回填；拿不准的行宁可留在 `done`，也不要把真提炼过的条目送回队列。
+  - 迁移由现有 `openDatabase()` 流程执行（迁移前 `VACUUM INTO` 备份、迁移期 `foreign_keys = OFF`、迁移后 `foreign_key_check` 非空即拒绝启动），不新增迁移器分支。
+  - **追加迁移 `0016_import_job_counts_recount.sql`**：0015 只重算了作业上的 `pending_extract`，`done` / `failed` / `skipped` / `total` 仍是迁移前缓存的旧值——同一个条目既算「完成」又算「未提炼」，界面出现「已收尾 2 / 1 份」这种读数。0016 按 `import_items.stage` 把这四个计数连同 `pending_extract` 一起重算，只改计数、不动 `stage` / `status` / `error`。**不能直接改 0015，而是追加一条**：当前 drizzle 的 SQLite 迁移器只按 `meta/_journal.json` 的 `when` 判断——执行 `when` 大于库里最后一条 `created_at` 的迁移（`sqlite-core/dialect.ts` 的 `migrate()`）；已执行过的文件内容改了也不会重跑，已有库会永远停在旧 SQL，而新装库拿到新内容，两边从此分叉（`__drizzle_migrations.hash` 虽然记了内容哈希，跳过判定不看它）。新装库会紧接着执行 0016，结果与升级库一致；journal 到 `idx: 16`，共 17 条迁移。
+
+- **接口契约**：
+
+  | 方法 | 路径 | 权限 | 说明 |
+  |---|---|---|---|
+  | POST | `/api/import/jobs/{id}/extract` | `object:write` + owner（跨账号 404） | 「提炼这批」。无请求体；200 `{ job: ImportJobView, queued: number }` |
+  | GET | `/api/settings/import` | `settings:read` | `{ batchLimit, dailyLimit, dailyUsed, dailyDate, source: "saved" \| "default" }` |
+  | PUT | `/api/settings/import` | `settings:write` | 体 `{ batchLimit?, dailyLimit? }`；整型，合法值 `0`（不限）或 `20–20000`，越界 400 `field` 指名 |
+
+  `POST .../extract` 的判定顺序（一个事务，先读后 CAS）：
+  1. 读作业；不存在或非本人 → 404。
+  2. `cancelled` → 409「作业已取消，不能提炼」；`queued` / `running` → 409「作业正在推进，不能重复提炼」；`done` → 200 `{ queued: 0 }`（无未提炼条目，不改状态）。
+  3. CAS：`UPDATE import_jobs SET status='running', extract_budget_base=extract_calls, extract_started_at=:now, error=NULL, updated_at=:now WHERE id=:id AND owner_sub=:sub AND status IN ('partial','failed')`。`changes = 0` → 409（被并发请求抢先，或状态刚变）。
+  4. `UPDATE import_items SET stage='ready', attempts=0, resume_stage=NULL, error=NULL, retry_at=NULL, updated_at=:now WHERE job_id=:id AND stage IN ('pending_extract','ready') AND (claimed_at IS NULL OR claimed_at <= :now)` → `queued`。
+  5. 清 `summary_json.stopReason`（显式置 `null`，不是「没传就不改」）、`refreshJob`、返回最新视图。
+  - **幂等**：效果幂等——重复点击不会二次入队、不会二次重置预算基线（CAS 条件含状态，第二次已落在 `running`）。响应不是幂等的（第二次 409），客户端在请求飞行期间禁用按钮，服务端 CAS 兜底。
+  - **并发**：只有一次 CAS 成功；worker 只认领 `queued` / `running` 作业的 active 阶段，`partial` 期间不会被抢跑。极端竞态下（worker 在作业转 `partial` 前已选中一条）最多多跑一个阶段，阶段函数幂等（ADR-036 已有结论）。
+  - **已完成条目**：`done` / `failed` / `skipped` 一律不动；单条失败的重试仍走 `/api/import/items/{id}/retry`（`pending_extract` 除外，见决策 8）。
+  - 视图增补：`ImportJobView` 加 `pendingExtract`（条目派生计数）与 `extractCallsUsed`（= `extract_calls − extract_budget_base`）；`modelCalls` 语义不变（作业累计全部调用）；`modelCallLimit` 字段名保留，**语义改为「本批提炼上限」**（取设置项 `batch_limit`），界面标签从「单次调用上限」改为「本批提炼上限」。URL 上一层的 `06_API.md` 接口表与阶段说明在实施时同步。
+
+- **设置项**：
+  - `import:extract:batch_limit`：一次「提炼这批」（含作业运行期那一次自动提炼，即第 0 批）最多消耗的提炼调用数。默认 **400**（≈ 100 份 × 4 次，一个满额作业一批跑得完）。
+  - `import:extract:daily_limit`：全部导入作业当天累计的提炼调用数。默认 **1200**（≈ 300 篇 / 天；587 篇分两天清完）。
+  - `import:extract:daily_used:<YYYY-MM-DD>`：只写不改读的运行计数（本地日期；与 `usage_review:last_run` 一样用本地时间，不用 `toISOString()`）。
+  - **读取失败回退**：行缺失、非整数、负数、超出合法区间 → 用默认值并 `console.warn("[import-budget] 设置项不可用，使用默认值", key, raw)`；`GET` 用 `source` 标注是保存值还是默认值。写入用同一套校验，非法值 400 拒收，不静默纠正。
+  - 新服务 `src/server/services/import-budget-service.ts`（读 / 写 / 当日计数 / 递增），与 `usage-review-state.ts` 同形态；写入在新审核动作 `settings.import.update` 下落审计（`audit-service.ts` 的动作清单加一项）。
+  - **界面挂在 `/import`**：页面工具栏「提炼预算」小卡（`settings:write` 才显示编辑入口，其他人只读或隐藏），新建作业的调用预估（`import-api.ts:125` 那个常量 200）改用服务端下发的 `batchLimit`；当「预估 ≥ 本批上限」时在预估旁直接提示「超出部分会停在未提炼」。不放到 `/admin/system`：调预算的人就是正在导入的人。
+
+- **界面与文案**（四种停法必须能在不看日志的情况下辨认）：
+  1. 未勾自动提炼 → 条目 `pending_extract`，作业 `partial`，`stopReason`：`未开启自动提炼：本作业 N 篇草稿已停在未提炼。`
+  2. 超预算 → `达到本批提炼上限 L 次调用（已用 U）：本作业还有 R 篇未提炼，可在「提炼预算」调高后重试。`；每日同理：`今日提炼额度已用完（U / D 次）：本作业还有 R 篇未提炼，明天或调高「每日上限」后继续。`
+  3. 未绑定大模型 → `尚未绑定大模型：N 篇草稿已停在未提炼；绑定后可点「提炼这批」。`（附 `/admin/llm` 链接）
+  4. 作业已收尾 → 按钮态与接口 409：`作业正在推进，不能重复提炼` / `作业已取消，不能提炼` / `作业没有待提炼的草稿`。
+  - 标签：`partial` = 「部分完成」，`pending_extract` = 「未提炼」（`ready` 的中文仍是「待提炼」，两者不再混用同一种说法）。
+  - 作业列表每行显示「未提炼 N」；作业详情头部增「未提炼 N」指标；逐条列表加「只看未提炼」开关（默认关，本地状态，不进 URL——导入页本来就没有 URL 筛选）。
+  - 进度条口径：分母仍是 `total`，`pending_extract` 计入「已收尾」但用另一段颜色，caption 改成 `完成 D · 未提炼 N · 失败 F · 跳过 S`；否则会出现「100% 进度 + 587 篇未提炼」这种自相矛盾的画面。
+  - 「提炼这批」按钮：`pendingExtract > 0 && status ∈ {partial, failed}` 时出现，点击前确认一次并显示 `将重新入队 N 篇；本批上限 L 次调用，按每篇 ≈4 次估算约需 4N 次，超出上限的部分会再次停在未提炼`。请求飞行期间禁用（幂等的客户端一半）。
+  - 作业详情不再用「已结束，进度不再变化」概括 `partial`，改成「已收尾：N 篇未提炼，可点「提炼这批」继续」。
+
+- **对现有 `done` 判断的全部读点**：
+
+  | 位置 | 现状 | 改为 |
+  |---|---|---|
+  | `import-service.ts:1451-1456` `finish()` | 三种停法写 `stage="done"` | 写 `stage="pending_extract"`，并归位本作业其余 `ready` |
+  | `import-service.ts:1491-1506` 提炼成功 / 重复 | 写 `done`（真完成） | 不变 |
+  | `import-service.ts:835-840` `countItems` | 只数 done/failed/skipped/active | 加 `pendingExtract` 计数；trailingFailed 加时间窗口 |
+  | `import-service.ts:869-881` `refreshJob` | 无 active → `done` | 无 active 且 `pendingExtract > 0` → `partial`；判 failed 时归位 `ready` |
+  | `import-service.ts:576` 上传闸门 | 拒 `cancelled/failed/done` | 加 `partial` |
+  | `import-service.ts:391` 取消闸门 | 拒 `done/failed` | 加 `partial`（收尾后没有可取消的推进） |
+  | `import-service.ts:759-770` 单条重试 | 拒 `done/skipped/active` | 加 `pending_extract`，文案指向「提炼这批」 |
+  | `import-service.ts:204-205` 视图 | `modelCallLimit = 常量` | 取设置项；加 `pendingExtract` / `extractCallsUsed` |
+  | `domain/import.ts:11-45` | 枚举与标签 | 加 `pending_extract` / `partial`；`terminalImportItemStages` 加 `pending_extract` |
+  | `components/import/import-api.ts:17-57,125` | 客户端重复枚举 / 标签 / 常量 200 | 逐项同步；常量改为服务端下发 |
+  | `components/import/import-job-view.tsx:311,489-491` | `showSummary` 只认 done/failed/cancelled；上限文案「单次上限」 | 加 `partial`；改「本批提炼上限」 |
+  | `tests/server/import-service.test.ts:308,551-567` | 断言 `modelCallLimit=200`、超限后 `stage=done` | 改为设置默认值与 `stage=pending_extract` |
+  | `docs/06_API.md:278-283,2688-2692` | 接口表与阶段顺序 | 实施时同步（本次只改本文件） |
+
+- **验收口径**（生产包 + 真实库，每一步都要给出数字）：
+  1. **迁移**：新增 `scripts/rehearse-import-extract-migration.mjs`（照 `rehearse-*-migration.mjs` 形态），在 `data/app.db` 的**副本**上从 0000 跑到 0016。断言：`select count(*) from import_items where stage='pending_extract'` = **587**；`select count(*) from import_jobs where status='partial'` = **8**；`select sum(pending_extract) from import_jobs` = **587**；`pragma foreign_key_check` 返回空；备份文件存在；重复打开不二次执行。0016 追加后补三条不变量断言：`done + failed + skipped + pending_extract = total` 对每个作业成立、作业 `done` 合计等于 `stage='done'` 条目数、迁移条数等于 journal 条数。`tests/server/import-migration.test.ts` 追加同口径用例：从 0014 版库升级，0015 + 0016 跑完后作业 `done` 由旧缓存的 5 重算为 2、`pending_extract` 3、`failed` 1，四个计数之和等于 `total` 6。
+  2. **可见状态**：`npm run build && npm start` 后打开 `/import`：8 个作业徽标为「部分完成」、未提炼合计 **587**；逐条「只看未提炼」计数 **587**；作业详情进度条不再出现「100% 且未提炼 587」。
+  3. **批量触发**：对一个作业（如 100 条那个）点「提炼这批」→ 接口 200 且 `queued` 等于该作业未提炼数；3 秒内状态转「进行中」；5 分钟内 `select count(*) from import_items where stage='extracting'` 出现非零，随后 `done` 单调增加；worker 日志出现 `[import] batch start job=… queued=N base=…`。
+  4. **每批上限**：把 `import:extract:batch_limit` 设为 40 再触发 → 停在 `partial` 时 `extract_calls − extract_budget_base` 落在 **(40, 46]**（允许最后一条越界），`stopReason` 含「本批提炼上限 40」与剩余篇数，`pending_extract` 减少约 6–10 篇；重启进程后该作业不会自己继续（`partial` 不在可认领状态）。
+  5. **每日上限**：把 `import:extract:daily_limit` 设为当前 `daily_used` 值 → 下一次推进立即停，文案含「今日提炼额度」；把该键改回 1200 后重新触发可继续。把计数行写成垃圾值 → 按 0 计并打 warn，不抛错。
+  6. **未绑定模型**：清空大模型配置并重启，触发一次 → 条目落 `pending_extract`、`stopReason` = 「尚未绑定大模型…」，全程没有 `extracting`。
+  7. **未勾自动提炼**：新建 `autoExtract=false` 的作业导入 1 份 `.md` → 终态 `pending_extract`（不是 `done`）、作业 `partial`、`summary.stopReason` 为第 1 条文案。
+  8. **幂等与并发**：同一作业连发两次 `POST .../extract` → 一次 200、一次 409；`extract_started_at` 只前进一次，`extract_budget_base` 只被重置一次（前后查询核对）。
+  9. **统计不变量**：任意时刻 `sum(import_jobs.pending_extract) = count(import_items.stage='pending_extract')`；`model_calls` 仍等于「分类 + 提炼 + 评分」的累计（用一份纯文本样本核对 = 4）；当天单进程下 `daily_used` 等于各作业 `extract_calls` 的当日增量之和。
+  10. **可观测**：每次停机打一行 `[import] batch stop job=<id> reason=<per_batch|daily|no_model|auto_off> used=<u>/<l> pending=<n>`，验收时用日志与 `stopReason` 互相印证。
+
+- **后果**：
+  - `stage` 仍是唯二状态源之一（另一个是作业 `status`），新增一个终态意味着以后任何「阶段枚举」的副本（服务端、客户端、测试、脚本、API 文档）都必须同步；漏一处就会出现「界面说未提炼、代码当已完成」的新版本 bug。
+  - `partial` 让「作业是否收尾」不再是 `done || failed || cancelled` 的三选一。以后任何新增的作业状态都要在 `refreshJob`、上传闸门、取消闸门、「提炼这批」CAS 四处同时登记。
+  - 预算从常量变设置项后，同一批数据的模型消耗不再可预测；代价换来的是「上限可调、超限说清剩多少」。
+  - 每日计数与模型调用不在同一事务（先调用、后计数），进程崩溃会少计最近一次调用：误差方向是低估消耗、轻微突破上限，与现状一致，不做补偿。
+  - 单条最多越界 6 次调用：预算按「进入提炼前」判定，无法预知本条会提炼出几条候选；要精确只能改成「按候选逐条扣减」，那会把上限变成中途中断提炼，得不偿失。
+  - 迁移要重建两张表（`import_items` 现有 588 行）并重算作业计数；备份、外键自检、重跑不变都是既有闸门，但**重建 `import_items` 时外键与四个索引必须逐字复制 0012 的定义**，否则丢的是 `object_id` 引用或去重唯一索引这类不出声的完整性。
+  - ADR-032 第 7 条的「继续整单」从「不做」变成「有入口」；ADR-036 第 4 条的租约不变，但「每轮只推进一条」多了一个**作业级归位**的窄例外，读代码的人需要知道它不调用模型、不跨作业。
+
+---
+
+## ADR-041：批量导入页「导入 / 提炼」分区导航与全局一键提炼
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：知识库整库导入完成后有 587 条草稿停在「未提炼」，分散在 8 个作业里。现有界面把上传、导入选项、作业列表与作业详情挤在一条纵向长页里，作业标签横向溢出；提炼只能进到某个作业再点「提炼这批」，8 个作业就是 8 次点击，用户明确要求「最少的操作量实现我的需求」。
+- **决策**：
+  1. **分区是 URL 状态**：`/import?tab=import|extract`，缺省 `import`。左侧窄目录两栏：「批量导入」「批量提炼」，各自带角标（作业数 / 未提炼篇数）；右侧显示当前分区内容。刷新、前进后退、分享链接都回到同一屏；窄屏下目录降级为两枚分段按钮。
+  2. **批量导入分区**：现有「选择文件 + 导入选项 + 作业列表 + 作业详情」原样搬进右栏，行为不变，只调整栅格以给详情更多宽度。
+  3. **批量提炼分区（新）**：
+     - 摘要：待提炼总篇数、可提炼作业数、今日已用 / 每日上限、按每篇约 4 次调用估算的剩余消耗；
+     - 主操作：「一键提炼全部（N 篇）」；
+     - 作业列表：每行一个作业，含复选框、未提炼数、状态、最近停因、行内「提炼这批」（保留为个体例外）；
+     - 默认全选所有有未提炼的作业，取消勾选后主按钮变为「提炼选中 N 篇」；
+     - 提炼预算卡（本批上限 / 每日上限）移到本分区顶部，仍可直接调整。
+  4. **后端 `POST /api/import/extract`**：body `{ jobIds?: string[] }`，缺省为本人全部有未提炼的作业；服务端逐单复用 `queueExtractBatch`，汇总 `{ queued, jobs: [{id, queued}], blocked: [{id, reason}], skipped }`。**单个作业 409 不阻断其余作业**（与单作业接口语义不同），blocked 记账并在界面逐条说明。权限与单作业接口一致（`object:write`），且只处理本人作业。
+  5. **额度语义不变**：本批上限按作业计（默认 400），每日上限全局（默认 1200）。一次点击可以把 587 篇全部入队，但实际提炼受每日额度约束；界面必须如实显示「今日预计可提炼约 N 篇，其余停在未提炼，明天继续」，不能假装一次点完就全转成资产。
+  6. **异步**：点击后立即返回入队汇总，worker 在后台推进；界面沿用现有轮询刷新每单的未提炼数与停因。
+  7. **可观测**：每次全局入队打一行 `[import] bulk extract jobs=<n> queued=<n> blocked=<n>`，与逐单日志互为印证。
+- **后果**：
+  - 用户操作从「8 次点击」降到 1 次；代价是全局接口承担「部分成功」语义，必须逐单 try/catch，任何一单异常都不能让整次请求 500。
+  - 每日额度仍是硬上限：一键提炼不等于一次跑完，第二天还需再点一次（界面必须写清）。
+  - 作业列表成为提炼区的主视图，作业数量增长后需要分页或折叠，当前 8 个作业不需要。
+  - 既有单作业接口 `POST /api/import/jobs/{id}/extract` 与 ADR-040 的预算/停因语义全部保留，不被取代。
+
+---
+
+## ADR-042：首页常驻左栏取代三角抽屉，右上角图标进工作台，三条流程说明页
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：V3 设计稿（`13_DESIGN_V3.md` §4.7、元素表 12/13 号）把首页导航做成「边缘小三角 → 滑出 320px 抽屉」。实际使用时用户要「点一下才看见目录」，导航成本比它省下的画布更贵；用户原话是「这一块我想去掉，直接把目录里的 4 个入口放到首页上，位置不变还是最左侧，但是展示的风格需要跟首页相匹配」。同一轮反馈还提到右上角进工作台的文字链「设计得有点简陋」，以及流程知识散落在 Obsidian 文档里、首页没有任何入口。另有一条命名约束：不许叫「状态机」，「一个更加通俗易懂，让用户能特别直观的看懂」。
+- **决策**：
+  1. **常驻左栏，不再有抽屉**：新增 `src/components/galaxy-rail.tsx`，登录后直接渲染，条目读 `src/lib/nav-items.ts`（ADR-018 第 4 条的单一来源不变）：工作台 / 检索 / 图谱，管理员多「系统」，底部头像、用户名、「本地保存」与退出。`.galaxy-handle` / `.galaxy-drawer` / `.galaxy-overlay` 三套 DOM 与样式整体删除，不留开关。未登录不渲染（品牌留在顶栏）。
+  2. **三种宽度，靠一个 CSS 变量驱动整页**：≥1025px 212px 带文字；≤1024px 68px 图标条（文字隐藏，保留 `title` 与 `aria-label`）；≤720px 56px。`--galaxy-rail-w` 同时决定中间搜索区的居中基准与顶栏起点，未登录时归零——否则搜索框会因为「看不见的栏」而偏右。
+  3. **视觉沿用首页令牌，不新开一套**：半透明玻璃底 + 1px 细描边，悬停只让描边与底色微亮，选中态只用左侧一道强调细线；不引入工作台侧栏的实底与投影。首页是公开页、也是品牌场景，这一条与 ADR-018 的「首页固定深空银河」同向。
+  4. **右上角改为纯图标**：文字的「进入工作台 →」换成 38px 圆形图标按钮（`grid` 图标 + `aria-label="进入工作台"`），悬停/聚焦才浮出一条小提示，点击直达 `/workspace`；不再有常驻文案。
+  5. **三条流程页是静态 Server Component**：`/flows/main`（一条内容的一生）、`/flows/work`（作品怎么推进）、`/flows/asset`（资产怎么升级），`/flows` 302 到 `/flows/main`。三页不读会话、不拉数据、未登录也能看，只有 `metadata`；共用 `FlowShell`（同一条常驻栏 + 三条流程导航 + 返回首页）与 `flow-diagram.tsx` 的节点 / 箭头 / 链 / 分叉杆 / 强调块原子件。
+  6. **文案单一来源**：页面名与一句话说明只在 `src/lib/flows.ts` 的 `FLOW_ENTRIES` 定义，首页三张入口卡与流程页左栏都从它读；页面上不出现「状态机」三个字，用「作品怎么推进 / 资产怎么升级」这类朴素说法。
+  7. **竖向连线挂在来源节点的中线**：`FlowChain` 由「flex 居中排 + 居中箭头」改成 `minmax(0,1fr) 84px` 的栅格，用 `from` 下标把尾巴钉在来源列（`gridColumn: 来源*2-1`），否则「已发布 → 已实践」的箭头会落在整排的水平中心、「草稿 → 外库」会落在两列之间。
+- **后果**：
+  - 导航从「一次点击 + 一次动画」变成零成本常驻，代价是永久吃掉 212px（窄屏 56–68px）画布，首页星系的可见范围按此重算。
+  - 三条流程页是手写静态内容，与接口/状态机的真实行为没有自动校验：规则一变必须同时改这三页和 `FLOW_ENTRIES`，否则文档会静默过期。这是刻意接受的成本（相比为了三个说明页引入数据库驱动的内容系统）。
+  - 抽屉时期的焦点陷阱、Esc 关闭、遮罩点击等行为随组件一起消失；常驻导航不需要它们，`07_PLAYBOOK` 与用户指南中的抽屉操作步骤同步作废。
+  - `12_REQUIREMENTS_V3.md` R5 与 `13_DESIGN_V3.md` §4 中的抽屉口径被本条取代，两文已在开头加「已取代」说明，正文保留为历史快照。
+
+---
+
+## ADR-043：作品簇的立体形态定为「从小类张开的圆锥扇体」
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：ADR-037 把作品星系从薄盘改成「三维体积分布」后，同一小类成员先是被排成球（用户：「这个现在是个球形，我需要立体的扇形」），改成平面扇面后又被读成「水平的薄盘」（用户：「又变成了扇形水平的薄盘，这个不对」）。用户给的参照是「姜胡说知识库这个节点发散出来的空间中的节点」——即从一个顶点朝空间张开的、有厚度的锥状扇。前两版的共同问题是：只在平面内张角、厚度靠线性加厚或高度抖动补，正面看仍是布片。
+- **决策**：
+  1. **平面张角 + 仰角，构成球面扇区**：方位角 θ 左右各 62°（合计 124°，`OBJECT_CLUSTER_FAN_ANGLE`），新增仰角 φ 上下各 31°（`OBJECT_CLUSTER_FAN_ELEVATION`）；坐标 `point = center + out·(r·cosθ·cosφ) + side·(r·sinθ·cosφ) + up·(r·sinφ)`，其中 `out` 是「星核 → 小类」的径向外轴、`side` 与 `up` 与其正交。
+  2. **顶点留空腔，外缘不越界**：`r = R·√(apex² + (1−apex²)·u)`，`u` 按绘制次序分层并加抖动，`OBJECT_CLUSTER_APEX_RADIUS = 0.16`；成员一律在小类外侧，不回头蹭星核或相邻分支。
+  3. **保留 18° 绕径向外轴的自转（`OBJECT_CLUSTER_FAN_TILT`）**：正对默认机位时扇骨不完全重合，能看出层次；旧版 `fanHalfThickness` 与 `OBJECT_CLUSTER_THICKNESS_CENTER/OUTER` 删除——厚度现在由仰角自然给出，外缘半厚 = `R·sin31° ≈ 0.51R`，与横向展开同量级。
+  4. **纬度保险丝改为径向回收**：点越过纬度带（`|y| ≤ 0.79·planar`）时不再削平 y，而是沿「顶点 → 点」射线二分回缩（`fitToLatitudeBand`，24 步）。削平会把锥体压成一层平盖，回缩只缩短半径、保形。
+  5. **不变项**：层级（星核 → 大类 → 小类 → 作品）、骨架线、`hash01` 唯一随机源、O(n)、2,000 条上限、>600 条走 LOD、确定性（同集合同坐标）全部保持。
+- **后果**：
+  - 实测（生产库 598 个对象、582 个入簇、587 成员的最大簇）：R 55.54，纵向展开 55.07（半厚 0.51R）、最大横宽 90.08（1.62R）、厚宽比 0.625、r>0.6R 处 `lift` 标准差 0.251R、高度分成 11 层、587/587 满足 `dot(p−center, out) > 0`（全部在顶点前方）、重复运行坐标逐字节相同、纬度保险丝 0 次触发。
+  - 仰角 31° 是观感与可读性的折中：再大就接近球、小类之间的扇会互相穿插；再小则退回薄盘。它由常量控制，改形状只动这一个数。
+  - `tests/lib/object-galaxy.test.ts` 的扇体断言按圆锥口径重写；以后若再调形状，断言里的「内圈 |lift| 小、外圈 lift 厚、全部在顶点前方」三条不变量必须保住。
+
+---
+
+## ADR-044：首页左栏去掉底板，四项做成与右侧入口卡同结构的透明卡片列
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：ADR-042 的常驻左栏带着「半透明玻璃底 + 右侧 1px 分隔线」，四项做成小条卡片。用户看过后两次反馈：先要求「样式和首页右侧的那几个卡片效果大体保持一定，左下角的用户和退出都去掉」；左栏改成卡片并删掉底部账户区之后，又给了一张截图圈出整列，说「我只要这 4 个，不需要它的背景，不需要目录，我只需要把这 4 个修改成它右边 3 个入口一样就行，保留资产工作台这个名称，然后把整列那个背景啥的都去掉……这四个上下要居中，不要贴到左上角」。要点有三：整列不能读成一列「目录栏」；四项要与右侧三张流程入口卡同族；四项作为一组在竖直方向居中。
+- **决策**：
+  1. **整列透明**：`.galaxy-rail` 删掉 `background`、`border-right` 与 `@supports` 里的 `backdrop-filter`，只保留定位、宽度、内边距与 `z-index`；底板会把它读成目录栏，卡片自带玻璃底就够了。宽度三档（212 / 68 / 56）与 `--galaxy-rail-w` 驱动的搜索区居中算法一个不动，否则整页会横向跳动。
+  2. **四项与入口卡同结构**：复用 `.galaxy-flow-card` 的那组值——`--cosmic-glass` 底、1px `--cosmic-hairline`、`--r-lg` 圆角、`var(--cosmic-inset)` 内阴影、`padding: var(--sp-3) var(--sp-4) var(--sp-4)`；内部顺序是「图标（占流程卡 kicker 那一行）→ `--fs-15/600` 标题 → `--fs-12` 一句话说明 → 右上角悬停浮出的箭头（与 `.galaxy-flow-go` 同节奏）」。卡片间距 `--sp-3`，与右侧列同节奏。
+  3. **说明文案走组件参数**：`GalaxyRailItem` 新增可选 `description`；首页在 `galaxy-home.tsx` 按 `item.key` 传入四条短文，流程页直接用 `FLOW_ENTRIES.desc`。导航项本身仍只由 `nav-items.ts` 决定，未知 key 不渲染说明行，不在栏里写死第二份导航。
+  4. **四项居中，品牌与返回链接不参与**：`.galaxy-rail-nav` 撑满剩余高度并 `justify-content: center`；品牌钉左上，流程页的「返回首页」钉底部（去掉原来的 `border-top`，整列没底板后那条线会悬空）。当前页只换强调色描边与标题颜色，不加实底、不加左侧竖线。
+  5. **窄屏收成图标方块**：≤1024 / ≤720 隐藏标题与说明、保留图标与 `aria-label`，方块同样整列居中；因整列已透明，方块之间靠 `--sp-3` 间距区分。
+  6. **账户与退出只在右上角**：左栏不再有头像、用户名、「本地保存」与退出登录（ADR-042 第 1 条的这部分作废），右上角 `ThemeSwitcher` 的账号菜单是唯一入口。
+- **后果**：
+  - 生产构建实测（1440×900）：`.galaxy-rail` computed `background: rgba(0,0,0,0)`、`border-right-width: 0px`、`backdrop-filter: none`；四张卡 188×90、间距 12、圆角 14；导航区 76–884、卡片组 282–678，中心同为 480（整页中线 450，因品牌占了顶部 60px）；`.galaxy-rail-foot` 0 个；`overflowX = 0`。1180 同尺寸；390 下栏宽 56、方块 48×38、组中心 449。
+  - 流程页复用同一条透明栏：三张卡 188×108（说明两行），居中；底部只留「返回首页」文字链。
+  - 代价：导航项超过栏高时会溢出而不是滚动（`overflow: visible` 是为了不切掉 hover 的 70px 投影）；四项不会遇到，将来加项必须同时改这条。
+  - 说明行把导航卡从 46px 抬到 90px，左栏仍占 212px 画布，首页星系的可见范围不变。
+
+---
+
+## ADR-045：稠密作品簇按成员数等比缩小点径，并放大最大簇的包围半径
+
+- **状态**：已采纳·已实施（2026-11-15）；第 3 条下限值在同日由 0.2 回调至 0.7（见第 6 条）
+- **背景**：ADR-043 把作品簇改成圆锥扇体后，用户认可形状（「这个改的效果可以」），但指出「太密集了」——587 个作品挤在 R≈55 的扇体里，每个点都是成熟度半径决定的约 19px 屏幕直径，相邻点 100% 相叠，整簇糊成一块发光斑。单纯放大半径收益有限：相机按整场包围球取景，簇变大、相机同步后退，屏幕间距几乎不变，真正决定观感的是点径与点距之比。
+- **决策**：
+  1. **半径随成员数幂增长并封顶**：`objectClusterRadius(N) = min(OBJECT_CLUSTER_MAX, OBJECT_CLUSTER_BASE + OBJECT_CLUSTER_GROWTH·N^OBJECT_CLUSTER_EXPONENT)` = `min(104, 12 + 5.2·N^0.45)`（587 → 103.6）。指数 0.45 比 `∛N` 更平：小簇几乎不变、大簇明显张开；上限 104 让最大簇外缘停在 438.9，仍在 bounds < 480 的取景预算内。
+  2. **点径按密度缩放**：`clusterNodeScale(N) = N < OBJECT_CLUSTER_DENSE_REFERENCE(24) ? 1 : max(OBJECT_CLUSTER_NODE_MIN, (24/N)^DENSE_CLUSTER_EXPONENT)`，指数 0.45；`layoutObjectGalaxy` 输出与对象一一对应的 `nodeScale: Float32Array`，`object-scene.tsx` 的实例矩阵缩放与拾取半径都乘它。稀疏簇保持原大小，稠密簇按成员数收敛。
+  3. **下限 0.7 是实测出来的，不是拍的**：渲染层屏幕直径 = `radius × nodeScale × NODE_SIZE_SCALE` 再投影，不是半径的两倍。同一张 1440 截图用连通域量：0.2 → 约 1px（灰雾）、0.4 → 1.95px（仍点不中）、0.7 → 4.0px（默认）/ 10.9px（滚轮 2.16×），拾取半径 9 / ≥16px。
+  4. **不变量**：锥体常量（124° / ±31° / 18° / 0.16R）、587/587 朝前、纬度保险丝 0 次触发、两次运行逐字节一致、`hash01` 唯一随机源、O(n) 全部保持；密度只改显示系数，不改坐标。
+  5. **测试口径**：`tests/lib/object-galaxy.test.ts` 新增「稀疏星团不缩点、稠密星团按成员数缩小」断言，尺寸断言改为 `0.7 ≤ dense < 0.8`，`bounds < 480`、直径 150–200 的既有断言按新半径更新。
+- **后果**：
+  - 实测（真实库 598 对象，「批量导入」587 成员）：大簇三维最近邻中位 3.38 → 6.31、投影最近邻 2.1 → 3.1px、点径 19.4 → 4.0px、间距 ÷ 直径 0.11 → 1.02、相邻点相叠 100% → 48%；默认视图可见标签 16 个、两两矩形重叠 0 对（本轮在生产构建上复量）。
+  - 已知边界：默认视图点径 4px 是「相机按整场包围球取景」下的上限；要让默认更大，只能把 `SceneCamera` 改成按实际内容取景，那会同时改变所有视图的取景手感，本轮不做。滚动缩放到 2.16× 时点径 10.9px，可逐颗分辨与点选。
+  - 锥轴接近视线方向的外缘仍会挤成一道细纹，这是圆锥扇体在透视下的固有形态，不是密度回归。
+
+---
+
+## ADR-046：首页入口卡与搜索框统一为左栏同款透明玻璃；批量导入页只留上传，宽度随窗口自适应
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：ADR-044 把首页左栏做成四张透明悬浮卡之后，用户把右侧搜索框与三张流程入口卡一起圈出来，要求「也改成透明的，效果和左侧的四个卡片效果一样」。右侧卡片与左栏结构相同，但多了一层 `@supports` 的 16px 背景模糊，玻璃底被磨砂成一块实色板；搜索框更重，用的是 0.82 不透明度的 `--cosmic-glass-solid`。同一轮里，用户对批量导入页提出三件事：右侧整列（作业标签 + 作业详情 + 提炼这批 + 汇总 + 逐条进度）与「批量提炼」分区重复，要求「去掉提炼的那个我框选的区域」；左侧目录要「稍微往左拉一下」；导入内容「宽度做成自适应的那种」——当时表单被钉在 300–350px 的窄栏里，右侧再被作业详情占去大半屏。
+- **决策**：
+  1. **右侧入口卡与搜索框改用左栏同一种玻璃**：删掉 `.galaxy-flow-card` 的 `@supports` 模糊块，其余 token 与 `.galaxy-rail-item` 逐项相同（`--cosmic-glass`、1px `--cosmic-hairline`、`--r-lg`、`--cosmic-inset`、悬停 `--cosmic-hover` / 强调描边 / `translateY(-2px)`）。`.galaxy-search` 底色从 `--cosmic-glass-solid` 换到 `--cosmic-glass`，静止态只留 `--cosmic-inset`，悬停补 `--cosmic-hover` 与强描边，聚焦态原有的投影与 4px 光环不动；搜索组底部那层暗雾（`.galaxy-search-group::before`）保留，它是压住核球亮度、保证对比度的底衬，不是卡片底板。搜索框自身高度、圆角与居中算法不变。
+  2. **批量导入只做上传**：`?tab=import` 的右列整块删除——作业标签、作业详情、取消作业、提炼这批、汇总统计、逐条进度与「只看未提炼」都不再出现在导入分区。作业状态、提炼进度与失败计数只在 `?tab=extract`（批量提炼）读，那里本来就是「作业列表 + 本批进度」的主视图，避免两处各维护一份作业真相。`ImportJobView` 组件与其逐条行、阶段配色一并删除；提炼分区仍在用的 `ImportStateNote`、`jobTones` 与 `ImportPhase` 移到 `import-shared.tsx`。
+  3. **宽度自适应**：`.import-grid` / `.import-col` 两栏固定布局换成 `.import-form { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)) }`。视口够宽时「选择文件」与「导入选项」并排各占一半并随窗口伸缩，窄屏自动改单列，不再有 350px 的死宽度。导入页上限由 1360 提到 1480，左内边距从 `--sp-12`（≥1500 视口）收到 `--sp-6`：左侧目录整块向左移 24px，右侧多出的宽度全部给表单。
+  4. **移除后的等价出口**：上传失败的重试仍在文件队列里（记住本次刚创建的作业，直接补传到同一单）；作业级进度与失败篇数在批量提炼的行内读；提炼分区的行操作删去「看进度」（它原本跳回导入分区的逐条面板，现在没有落点），结束时若仍有失败篇，文案改为「失败的文件可以重新导入一次」。
+- **后果**：
+  - 首页三张入口卡 computed `backdrop-filter: none`，与 `.galaxy-rail-item` 的 `background-color` / `border-radius` / `box-shadow` 完全一致；搜索框底色与左栏卡片同为 `rgba(…, 0.46)` 一档。
+  - 导入分区 1440 下两栏各约 520px、1180 下落到单栏、390 下单栏且 `overflowX = 0`；左侧目录左边缘比改前左移 24px。
+  - 代价：导入分区不再提供「取消作业」与「逐条重试失败条目」的入口；需要时在批量提炼里补一个作业级动作，不在本轮范围内。作业明细也不再能从导入页直接展开。
+  - 批量提炼分区的作业行不再有「看进度」按钮，行内信息仍是服务端算好的状态、未提炼篇数与本批进度。
+
+---
+
+## ADR-047：批量提炼从「黑盒按钮」改成四步可解释流程
+
+- **状态**：已采纳·已实施（2026-11-15）
+- **背景**：用户在 `?tab=extract` 看到 587 篇待提炼、8 个作业、今日已用 0、上限 1,200，点「一键提炼」后页面显示「已入队 587 篇（8 个作业）」，本次提炼进度 0%，然后停在「这一批已停下：剩 587 篇停在未提炼，点上面的按钮可以接着入队」。日志里 8 行 `[import] batch stop job=… reason=auto_off used=0/400` 说明真相：这些作业导入时关了「自动 AI 提炼」，`beginExtract` 的 `auto_off` 门槛对显式提炼同样生效，入队后立刻把 587 篇全部归位，形成「点按钮 → 入队 → 立刻停」的循环。界面没有说为什么停、没有逐篇明细、也没有下一步，用户的原话是「我的操作太粗糙我不知道具体的处理细节，而且这个界面之后我不知道再怎么操作，像一个黑盒子」。
+- **决策**：
+  1. **显式提炼即授权**：`queueExtractBatch`（单作业与批量共用）在把作业从 `partial` 推到 `running` 的同一条 CAS 里写 `auto_extract = 1`，并清空上一批的 `stopReason / stopCode`。`auto_off` 门槛从此只约束后台自动推进（用户导入时关掉、且没点过提炼）。作业行标注「导入时关了自动提炼」，按钮读作「开启提炼并入队」，提示里明说会打开开关并重新排入 N 篇；勾选区与行内各有一句说明，用户按下前就知道会改什么。
+  2. **停下原因结构化**：`import_jobs.summary_json` 增加 `stopCode`（`auto_off` / `per_batch` / `daily` / `no_model`），由 `beginExtract` 的四道门槛停机处写入，读取时校验枚举、非法值归 `null`。前端不再解析中文 `stopReason`，而是按 code 生成文案和下一步：`auto_off` →「不是失败，N 篇草稿都还在」+ 继续提炼；`no_model` →「去设置 → 大模型」；`per_batch` →「继续提炼 / 调高本批上限」；`daily` →「明天额度重置后再来」；没有 code 时回退到原始 `stopReason`。
+  3. **批次面板给下一步**：`import-batch-state` 下新增 `.import-batch-next`，按 `action` 渲染「继续提炼 N 篇」按钮（复用同一个 `onExtractAll`，只把还没提炼的篇目重新入队，已完成的不会重跑）或「去设置 → 大模型」链接。
+  4. **逐条进度按需展开**：作业行新增「看逐条 / 收起逐条」，展开后 `ExtractItemsPanel` 调已有的 `GET /api/import/jobs/{id}`，按「进行中 / 未提炼 / 失败 / 全部」四档筛选并带计数，最多 200 行；每行显示阶段徽标、文件名（有 `objectId` 时链到 `/workspace/{id}`）、更新时间、产出资产数、尝试次数与错误原因。作业在跑或有条目处于进行中时每 4 秒刷新，页面不可见时跳过，收起即停止轮询。ADR-046 删掉的常驻详情没有回来，默认仍是干净的一列。
+  5. **四步说明**：顶部固定一段「1 入队 → 2 后台逐篇处理（每 5 秒取一篇：解析 → 转 Markdown → AI 分类 → 提炼打分，每篇约 4 次调用）→ 3 逐篇落地（草稿保留，资产进外库）→ 4 停下与继续」，让「一键提炼」在按下去之前就有可预期的结果。
+- **后果**：
+  - 8 个 `auto_off` 作业点一次「一键提炼」后 `auto_extract` 全部为 1，587 篇真正开始推进，不再出现「入队 → 立刻停」循环；单测新增 ADR-047 用例并断言作业最终 `done`。
+  - `新批次不因历史尾部的失败被判死` 这条旧用例以前靠 `auto_off` 把作业停在 `pending_extract`，现在改为断言这一批真的跑完——它测的东西（历史失败不参与本批连续失败计数）反而更准确。
+  - 取舍：显式提炼会改动作业的 `auto_extract` 设置。依据是「用户按下提炼」就是明确授权；想长期保持关闭的用户需要在批量导入时重新关掉，本轮没有做「只入队本次」的开关。
+  - 逐条面板只在展开时轮询，未展开的作业没有额外请求；超过 200 条时只提示总数，完整明细仍以接口为准。
 
 ---
 

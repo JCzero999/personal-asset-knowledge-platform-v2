@@ -2,7 +2,7 @@
 
 > **读者**：接手本项目的开发者 / AI、需要评估进度的协作者。
 > **写法**：只记录仓库里能核实的事实（提交、文件、测试、实测端口）。无法核实的标「未验证」，不写规划口吻的完成状态。
-> **快照时间**：2026-11-14 12:50（Asia/Shanghai），规格 v2.1（Phase 6J / ADR-030）与六项界面体验修复已落地。测试基线 **66 个文件 916 项通过 / 3 项跳过**；typecheck / lint / check:theme / check:contrast / build 全绿，生产实例（3000）已迁移至 `0011` 并重启。真实登录、前端冒烟与图谱归属隔离的操作过程见 [08_RUN_LOG.md](08_RUN_LOG.md)。
+> **快照时间**：2026-11-14 22:40（Asia/Shanghai），批量导入与自动分类 / 提炼（Phase 6L / ADR-032）已落地并对外交付。测试基线 **74 个文件 973 项通过 / 4 项跳过**（其中 2 个文件默认跳过，实跑 72 个文件）；typecheck / lint / check:theme / check:contrast / build 全绿，生产实例（3000）已重启至该构建。真实登录、前端冒烟与图谱归属隔离的操作过程见 [08_RUN_LOG.md](08_RUN_LOG.md)。
 > **与其他文档的关系**：阶段定义以 [02_PHASES.md](02_PHASES.md) 为准，决策以 [03_DECISIONS.md](03_DECISIONS.md) 为准，接口以 [06_API.md](06_API.md) 为准。本文件不重复契约，只讲「怎么做的、踩过什么、怎么验证」。
 
 ---
@@ -306,6 +306,41 @@ Phase 3 按「依赖方向」拆成四个提交，工作区此后为干净状态
 | 119 | 列表上方「全部 / 资产 / 作品」胶囊条和下面的「类型」下拉是同一件事；其余条件全是下拉，要一个个展开才知道有什么可选 | 类型做了两个入口（快捷胶囊 + 下拉），两者都写 URL 的 `type`，只是外壳不同；其余筛选沿用 `<select>` | 全部改成 `FilterChips` 平铺按钮组（类型 / 库别 / 状态 / 标签 / 复核状态 / 价值等级 / 排序），每个条件一行、点一下生效；删除 `.type-switch` / `.type-option` 与对应 CSS，`filters-fields` 从四列网格改成竖排 | 同一维度只留一个入口；验收脚本按 `data-filter="…"` 定位而不是样式类名，样式再改也不会把断言一起改坏 |
 | 120 | 详情页点「查看原文」直接把文件下载下来；PDF 以外的文本也一样 | 链接没带 `?inline=1`，路由默认 `Content-Disposition: attachment`。补上参数后还有第二层：浏览器对 `text/markdown` 不认识、会下载，`text/html` 则会在本站源里执行脚本 | 链接加 `?inline=1`；路由对文本类（`text/*`、JSON/XML、`.md/.txt/.csv` 等）内联时统一回 `text/plain; charset=utf-8`，PDF / 位图原样。判断抽成 `inlineContentType` / `isTextLikeContent` 并加单测 | 「能不能内联」是**内容类型**问题，不是开关问题：加参数只是第一步，还要让返回的类型是浏览器愿意渲染的那种 |
 | 121 | 点「复制」弹「复制失败」 | 只用 `navigator.clipboard.writeText`。用局域网地址（http，非安全上下文）访问时 `navigator.clipboard` 是 `undefined`，或权限被拒，直接抛错 | 先试 Clipboard API，失败退到隐藏 textarea + `execCommand('copy')`；两者都失败才提示，并在提示里给出「查看原文手动复制」的替代路径 | 剪贴板 API 只在安全上下文可用：本地调试用 `localhost` 正常，换机器用 IP 访问就会暴露；任何「复制」都要有降级路径 |
+| 122 | 工作台默认形态改成星系后，旧验收脚本与书签一打开 `/workspace` 就找不到列表 | 缺省视图从列表换成星系，等于一次破坏性默认值变更 | 旧脚本显式带 `?view=list`；新写的 `verify-galaxy.mjs` 两条路径都测（星系默认、`?view=list` 回列表） | 改默认值按破坏性变更处理：入口要能显式指定旧行为，验收要同时覆盖新旧两条路径 |
+| 123 | 星系里只想转个角度，松开鼠标却把详情卡打开了 | 用 pointerdown / pointerup 直接判点击，拖动旋转也被当成点击 | 记下按下坐标，位移超过 6px 视为拖动；双击单独监听 `dblclick` | 3D 画布上「点」与「拖」共用同一组指针事件，必须有位移阈值 |
+| 124 | 双击打开详情后按 Esc 要按两次才关掉 | Esc 处理器闭包里的 `detailId` 还是打开前的值，`router.push` 也尚未提交，第一次按下的判断落空 | 处理器改为无条件 `setPickedId(null)` 并 `router.push(galaxyHref)`，不读闭包里的打开状态 | 关闭类操作不要依赖「当前是否打开」的闭包状态，尤其和异步路由跳转叠在一起时 |
+| 125 | 星系里星点又小又暗，远看像背景噪点；窄屏标签叠成一片 | 点径 1.6 且无外圈光晕；16 个特征标签在 390 宽全部铺开 | 点径提到 2.2，SDF 外圈柔光 + 中心 `CoreGlow`，尘埃 600 → 900；<768px 只保留选中项的标签 | 小尺寸、远距离、软渲染三个条件叠在一起时，参数只能靠截图定，不能凭桌面 GPU 的第一眼 |
+| 126 | 星系代码让 `npm run lint` 冒出 5 条 react-hooks error：effect 里 setState、`gl.domElement.style` 被改 | 项目启用 React Compiler 规则：effect 内同步 setState、以及修改 hook 返回值可达的对象都算错误 | 挂载态 / 媒体查询 / localStorage 改用 `useSyncExternalStore`，光标样式只写 `event.currentTarget`，事件中间量放 `useRef`；没有加任何 `eslint-disable` | 这些规则标的是新编译器下真实的行为差异，绕过它等于把隐患留给运行时；先找符合规则的写法，再考虑改需求 |
+| 127 | 拖动卡片透明度滑块，数字从 72 变成 30，卡片却一点没变 | `--graph-glass-alpha` 在 `html` 与 `[data-surface="graph"]` 各声明了一次 72%，滑块改的是 `html` 上的行内值，被更具体的第二条盖住 | 只在 `html`（或 `:root`）声明一次，所有派生值（填充、边框、模糊）都从它算 | CSS 变量的「改了没反应」先查同名重复声明与选择器优先级，再怀疑 JS；变量只留一个权威声明点 |
+| 128 | 选某个大类（或换个中心）后，整个星系重新洗牌，记不住位置 | 扇区角度由**筛选后的**大类数量决定，`sectorCount` 一变，所有点跟着转 | `layoutObjectGalaxy` 接受 `categoryOrder`（全部启用且有数据的大类，按词表顺序），扇区按它固定，筛选只隐藏节点不重排；补了「筛选后坐标与全量一致」的单测 | 星图的方位是用户的记忆锚点：布局必须由稳定全集决定，筛选只做可见性 |
+| 129 | 窄屏验收脚本报「不该常驻标签，实际 3 个」，但截图里明明只有层级名 | 脚本断言写的是「无任何标签」，而窄屏保留的是星核 / 大类的层级标签，被遮挡的才是对象标签 | 断言拆成 `objectLabels === 0` 与 `hierarchyLabels <= 12`；1440 宽另加 `labelOverlaps === 0` | 断言要对着「哪一类标签」写，不能用总数近似；只保留少数的设计也不算「没有」 |
+| 130 | 流程页的分支竖线挂在整排的水平中心，「已发布 → 已实践」的箭头却落在「已完成」底下 | 链容器是 flex 居中排、箭头是链里的一枚普通子元素，位置只由整排宽度决定，谁也不知道它该属于哪一列 | 容器改栅格 `minmax(0,1fr) 84px …`，竖线放进第二行并用 `gridColumn: 来源*2-1` 对齐来源列（新增 `from` 下标），标签移到线的一侧 | 分支连线要在 DOM 里显式绑定到来源列，不能靠「看起来在中间」；验收用中线与来源节点底的坐标比，而不是看图 |
+| 130 | 切到「玻璃星海」后，主题菜单跑到页面下方、压在目录上 | `.nav-rail` 等容器加了 `backdrop-filter`，**带滤镜的祖先会成为 `position: fixed` 后代的包含块**；菜单的 `fixed inset: 0` 因此缩成侧栏那一小条，`left: 88px / bottom: 16px` 把它推到栏外 | 菜单用 `createPortal` 挂到 `document.body`，浮层带上 `theme-switch--rail|home` 类保住原有定位规则 | 任何 `filter` / `backdrop-filter` / `transform` 祖先都会改变 fixed 的参照物；浮层要么挂在 body，要么别放在这类容器里 |
+| 131 | 玻璃主题下想把图谱卡改成暖色，结果卡片变成一层灰白 | 在 `[data-surface="graph"]` 里，`--surface` / `--surface-2` 已被重定义为「画布 + 强调色」的混合；拿它们当底色得到的是 `rgba(246,227,198,.07)` | 卡片底色改用主题原值 `--card-glass`，再用 `--graph-glass-alpha` 调透明；边框用 `--card-glass-border`，反光换成强调色 | 同一个变量名在子作用域里可能已经换了含义：改主题色之前先 `grep` 它在当前作用域里的定义 |
+| 132 | 想让目录和浮卡「看起来是一种东西」，只改了颜色，效果仍是两种 | 浮卡是半透明底 + 细边 + 斜向反光 + 模糊；目录是实色 `var(--surface)`，而且 `.app-frame` 铺了实色 `--paper`，背后根本没有东西可模糊 | 常驻容器统一 `--card-glass` + `blur` + `hairline` + 160° 强调色反光；`.app-frame` / `.record-detail` 让出实色底；无模糊与「减少透明」两条降级回落实色 | 玻璃感 = 半透明 + 背后有内容 + 细边，缺一层就只剩黑对黑；先让底透，再谈颜色 |
+| 133 | 主题「看着偏橙」，但 `--surface` 明明是冷色 | 橙来自强调色 `#e9c08a`：按钮、选中项、头像、图标、焦点环全用它；底色不背这个锅 | 换强调色与 `--gold-*` / `--brand-*` 即可，表面只微调色相；状态色（成功绿 / 警告琥珀 / 危险红）保留语义，不跟着换 | 判断一套主题的色相看面积最大的强调色，不看表面色；换色前先分清楚哪些令牌是装饰、哪些承担语义 |
+| 134 | 切主题后 `/graph`、作品星系、首页星系都没有变化 | 三处都不读 CSS：舞台令牌在固定深色块里，作品星系的层级色是 TS 常量，首页场景用常量 `GALAXY_PALETTE`；页面主题只改 `<html data-theme>` | 用 `useThemeId()`（`MutationObserver` + `useSyncExternalStore`）订阅主题；图谱重读令牌并同步清屏色，作品星系把配色放进 Context 并按 `key={theme}` 重建，首页按主题重建渲染器；CSS 侧用 `[data-theme="X"] [data-surface="graph|cosmic"]` 覆盖 | WebGL 场景的颜色若来自常量，CSS 换主题不会碰它；凡「读一次 getComputedStyle 存起来」的地方，都要有主题变化的触发点 |
+| 135 | 舞台配色逐主题覆盖后，`check:contrast` 仍只按基础块算 | 脚本只解析 `[data-surface="graph"]` 与 `[data-mode="2d"]` 两个块，主题覆盖被忽略；而玻璃星海的 `--graph-glass-bg` 还是 `calc(var(--graph-glass-alpha) * 1.4)`，午夜蓝的描边直接是 `rgba` | 扫描所有同时含 `[data-theme="X"]` 与 `[data-surface="graph"]` 的规则，按主题、3D / 2D 分层合并（顺序：主题令牌 → 舞台底座 → 2D 底座 → 主题 3D → 主题 2D）；解析器支持 `calc(var(--alpha) * N)` 与直接色值 | CSS 层叠顺序要在校验脚本里显式复刻；两套机制（校验与浏览器）算的不是同一组值时，FAIL 只会迟到不会缺席 |
+| 136 | 午夜蓝主题的图谱玻璃卡「没有边」 | 冷蓝强调色 `#7cb6ff` 比暖金暗，`color-mix(var(--graph-accent) 22%)` 在深蓝画布上只有 1.46:1，低于「仅需可见」的 1.5:1 | 该主题单独把描边改成 `color-mix(in srgb, var(--graph-core) 26%, transparent)`，实测 1.57:1 | 强调色换色相后，所有以它为基的派生色（边、描边、反光）都要重算；暗色相的强调色做发丝线往往不够亮 |
+| 137 | 「首页不随工作台主题变色」的验收突然失败了 | 那是 Phase 5b 的旧契约（首页固定深空）；ADR-035 之后首页星系本来就跟着主题走 | 断言反转为「pine 与 galaxy 的标题 / 占位色不同」并校验静态图 `src` 随主题切换；`verify-graph-glass` 的「五套标题同色」同理改为「标题 = 自己的 `--graph-core`」 | 反转契约时同步改验收断言，别把「预期已变」当成回归；旧断言本身也是文档，要跟 ADR 一起改 |
+| 138 | 587 篇笔记要一次导入，但流水线只允许 AI「从现有分类里挑」 | ADR-032 的作业没有「指定大类」字段，模型把力气花在猜分类上，使用者要的大类根本落不下去 | `import_jobs.category_code` + `createImportJob({category})`；指定大类时分类清单只给这一个，计划阶段强制不新建分类，AI 的产出全部留给小类（ADR-036） | 「谁决定」要能在作业级别表态：使用者锁定的维度就别再让模型猜，模型只补剩下的那一维 |
+| 139 | 指定大类后，587 篇的标签全挤在「知识库搭建 / 姜胡说」两个词上 | 系统提示词写着「优先复用现有标签」，词表里只有 6 个宽泛词，模型只好硬套 | 指定大类时换掉那一条规则：「这份资料的小类，2–3 个 2–8 字主题词，只有主题确实相同才复用」；每作业新建标签上限 5 → 10 | 提示词里的「优先复用」是一条强约束：词表稀疏时它会退化成「全都一样」。词表建期要允许扩词，建完期再谈复用 |
+| 140 | 多进程并行推进导入，同一条被跑了两遍（重复分类、重复建标签） | `advanceImportOnce` 只按阶段挑条目，没有认领动作，两个推进者同时读到同一条 | `import_items` 加 `claimed_at` / `claimed_by`；先用 `UPDATE … WHERE claimed_at IS NULL OR claimed_at <= now` 做 CAS，`changes = 0` 就放弃；租约 10 分钟，跑完 `finally` 释放 | 任何「取出→处理→写回」的队列都要有租约，哪怕今天是单进程：并发是部署方式，不是代码前提 |
+| 141 | 驱动脚本 90 秒空转 56,973 次，CPU 打满 | 「等待解析」也返回 `advanced: true`，循环里 `continue` 不停顿 | `parsing` 阶段轮询退避 400ms，其余阶段直接继续；无进展时退到 1.5s | 「推进了一次」不等于「做成了事」：轮询型阶段要在调用方单独退避，别把返回值当进度 |
+| 142 | 一份文件名带 🐮 的笔记上传失败：`Illegal mix of collations (utf8mb4_unicode_ci, IMPLICIT) and (utf8mb3_general_ci, COERCIBLE)` | RAGFlow 内部按文档名做等值比较，MySQL 一侧是 utf8mb3，4 字节 emoji 无法转换 | 该文件改名（🐮 → 牛）后单独补导成功；原条目占位草稿由流水线自动软删 | 文件名里的 astral 平面字符（emoji、部分生僻字）会在下游数据库的比较里炸；批量导入前先扫一遍文件名 |
+
+| 143 | 五个成员同一时间改样式，`globals.css` 每次合并都冲突，令牌块互相覆盖 | 98 个主题令牌全部写在一个 `globals.css` 里，没有按主题 / 模块拆文件，并行改动必然落在同一段 | 本轮做**所有权划分**：一人负责一块（三套主题 + 舞台 + 弹窗宽度归前端设计，星系布局归图谱 Coder，复核后端归主程，文档归文档），构建与重启只由总控做一次 | 并行前先划分「谁拥有哪个文件的哪一段」；共享的单体样式文件不要多人同时改，要么拆文件，要么串行 |
+| 144 | 并行改动期间测试报 `polar is not defined`，看着像布局函数被改坏 | 图谱 Coder 正在改 `object-galaxy.ts`，测试跑在改到一半的文件上；对方完成后自然恢复 | 不修代码，等对方提交后复跑，通过 | 并行开发时「测试失败」先确认是不是别人手上的半成品；别把别人的中间态当回归来修，会改出真冲突 |
+| 145 | 用脚本派发合成 pointer 事件模拟右键拖拽，浏览器抛 `setPointerCapture` 的 `NotFoundError` | 合成事件带的 pointer id 不是真实活跃指针，`setPointerCapture` 找不到对应指针 | 3D 平移改由图谱 Coder 在真实浏览器里手拖验证；合成事件只用于不需要捕获的断言 | 合成事件能验 DOM 结构，验不了依赖真实指针 / 焦点的交互；这类交互的验收必须留给人手在真浏览器里做，脚本只做补充 |
+| 146 | 隔离验收实例里页面数据全空，看着像接口坏了 | 隔离实例用 `AUTH_MODE=mock`，身份是 `sub=mock-local-user`，与真实库里记录的 `owner_sub` 不一致，读侧过滤后 0 条 | 只改**临时库副本**里的 `owner_sub`（或补一条同身份的记录），真实库不动 | 「mock 身份 + 真实数据」是个陷阱：验收数据必须跟着身份走，且只能改副本；真实库在任何验收流程里都只读 |
+| 147 | 新增一套主题后，切过去还有一块区域是旧配色 | 主题的着色面分散在多处：`globals.css` 令牌块、两处脚本登记、图谱舞台 / 首页两套覆盖、两张静态底图；漏任何一处就留一块旧色 | 按清单逐项过：令牌块 → 注册表与主题菜单 → 舞台覆盖（12 token + 6 节点色 + 2D 阅读面）→ `GALAXY_PALETTES` 与 `--cosmic-*` → 两张底图；`galaxy-config.ts` 的 `Record<ThemeId, GalaxyPalette>` 让类型检查兜住漏登记的配色 | 把「新增一套主题」的固定成本写成清单（一份令牌块 + 两处脚本登记 + 舞台 / 首页两套覆盖 + 两张底图），每次照单勾；用 `Record<ThemeId, …>` 这类穷尽类型当编译期检查 |
+| 148 | 迁移后作业显示「已收尾 2 / 1 份」：同一个条目既算「完成」又算「未提炼」 | 0015 只重算了作业上的 `pending_extract`，`done` / `failed` / `skipped` / `total` 仍是迁移前缓存的旧值；计数是派生值，只改了一部分来源就自相矛盾 | 追加 `0016_import_job_counts_recount.sql`，按 `import_items.stage` 把四个计数连同 `pending_extract` 一起重算（只改计数，不动 `stage` / `status`） | 迁移只要动了某个派生计数的一个来源，就把所有派生计数一起重算；演练脚本里加不变量断言（`done + failed + skipped + pending_extract = total`、作业 `done` 合计 = `done` 条目数），断言不过不上真库 |
+| 149 | 迁移写错了一半（0015 只重算了 `pending_extract`），改完迁移文件重开库「什么都没发生」，只有新装库是对的 | drizzle 的 SQLite 迁移器按 `meta/_journal.json` 的 `when` 跳过：只有 `when` 大于 `__drizzle_migrations` 最后一条 `created_at` 的迁移才会执行，**不看文件内容**；改一个已执行的文件不会让它重跑 | 不改 0015，追加 0016（`when` 更大，现有库与新装库都会执行） | 已执行的迁移只追加、不改写；「正文只改一行」的诱惑代价是现有库永远停在旧 SQL，而新装库拿到新内容，两边分叉。改完迁移先看 `select created_at from __drizzle_migrations order by id desc limit 1` 有没有前进。`hash` 列记了内容哈希，但当前版本的跳过判定不用它 |
+| 150 | 直接 `cp data/app.db` 拷出来的副本读到的行数不对，甚至打不开 | 库开着 WAL，最新写入还在 `-wal` 里，只拷主文件得到的是不完整镜像 | 读侧执行 `VACUUM INTO '<目标>'` 生成一致快照（产物不带 `-wal` / `-shm`），演练、备份、隔离验收都用它 | 「拷一份库来验收 / 备份」一律走 `VACUUM INTO`；`cp` 只适合确认没有并发写入且已 checkpoint 的库 |
+| 151 | 同一作业连点两次「提炼这批」，两次都入队成功，批次基线被重置两遍 | 入队入口先读状态再写，读与写之间没有原子条件 | 服务层一个事务里 CAS：`UPDATE … SET status='running', extract_budget_base=extract_calls WHERE status IN ('partial','failed')`，`changes = 0` 抛 409；客户端在请求飞行期间禁用按钮 | 任何会改作业状态的入口都用「带条件的 UPDATE」而不是「先查再改」；客户端防重是体验，CAS 才是正确性。实测并发两次必须一次 200 一次 409 才算过 |
+| 152 | 隔离实例里作业列表有 8 行，点进详情却是 0 条、按钮全灰 | mock 身份的 `owner_sub` 与真实库记录不一致，详情按 owner 过滤后为空 | 只改**临时库副本**里的 `owner_sub`，真实库不动 | 同问题 146：验收数据必须跟着身份走；隔离验收一律用副本，真实库在任何流程里都只读 |
+| 153 | 左栏加了卡片，用户仍说「不需要它的背景，不需要目录」 | 卡片变了，但 `.galaxy-rail` 自己的玻璃底 + 右侧分隔线还在，整列照样被读成一列目录栏 | 删掉整列的 `background` / `border-right` / `backdrop-filter`，只让卡片带玻璃底；`.galaxy-rail-nav` 用 `flex:1 + justify-content:center` 让卡片组垂直居中 | 「看起来像目录栏」通常不是卡片的问题，是容器的问题；先去掉容器底板再看，别继续在卡片上叠样式 |
+| 154 | 作品簇点缩小后验收截图里只有 1–2px 灰雾，点不中 | 用「半径 × 2」估算屏幕直径；实际投影是 `半径 × nodeScale × NODE_SIZE_SCALE`，按半径估会大一倍 | 在同一张 1440 截图上用连通域量真实点径：0.2 → 1px、0.4 → 1.95px、0.7 → 4.0px；下限取 0.7，拾取半径同步乘 `nodeScale` | 3D 里「点多大」必须在屏幕上量，不能按世界坐标推；拾取半径与视觉尺寸要一起缩放，否则看得见点不中 |
 
 **通用预防**（比单条修复更重要）：
 
@@ -328,7 +363,7 @@ npm run check:contrast  # 四套主题的对比度；改图谱 / 主题色时必
 npm run build        # 改动涉及构建配置或路由时执行
 ```
 
-通过标准：typecheck / lint 无输出、测试全绿、`check:theme` 打印四行 `98 tokens PASS` 且退出 0、`check:contrast` 41/41。当前基线是 **66 个测试文件 916 项**（916 通过 + 3 项基准默认跳过，2026-11-14 Phase 6J 复跑确认）；lint 基线是 **0 error / 16 warning**（既有 `fail` 未使用）。
+通过标准：typecheck / lint 无输出、测试全绿、`check:theme` 打印四行 `98 tokens PASS` 且退出 0、`check:contrast` 41/41。当前基线是 **74 个测试文件、973 项通过 / 4 项跳过**（实跑 72 个文件，2 个文件默认跳过：批量导入实机验收与既有的跳过项；2026-11-14 Phase 6L 复跑确认）；lint 基线是 **0 error / 16 warning**（既有 `fail` 未使用）。
 
 > **验收脚本产生的 `.next-*` 目录要同时进两处忽略**：`.gitignore` 与 `eslint.config.mjs` 的 `globalIgnores`。v2.1 验收用了 `.next-v21` / `.next-v21b2` 两个独立 dist 目录，只加 git 忽略时 `npm run lint` 报出 1297 条 error（扫描的是构建产物）。见第 4 节第 116 条。
 
@@ -447,6 +482,16 @@ node -e "const D=require('better-sqlite3');const d=new D('data/app.db',{readonly
 
 注意：重建表时 `PRAGMA foreign_keys` 必须在 `migrate()` **外层**切换（见问题 49），迁移文件里写是空操作。
 
+本轮（ADR-040）的两条迁移是「0015 重建两张表 + 回填」与「0016 重算作业计数」，演练脚本 `scripts/rehearse-import-extract-migration.mjs`：
+
+```bash
+# 备份用 VACUUM INTO（带 WAL 的库直接 cp 会得到坏镜像，见问题 150）
+# 副本上从 0000 跑到最新，产 data/backups/<时间戳>/<库名>.db 与 .report.json
+node scripts/rehearse-import-extract-migration.mjs
+```
+
+判定口径全在报告的 `failures` 里：`ok: true` 且 `failures` 为空才算过。核心三条不变量——每个作业 `done + failed + skipped + pending_extract = total`、作业 `done` 合计等于 `stage='done'` 条目数、迁移条数等于 `journal` 条数；另有 587 条未提炼 / 8 个 `partial` / 外键自检为空 / 索引齐全 / 重复打开不二次执行。**只重算一部分派生计数就会漏出「完成 + 未提炼 > 总数」**（问题 148），所以断言必须覆盖全部四个计数。
+
 ### 5.4.1 词表界面验收（真实登录，无头浏览器）
 
 数据层与接口的验收用 `AUTH_MODE=mock` 的 HTTP 冒烟就够；**界面**验收必须用真实登录态，因为目录管理区、管理页与弹窗的显隐都读 session。整套流程不碰用户本人的 Chrome（问题 56 / `08_RUN_LOG.md` 里的边界）：
@@ -485,20 +530,58 @@ node -e "const D=require('better-sqlite3');const d=new D('data/app.db',{readonly
 5. **产物**：`docs/screenshots/phase6d-2d-{desktop,empty,list,mobile,error,center-error,status-unknown}.png` 与 `phase6d-3d-{default-entry,mobile-2d,low-tier,overbudget}.png`，桌面 1440×900、移动 390×844 dpr 2；`graph-perf.mjs` 另出 `phase6d-3d-{default,selection,low}.png`。均无水印。
 6. **读截图**：`center-error` 应保留旧图 + 一条红色横幅；`status-unknown` 应是「图谱状态暂时读不到」而不是「图谱还是空的」；`mobile` 不应有节点全贴在舞台边上。
 
-### 5.4.4 资产生命周期与 v2.1 交付验收（全部对生产构建跑）
+### 5.4.4 资产生命周期、v2.1 交付、星系视图与批量导入验收
 
-四条脚本都在**独立临时库 + 独立端口 + 假外部服务**上跑，不碰 `data/app.db`，也不碰 3000 上的实例。先 `npm run build`。
+这些脚本都在**独立临时库 + 独立端口 + 假外部服务**上跑，不碰 `data/app.db`，也不碰 3000 上的实例。先 `npm run build`。
 
 | 脚本 | 覆盖 | 端口 / dist | 结果口径 |
 |------|------|-------------|----------|
 | `scripts/verify-lifecycle-v2.mjs` | 提炼（新模板契约）→ 六维打分三档出口 → 人工复核 → 发布 → 实践结算 → 价值重评 → 规则守卫 + 4 个页面渲染 | 3141 / `.next` | 打印「全部断言通过」 |
 | `scripts/verify-v21-ui.mjs` | 编辑器顺序与双向滚动联动、目录四组条目左缘同为 104（标题 88）、类型按钮组写进 `?type=asset`、拖拽分栏（340→460、刷新保持、键盘 16px、双击复位）、首页五指标、1440 / 390 断点 | 3132 / `.next-v21` | 同上 |
 | `scripts/verify-v21-batch2.mjs` | `added=7d` 胶囊、快照面板、停留 8 秒 / 打开原文各计一次、评估历史三条、锁定 / 解锁、新建内库二次确认、批量重评、390 / 1024 断点 | 3133 / `.next-v21b2` | 同上 |
+| `scripts/verify-galaxy.mjs` | 默认星系、筛选卡默认收起、计数 / 图例、单击选中、双击开卡、Esc 关闭、筛选卡展收与刷新保持、切列表 10 行、390×844 无溢出且只留选中标签；ADR-033 起加验层级标签（窄屏只留层级名）与 1440 宽标签零重叠 | 3137 / `.next-galaxy`（开发）；`APP_MODE=prod` 时 3138 / `.next` | 同上 |
+| `scripts/verify-graph-glass.mjs` | 玻璃卡材料（填充 / 边框 / 模糊核对到 CSS 变量）、`/graph` 与星系两处同材料、八套主题的标题色 = 各自的舞台正文色、舞台节点色冷暖（暖沙暖金 / 深空与玻璃冷调）、玻璃星海下图谱卡是暖色而非中性黑、主题菜单贴在图标栏右侧且完整落在视口内、ADR-033 透明度滑块 72 → 30 → 刷新保持 → 复位 72、`theme-glass-workspace-1440` / `theme-menu-glass-1440` 截图 | 3131 / `.next`（假 LightRAG + 临时库） | 同上 |
+| `scripts/verify-import.mjs` | `/import` 作业列表与详情、总结块（新建标签 / 新建分类含词表链接 / 停止原因）、逐条进度与重试入口、失败与重复跳过、1440 两栏与 390 单栏无横轴溢出 | 3139 / `.next` | 打印 `PASS · N 组快照` |
 | `scripts/calibrate-model.mjs` | 真实模型对**真实库副本**逐条打分，输出六维明细 | 3155 / `.next` | 写 `docs/evaluation/calibration-latest.json` |
+
+`verify-galaxy.mjs` 需要无头 Chrome 与 `--enable-unsafe-swiftshader`（星点是画布，没有 DOM 可点，脚本按屏幕坐标网格探测，并用 `elementFromPoint` 确认落点是 `CANVAS` 再点）。默认起 `next dev` + `NEXT_DIST_DIR=.next-galaxy`；`APP_MODE=prod` 时改为对 `.next` 跑 `next start`，交付前应以这一模式复验。该目录同样要进 `.gitignore` 与 ESLint 忽略。
+
+ADR-033（图谱与星系视觉补齐）的验收口径是这两条都通过：
+
+```bash
+APP_MODE=prod node scripts/verify-galaxy.mjs   # 1440 标签重叠 0；390 只留层级标签
+node scripts/verify-graph-glass.mjs            # 逐主题舞台配色与标题色；透明度 72→30→刷新保持→复位 72
+```
+
+两条都跑在**独立临时库 + 独立端口**上，用当前 `.next`，可以随时复跑；`verify-graph-glass.mjs` 里的假 LightRAG 让脚本不依赖真实服务。
 
 `verify-lifecycle-v2.mjs` 对模型输出的依赖全部在脚本内的假模型里：改提炼提示词 / 解析器时必须同步改 `MOCK_BODY` 与夹具（第 4 节第 116 条）。`calibrate-model.mjs` 会真实消耗模型额度（5 条约 7 秒），并且**必须**在 `.env.local` 有 `SETTINGS_ENC_KEY` 时才能解密库里的供应商密钥。
 
+`verify-import.mjs` 与它们同口径：临时库 + `AUTH_MODE=mock` + 3139 端口 + 当前 `.next`，夹具里直接写入一个已完成作业（两条成功、一条失败可重试、一条重复跳过），并断言总结块里的停止原因与分类链接。它只验页面与接口形态，不连 RAGFlow。
+
+批量导入还有一条**真机链路**测试（真 RAGFlow + 真模型 + 临时库），默认整套跳过，不联网、不烧额度；只有显式开启才跑，并借生产库里已加密的大模型配置：
+
+```bash
+IMPORT_LIVE=1 node node_modules/vitest/vitest.mjs run --maxWorkers=2 tests/server/import-live.test.ts
+```
+
+前置：`.env` / `.env.local` 有 `RAGFLOW_BASE_URL`、`RAGFLOW_API_KEY` 与 `SETTINGS_ENC_KEY`；`data/app.db` 里已保存可用的模型配置。跑完会删掉自己在 RAGFlow 里建的文档，不污染数据集。导入 worker 由 `import-worker-runtime` 每 5 秒推进一轮，`IMPORT_WORKER_ENABLED=false` 关闭、`IMPORT_WORKER_INTERVAL_MS` 改间隔（下限 5000）；没有 RAGFlow 配置时它静默不启动，所以「作业停在已上传」先查这两项环境变量，而不是查阶段逻辑。
+
 用 `NEXT_DIST_DIR=.next-v21 npm run build` 时，Next 会把生成的 `next-env.d.ts` 改写成指向 `.next-v21/dev/types`。提交前要**再跑一次普通的 `npm run build`**（或 `git checkout -- next-env.d.ts`）把它改回来，否则类型引用会指向验收用的临时目录。
+
+### 5.4.5 生产包隔离验收口径（ADR-037 / 038 / 039 起）
+
+验收「生产包」不是另起一次构建，而是**对着交付的那一份 `.next`** 起一个隔离实例：
+
+```bash
+# 同一份 .next + 隔离端口 + mock 身份 + 临时库副本；真实库只读，绝不指向它
+AUTH_MODE=mock PORT=3140 DATABASE_PATH=./data/verify-copy.db npm run start
+```
+
+- **构建只做一次**：先 `npm run build`，验收脚本与 3000 上的实例共用同一份 `.next`。构建产物不同，验的就不是要交付的东西。
+- **端口与库都隔离**：换端口（3140 一类）避开 3000 上的运行实例；数据库用副本，mock 身份与真实 `owner_sub` 对不上时只改副本里的归属（第 4 节第 146 条）。副本从真实库用 `VACUUM INTO` 生成快照，别 `cp` 主文件（WAL 里的写入会丢，问题 150）。
+- **验收后收尾**：停掉隔离实例（Windows 下 `netstat -ano | findstr :3140` 找 PID 再 `taskkill //PID <pid> //T //F`，普通 `kill` 停不掉 Next 派生的子进程），删掉临时库副本与临时日志，不留在仓库里被下一次验收误读。**无头浏览器用的临时 profile 也要删**：验收脚本把 Chrome 用户目录放在 `.shots/tmp/` 下，虽然 `.shots` 已进 `.gitignore`，但 `npm run lint`（`eslint .`）会扫进去，几十个第三方扩展文件报 `no-require-imports` / `no-this-alias` 一类错误，看起来像源码质量门崩了。判断口径：`eslint src scripts tests` 的 0 error / 16 warning 才是源码的口径。
+- **3000 只在全部通过后重启一次**：避免验收过程中两次构建交替，前端看到的是别的版本。
 
 ### 5.5 外部服务连通性（已部署时）
 
@@ -537,6 +620,192 @@ curl -s http://127.0.0.1:9381/v1/models
 4. 重抽是异步的，进度以页面轮询 / `GET /api/graph/status` 为准；若仍是超时，先缩短单篇篇幅或减小分块，再重试。
 5. 不要在生产 / 验收实例上随手点「应用并重启」——它会真实中断正在服务的 LightRAG。
 
+### 5.7 批量提炼的日常操作（一键提炼 / 看本批进度 / 调额度）
+
+ADR-041 起，提炼不再需要「一个作业点一次」。三条操作都在 `/import?tab=extract`，需要 `object:write`；预算卡与额度设置还需要 `settings:read`（改要 `settings:write`）。
+
+#### 5.7.1 怎么一键提炼全部
+
+1. 打开 `/import?tab=extract`（也可以从 `/import` 点左侧目录的「批量提炼」；地址栏里 `tab` 就是分区，刷新不会跳回去）。
+2. 默认全选：主按钮读「一键提炼全部（N 篇）」，N 是全部作业的未提炼篇数。只提其中几单时，在下方作业列表取消勾选，按钮会变成「提炼选中 N 篇」；「全不选 / 全选」是一键切换。
+3. 点按钮。上方出现一行汇总：「已入队 N 篇（M 个作业，跳过 K 个作业）」；被拒的作业逐条列出名字与原因（「作业正在推进，不能重复提炼」「作业已取消，不能提炼」等），**它们不影响其余作业入队**。
+4. 入队 ≠ 提炼完：worker 每 5 秒推进一轮，按「本批上限（默认 400 次调用）」「每日上限（默认 1200 次）」逐条跑，每篇约 4 次调用。超出额度的停在「未提炼」，草稿不会丢，明天额度重置后再点一次即可。
+5. 不想开页面时的等价调用：
+
+```bash
+# 全部：本人所有「部分完成 / 失败 且还有未提炼」的作业
+curl -s -X POST http://127.0.0.1:3000/api/import/extract \
+  -H 'Content-Type: application/json' \
+  | jq '{queued, blocked, skipped}'
+
+# 只提其中几单（去空去重后 ≤100 个）
+curl -s -X POST http://127.0.0.1:3000/api/import/extract \
+  -H 'Content-Type: application/json' \
+  -d '{"jobIds":["01JBDEMO000000000000000001","01JBDEMO000000000000000002"]}' \
+  | jq .
+```
+
+`AUTH_MODE=mock` 时按 5.3 直接调用、不带 Cookie；真实登录下补 `-b "$COOKIE"`。请求体可以完全省略，也可以发 `{}`（都表示「本人全部」）；发数组、字符串、`null` 或非法 JSON 文本都是 400。响应 200 不代表全部入队成功——**要看 `blocked`**；也不要因为 `blocked` 非空就整体重发，已入队的作业只会再报一次「作业正在推进」。
+
+#### 5.7.2 怎么看本批进度
+
+「本次提炼进度」面板在提炼分区顶部摘要卡下面，只在有可见批次时出现；数字全部来自服务端字段，刷新页面、切到「批量导入」再切回来都不会清零。
+
+- **百分比** =（已完成 + 失败）/ 本次入队篇数。失败了不重试就永远不计入「已完成」，所以 100% 表示「本批处理完」，不表示「全部转成了资产」。
+- **已完成 D / 共 T 篇**、**失败 F 篇**、**剩余 R 篇**：T 是这一批真的放回队列的篇数，不是作业总篇数（额度半路停下后归位的条目仍算在本批的「剩余」里）。
+- 状态行先说原因、再说下一步（ADR-047，读 `summary.stopCode`）：后台在跑（「入队不等于已经提炼完」）/ 全部跑完（有失败会提示把失败的篇目重新拖进「批量导入」）/ `auto_off`（「不是失败，N 篇都还在」+「继续提炼 N 篇」）/ `no_model`（「去设置 → 大模型」）/ `per_batch`（继续或调高本批上限）/ `daily`（明天额度重置后再来）/ 没有 code 时回退原始 `stopReason`。上线前的旧作业没有 `stopCode`，页面用「自动提炼关着 + 还有未提炼」补判，读到的仍是同一句 auto_off 解释
+- 单行视角：作业列表每行显示「未提炼 N 篇」、本批进度、「提炼这批」与「看逐条」；左侧目录的「批量提炼」角标是全部作业剩余未提炼数（含本批在跑）。「看逐条」按需展开（默认收起），调 `GET /api/import/jobs/{id}`，四档筛选（进行中 / 未提炼 / 失败 / 全部）带计数，每行有阶段徽标、文件名（链到作品）、更新时间、产出资产数、尝试次数与错误；最多 200 行，作业在跑时每 4 秒刷新，收起即停。不展开就没有额外请求
+- 导入时关了自动提炼的作业：行内标「导入时关了自动提炼」，按钮读作「开启提炼并入队」。点它会同时打开 `auto_extract` 并把剩下的篇目重新入队——这是 ADR-047 定的口径，不是 bug
+- 失败的处理：提炼分区会写「这一批已经跑完，其中 F 篇失败；失败的篇目可以重新拖进「批量导入」再处理一次」；失败的条目不会自动重试，重新导入即可，旧记录保留在作业里可查。
+- 命令行核对（`pendingExtract` 与 `extractBatch` 都是作业对象字段）：
+
+```bash
+curl -s http://127.0.0.1:3000/api/import/jobs \
+  | jq '.jobs[] | {id, name, status, pendingExtract, extractBatch}'
+```
+
+`extractBatch` 为 `null` 有两种含义：这个作业从没入队过，或者它是 0017 迁移之前的历史批次（迁移只给当时正在跑的作业回填）。重新点一次提炼就会有进度。日志侧对应两行：`[import] bulk extract jobs=… queued=… blocked=…`（这次点了什么）与 `[import] batch start / batch stop`（worker 怎么跑、为什么停）。
+
+#### 5.7.3 点了一键提炼却还是 0%，先看这三行
+
+1. **页面怎么说**：进度面板的状态行现在直接写原因。读到「导入时关闭了自动 AI 提炼」就点旁边的「继续提炼 N 篇」（会同时打开开关）；读到「还没有绑定大模型」就去 `/admin/llm`；读到额度用完就等明天或调上限。
+2. **库里是什么**：`node -e "... select summary_json from import_jobs where id=?"`，看 `stopCode` 是否 `auto_off`（重启前的旧作业只有 `stopReason`，内容同样是「未开启自动提炼…」）；再看 `auto_extract` 是否为 0。
+3. **日志是什么**：`data/prod-server.log` 里搜 `[import] batch stop`，`reason=auto_off used=0/400` 就是被开关挡住；`reason=no_model` 是没绑模型；`reason=daily / per_batch` 是额度。
+
+想批量核对所有停在未提炼的作业，不必逐个点开：
+
+```bash
+node -e "const D=require('better-sqlite3');const d=new D('data/app.db',{readonly:true});console.log(d.prepare(\"select name,auto_extract,pending_extract,json_extract(summary_json,'$.stopCode') code from import_jobs where pending_extract>0\").all())"
+```
+
+#### 5.7.4 额度怎么调
+
+两个上限都是设置项，只约束**提炼**，分类调用不计入：
+
+| 设置项 | 默认 | 含义 |
+|---|---|---|
+| `import:extract:batch_limit` | 400 | 单个作业一次「提炼这批 / 一键提炼」最多消耗的提炼调用数；作业运行期那次自动提炼算第 0 批，同样受限 |
+| `import:extract:daily_limit` | 1200 | 全部导入作业当天累计的提炼调用数（本地日期，跨作业全局） |
+
+合法值是整数 `0`（不限）或 `20–20000`；`0` 之外的小值会被拒（避免「1 次」等于关掉提炼）。
+
+```bash
+# 看当前值、今日已用与来源（source=default 表示至少一项还是默认值）
+curl -s http://127.0.0.1:3000/api/settings/import | jq .
+
+# 只改想改的字段；两项都省略 / 都非法 → 400 + details.field
+curl -s -X PUT http://127.0.0.1:3000/api/settings/import \
+  -H 'Content-Type: application/json' \
+  -d '{"batchLimit":800,"dailyLimit":3000}' | jq .
+```
+
+- 算篇数用 `调用数 ÷ 4`：1200 次约 300 篇/天，3000 次约 750 篇/天。整库导入那种几百篇的量级，先按这个换算再决定要不要抬。
+- 上限在**每次进入提炼前**读取，保存后下一次判定就用新值，正在跑的批次也会受影响；已经跑完的批次不变。
+- 今日已用量存在 `settings` 的 `import:extract:daily_used:<YYYY-MM-DD>`（明文，刻意不进加密列），**没有「清零」接口**：要立刻解除限制只能把 `dailyLimit` 设为 `0`（不限），否则等本地日期翻篇自然重置；7 天前的计数行会在新一天首次写入时顺手清掉。
+- 保存写一条审计 `settings.import.update`（`targetType: settings`、`targetId: import:extract`，`detail` 只含本次改动的字段），在 `/admin/audit` 里可查。
+- 非管理员看不到预算卡，`GET` / `PUT` 也会 403——需要调整时找有 `settings:*` 的账号，别去改 `.env` 或数据库。
+
+```bash
+# 直接对着库核对（只读；键名见上）
+node -e "const D=require('better-sqlite3');const d=new D('data/app.db',{readonly:true});console.log(d.prepare(\"select key,value_encrypted,updated_at from settings where key like 'import:extract:%' order by key\").all())"
+```
+
+---
+
+### 5.8 首页三个流程入口在哪，想改文案改哪里
+
+**入口在哪。** 首页 `/` 右侧三张卡，从上到下是三份流程说明：
+
+| 卡片小标 | 标题 | 地址 | 讲什么 |
+|---|---|---|---|
+| 主流程 | 一条内容的一生 | `/flows/main` | 五个岔路口：所有输入先落外库 → 外库分作品线与资产线 → 已实践即沉淀 → AI 综合分三条去向 → 内库再分 S / A / B / C |
+| 作品线 | 作品怎么推进 | `/flows/work` | 作品四态（草稿 / 已完成 / 已发布 / 已实践）、谁在推它、草稿可交 AI 提炼的支路 |
+| 资产线 | 资产怎么升级 | `/flows/asset` | 第一关 AI 综合分分流（≥75 / 60–74 / <60）、第二关五维评估、等级会变的四种情形 |
+
+- `/flows` 本身不是页面，直接跳到 `/flows/main`。
+- 三页是纯静态内容，**未登录也能打开**（不读会话、不拉数据），所以排查「打不开」时先看构建和路由，不要先怀疑权限。
+- 导航关系：首页登录后的左侧栏是工作台 / 检索 / 图谱（管理员多「系统」）；流程页左侧栏换成了这三条流程 + 「返回首页」，当前页高亮。`src/lib/nav-items.ts` 里**没有**「流程」这一项——它不进一级导航，入口只有首页三张卡。
+- 首页右上角的圆形图标按钮（`aria-label="进入工作台"`）进 `/workspace`，和流程页无关。
+
+**改文案只改一处。** 三条流程的唯一定义在 `src/lib/flows.ts` 的 `FLOW_ENTRIES`：
+
+```ts
+// src/lib/flows.ts
+export const FLOW_ENTRIES = [
+  { key: "main",  kicker: "主流程", title: "一条内容的一生", desc: "…", href: "/flows/main",  icon: "workflow" },
+  { key: "work",  kicker: "作品线", title: "作品怎么推进",   desc: "…", href: "/flows/work",  icon: "book" },
+  { key: "asset", kicker: "资产线", title: "资产怎么升级",   desc: "…", href: "/flows/asset", icon: "sparkles" },
+];
+```
+
+- 改 `title` / `desc` / `kicker` 会同时改首页入口卡和流程页左侧栏的条目名（左栏只取 `title` 与本项 `icon`）；
+- 改 `href` 要连页面目录一起改；`key` 同时是 `FlowShell` 的 `current` 与 `IconName` 的约束，别随手改值。
+- 页面正文在 `src/app/flows/{main,work,asset}/page.tsx`：流程图用 `src/components/flow-diagram.tsx` 的 `FlowNode` / `FlowArrow` / `FlowChain` / `FlowSplit` / `FlowStage` / `FlowCallout`，外壳与左栏在 `flow-shell.tsx`，样式是 `globals.css` 里的 `.flow-*`。
+- **页面上不要出现「状态机」三个字**：用户明确要求换个通俗说法；改完 grep 一遍确认。
+
+```bash
+grep -rn "状态机" src/lib/flows.ts src/components/flow-*.tsx src/app/flows || echo "OK：流程页里没有「状态机」"
+```
+
+**新增一条流程的步骤**：① `FLOW_ENTRIES` 加一项（选一个 `IconName`）；② 新建 `src/app/flows/<key>/page.tsx`，用 `<FlowShell current="<key>" …>` 包正文；③ 首页三张卡与流程页左栏自动多一项，不用另改；④ 注意首页右侧卡列在 ≤1240px 会转成三列栅格——从三条变四条要一起调 `globals.css` 里 `.galaxy-flows` 的 `grid-template-columns`（当前写死 `repeat(3, …)`）。
+
+**验收（不需要登录、不碰 3000）**：
+
+```bash
+# 三页都应 200，且不带 Cookie 也能拿到内容
+for p in main work asset; do curl -s -o /dev/null -w "/flows/$p %{http_code}\n" http://127.0.0.1:3000/flows/$p; done
+# 索引页应跳转（3xx，Location: /flows/main）
+curl -s -o /dev/null -D - http://127.0.0.1:3000/flows | head -5
+```
+
+---
+
+### 5.9 左栏样式、作品簇密度想调，改哪里
+
+**左栏是一条透明浮动导航，不要给它加底板。** 用户明确要求「不需要它的背景，不需要目录」，四项要跟右侧入口卡同族。相关代码只有三处：
+
+| 想改 | 改哪 | 注意 |
+|---|---|---|
+| 卡片外观（底、描边、圆角、内边距） | `globals.css` 的 `.galaxy-rail-item` 块（约 13708 行起） | 这组值刻意抄自 `.galaxy-flow-card`；改一处要对照另一处，否则两列节奏会错开 |
+| 标题 / 说明文案 | 首页 `galaxy-home.tsx` 的 `RAIL_DESCRIPTIONS`；流程页读 `FLOW_ENTRIES.desc` | 导航项本身仍只由 `nav-items.ts` 决定；未知 key 不渲染说明行 |
+| 上下位置 | `.galaxy-rail-nav { flex: 1; justify-content: center }` | 品牌钉左上、流程页「返回首页」钉底部，两者不参与居中；改 `padding` 会同时挪动整组的中心 |
+
+- **不要给 `.galaxy-rail` 加 `background` / `border-right` / `backdrop-filter`**：加了整列立刻读成目录栏，这是 ADR-044 明确否掉的形态。
+- **首页正中搜索框与右侧三张入口卡也走同一块玻璃**（ADR-046）：`.galaxy-search` 用 `--cosmic-glass`（不是 `--cosmic-glass-solid`），`.galaxy-flow-card` 不许再加 `backdrop-filter`——给任一处加模糊，它就会比左栏更「实」，三处并排时一眼看得出不一致。验收脚本会把三者的 computed `background` / `border-radius` / `box-shadow` 与 `backdrop-filter` 逐项对比。
+- `.galaxy-rail-nav` 用 `overflow: visible` 是为了不切掉 hover 的 70px 投影；导航项多到超过栏高会溢出而不是滚动。
+- 窄屏（≤1024 / ≤720）标题与说明都隐藏，链接名只靠 `aria-label="标题，说明"`；删说明文案时别把 `aria-label` 一起删了。
+- 账户与退出只在右上角账号菜单（`ThemeSwitcher`），左栏不再有头像 / 用户名 / 退出。
+
+**作品簇太密或太稀，只动三个常量**（`src/lib/object-galaxy.ts`）：
+
+```ts
+export const OBJECT_CLUSTER_MAX = 104;             // 最大簇半径上限（世界单位）
+export const OBJECT_CLUSTER_EXPONENT = 0.45;       // R = min(MAX, 12 + 5.2·N^EXP)
+export const OBJECT_CLUSTER_NODE_MIN = 0.7;        // 稠密簇点径下限（乘在成熟度半径上）
+```
+
+- 点径的屏幕直径 = `半径 × nodeScale × NODE_SIZE_SCALE` 再投影，**不是半径的两倍**；按半径估尺寸会差一半（实测 0.4 → 1.95px，0.7 → 4.0px）。
+- 放大 `OBJECT_CLUSTER_MAX` 不会让默认视图更松：相机按整场包围球取景，簇变大、相机同步后退，屏幕间距几乎不变。真正决定观感的是「点径 ÷ 点距」。
+- 改完跑 `tests/lib/object-galaxy.test.ts`：`0.7 ≤ dense < 0.8`、`bounds < 480`、587/587 朝前、保险丝 0 次触发这几条不变量必须仍然成立。
+
+---
+
+### 5.10 批量导入页的布局想调，改哪里
+
+ADR-046 之后 `/import?tab=import` 只有三块：左侧目录、选择文件、导入选项；右侧那列作业标签 / 作业详情 / 逐条进度已整体删除，不要把它加回来（要加先改 ADR）。改布局只看三处：
+
+| 想改 | 改哪 | 注意 |
+|---|---|---|
+| 两栏宽度怎么分 | `globals.css` 的 `.import-form`（`grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr))`） | 420px 是「少于两列就折行」的阈值；改大更早变单列。不要退回固定两列 + 侧栏的写法 |
+| 内容区最宽多少、目录离左边多远 | `.record-detail .workspace.import-workspace`（`max-width: 1480px`；≥1200px 时 `padding-left: var(--sp-6)`） | 内边距写在这里才能盖过 `.workspace` 的媒体查询；调小 `padding-left` 目录就继续往左 |
+| 上传 / 选项两块卡片的内部结构 | `import-client.tsx` 的 `import-main`，两块是同级 `<section class="panel import-panel">` | 顺序即视觉顺序；不要再引入 `import-col` 包裹层 |
+
+- 导入分区**不出现**「提炼这批」「逐条进度」「取消作业」：这些都在 `/import?tab=extract`。自动提炼开关的说明也只能写「可稍后在「批量提炼」里继续」，验收脚本会查正文里有没有「提炼这批」四个字。
+- 提炼分区的说明与逐条面板都在 `import-extract-view.tsx`：顶部四步是 `.import-extract-steps`（≤1000px 折成单列），停因与下一步是 `.import-batch-state` + `.import-batch-next`，逐条是 `.import-extract-items` 系列（列表最高 320px、内部滚动）。停因文案由 `batchStops`（读 `summary.stopCode`，旧作业按 `autoExtract=false` 补判）驱动，改文案改那四个分支，不要改成解析中文 `stopReason`。
+- 逐条面板的默认筛选是「全部」：刚展开就要看到卡在哪一篇；`ITEM_LIST_LIMIT = 200`、`ITEM_POLL_MS = 4000` 是实测上限，改动要同步 `verify-import.mjs` 的断言。
+- 上传失败重试依赖 `lastJobIdRef`（记住最近一次提交的作业），不再有作业详情可以定位；动 `startImport` / `retryEntry` 时别把这个 ref 删了。
+- 回归用 `scripts/verify-import.mjs`：它自己起 3139 端口 + 临时库，检查 1440 / 1180 / 390 三档的列宽、目录左边距、`jobUi = 0`、横向溢出，以及提炼分区的四步说明、auto_off 停因、2 个 auto_off 作业（含只有 `stopReason` 的旧作业）、「看逐条」条目与筛选、点「继续提炼」后库里 `auto_extract = 1`、底栏跳转。夹具在 `seedDatabase`，加场景改那里。
+
 ---
 
 ## 6. 协作分工
@@ -573,7 +842,10 @@ curl -s http://127.0.0.1:9381/v1/models
 ### 7.2 待验证 / 未完成
 
 - **outbox 失败重试未经真实环境验证**：`sync-service` 的 404 视为达成目标、失败退避只有假网关单测；真实 RAGFlow 下已验证迁移后 meta 回读与删除后文档消失，但未构造真实 500/断网来观察退避。
-- **worker 的启动条件容易误判**：`instrumentation` 只在同时配置 `RAGFLOW_BASE_URL` 与 `RAGFLOW_API_KEY` 且 `SYNC_WORKER_ENABLED` 不为 `false` 时挂定时器；因此「队列一直 pending」先查配置，而不是查 worker 逻辑。
+- **worker 的启动条件容易误判**：`instrumentation` 只在同时配置 `RAGFLOW_BASE_URL` 与 `RAGFLOW_API_KEY` 且 `SYNC_WORKER_ENABLED` 不为 `false` 时挂定时器；因此「队列一直 pending」先查配置，而不是查 worker 逻辑。批量导入的 `import-worker-runtime` 同理：没有 RAGFlow 配置或 `IMPORT_WORKER_ENABLED=false` 时不启动，作业会停在已上传阶段。
+- **批量导入只实测了三种格式**（2026-11-14）：`.md` / `.txt` / `.html` 已用真 RAGFlow + 真模型端到端验收（3 份草稿、3 条资产、9 次模型调用、作业完成）；PDF / DOC / DOCX / PPT / PPTX / XLS / XLSX / CSV / JSON / EML / 图片只过了格式白名单与单测，没有逐类实机样本。图片依赖 RAGFlow 侧 OCR 配置，失败只落单条 `failed`。
+- **批量导入的整单补提炼**（2026-11-15 起）：`autoExtract=false`、达到本批 / 每日预算、或模型未配置时，作业停在「部分完成」、条目落「未提炼」，可以用 `POST /api/import/jobs/{id}/extract`（界面「提炼这批」）整单放回队列（ADR-040）。**仍未验证**的是每日上限与「未绑定大模型」两条停因在真实模型环境跑到耗尽——只用单测 + 关闭自动提炼的真实链路覆盖过；100 文件上限与「连续 5 条失败熔断」仍只有单测覆盖。
+- **导入 worker 是单进程假设**：同一进程内串行推进，多实例部署会各自认领条目；阶段 CAS 只保证「同一步重复执行不重复计费」，严格互斥要分布式锁（当前部署形态是单实例）。
 - **图谱同步是手动的**：没有定时同步，也没有对象变更后自动入图；单轮最多 50 个对象。长期运行需要补自动同步与失败重试。
 - **图谱抽取质量未评估**：7B 模型会把「#」等符号当实体、关系描述偶有格式告警；换更强模型后需在真实语料上复评，当前图谱不作为质量基线。
 - **CPU 很慢**：118 字文档抽取约 3.8 分钟、`mix` 问答约 94 秒；长文档的等待时间未测，生产使用需评估 GPU 或云模型。
@@ -630,6 +902,9 @@ npm run start      # 生产启动（需先 build）
 npm run typecheck  # tsc --noEmit
 npm run lint       # eslint .
 npm test           # vitest run
+node node_modules/vitest/vitest.mjs run --maxWorkers=2   # 本机门禁用法（默认 worker 池会 OOM）
+IMPORT_LIVE=1 node node_modules/vitest/vitest.mjs run --maxWorkers=2 tests/server/import-live.test.ts   # 批量导入真机链路（真 RAGFlow + 真模型，默认跳过）
+node scripts/verify-import.mjs   # /import 页面验收（3139 + 临时库 + 当前 .next）
 ```
 
 LightRAG 链路（embedding + lightrag-server）在本机 Windows 上启动：

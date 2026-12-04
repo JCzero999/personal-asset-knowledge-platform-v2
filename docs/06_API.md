@@ -1,8 +1,8 @@
 # HTTP API 参考
 
 > **适用对象**：调用本服务接口的前端 / 脚本开发者，以及需要核对接口契约的后端开发者。
-> **文档范围**：只记录 `src/app/api/` 下**当前已实现**的路由。未实现的能力统一列在第 12 节，避免把规划当成契约。
-> **核对依据**（2026-11-13）：`src/app/api/**/route.ts`、`src/server/http/respond.ts`、`src/server/http/guard.ts`、`src/server/authz.ts`、`src/server/services/{object,content,sync,parse,search,graph,vocabulary,user,audit}-service.ts`、`src/server/sync-worker-runtime.ts`、`src/server/adapters/ragflow/client.ts`、`src/server/adapters/lightrag/client.ts`、`src/server/session.ts`、`src/domain/{errors,objects,workflow,content-ref}.ts`、`src/server/repositories/{sqlite-object-repository,sqlite-content-store}.ts`。代码与本文不一致时以代码为准，并回头修本文。
+> **文档范围**：只记录 `src/app/api/` 下**当前已实现**的路由。未实现的能力统一列在第 13 节，避免把规划当成契约。
+> **核对依据**（2026-11-14）：`src/app/api/**/route.ts`、`src/server/http/respond.ts`、`src/server/http/guard.ts`、`src/server/authz.ts`、`src/server/services/{object,content,sync,parse,search,graph,vocabulary,user,audit,import}-service.ts`、`src/server/services/{import-ai,import-markdown}.ts`、`src/server/sync-worker-runtime.ts`、`src/server/import-worker-runtime.ts`、`src/server/adapters/ragflow/client.ts`、`src/server/adapters/lightrag/client.ts`、`src/server/session.ts`、`src/domain/{errors,objects,workflow,content-ref,import}.ts`、`src/lib/import-formats.ts`、`src/server/repositories/{sqlite-object-repository,sqlite-content-store}.ts`。代码与本文不一致时以代码为准，并回头修本文。
 
 ---
 
@@ -88,6 +88,8 @@
 ### 1.5 请求体校验通则
 
 - JSON 请求体必须是**对象**；`null`、数组、字符串等返回 400「请求体必须是 JSON 对象」。
+- 请求体不是合法 JSON 文本 → 400「请求体不是合法 JSON」。
+- **空请求体**：可选请求体的接口（「点一下按钮」类，如 12.8 / 12.10）按 `{}` 处理；必填请求体的接口按「不是合法 JSON」返回 400。
 - 字符串字段会先 `trim()`；必填字段 trim 后为空 → 400。
 - `tags` 必须是字符串数组；元素逐个 trim，空串被丢弃，去重后最多 10 项，单项最长 20 字。
 - 枚举字段只接受下文列出的取值，其他值 → 400「取值非法」，不做静默回退。
@@ -275,6 +277,16 @@
 | GET | `/api/search` | 内容检索（词法 + 语义混合召回，`mode` 可切单层） | 200 |
 | POST | `/api/sync/run` | 手动触发一轮 outbox 投递（需 `content:sync`，403 否则） | 200 |
 | POST | `/api/parse/run` | 手动推进一轮解析状态轮询（需 `content:parse`，403 否则） | 200 |
+| GET | `/api/import/jobs` | 列出当前账号最近的导入作业（≤50 条） | 200 |
+| POST | `/api/import/jobs` | 建一个批量导入作业（`{ name?, autoExtract? }`） | 201 |
+| GET | `/api/import/jobs/{id}` | 作业详情 + 逐条进度 | 200 |
+| POST | `/api/import/jobs/{id}/items` | 逐份上传文件（multipart，字段 `file`） | 201 |
+| POST | `/api/import/jobs/{id}/cancel` | 取消作业（保留已建草稿与资产） | 200 |
+| POST | `/api/import/items/{id}/retry` | 单条从失败前的阶段重试 | 200 |
+| POST | `/api/import/jobs/{id}/extract` | 「提炼这批」：把未提炼条目放回队列（只入队） | 200 |
+| POST | `/api/import/extract` | 「一键提炼」：多个作业的未提炼条目一次入队（缺省＝本人全部） | 200 |
+| GET | `/api/settings/import` | 导入提炼预算：本批 / 每日上限与今日已用（需 `settings:read`） | 200 |
+| PUT | `/api/settings/import` | 保存导入提炼预算（需 `settings:write`） | 200 |
 | GET | `/api/admin/users` | 后台账号列表（需 `user:read`） | 200 |
 | PATCH | `/api/admin/users/{id}` | 改角色 / 停用账号 / 改 `sub`（需 `user:write`，默认仅 `owner`） | 200 |
 | GET | `/api/admin/roles` | 角色 × 权限矩阵（需 `user:read`） | 200 |
@@ -304,11 +316,13 @@
 | GET | `/api/logto/sign-in-callback` | 登录回调（浏览器） | 307 |
 | GET | `/api/logto/sign-out` | 退出并清会话（浏览器） | 307 |
 
-合计 **47 条**「方法 × 路径」接口：**44 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **39 个导出 JSON 接口的 `route.ts` 文件**上。47 与 39 的差额来自 7 个挂了多个方法的文件（多出 8 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）。
+合计 **63 条**「方法 × 路径」接口：**60 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **53 个导出 JSON 接口的 `route.ts` 文件**上。63 与 53 的差额来自 9 个挂了多个方法的文件（多出 10 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）、`/api/settings/import`（GET + PUT）、`/api/import/jobs`（GET + POST）。
 
-另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 47 条能力数，也不在 39 个文件里。仓库里 `src/app/api` 下共 **41 个 `route.ts`**（39 + 这 2 个）。
+另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 63 条能力数，也不在 53 个文件里。仓库里 `src/app/api` 下共 **55 个 `route.ts`**（53 + 这 2 个）。
 
-> 上表行数本轮按代码逐条重新核对：此前写的「43 条」把 2 条 308 旧路径也算进了能力数，实际导出 47 个处理方法。以后以「表格行数 − 2 条 308 行 = 47」为准。
+> 2026-11-14 按代码逐条重核：上一版写的「47 条 / 39 个文件」比实际少 6 条，表格行数当时已含这 6 条但汇总数字没改。以后以「表格行数 − 2 条 308 行 = 能力数」与 `route.ts` 实际导出为准。
+>
+> 2026-11-15（ADR-041）：新增 `POST /api/import/extract`（12.10），62 → 63 条、52 → 53 个 JSON 文件、54 → 55 个 `route.ts`。该文件只有一个 POST 方法，不改变「9 个多方法文件」那条差额。
 
 权限：除 `/api/health` 与 `/api/logto/*` 外，每个接口都先过 `requirePermission()`，所需权限键写在各行说明里，矩阵见 7.4；`/api/graph/*` 在 LightRAG 不可用时返回 500。
 
@@ -2650,6 +2664,32 @@ curl -s -X POST $BASE/api/settings/llm/apply
 curl -s -X POST $BASE/api/graph/retry \
   -H "Content-Type: application/json" \
   -d '{"objectIds":["01M786QGYP6NXAPHPPW4GCHJCF"]}'
+
+# 27. 批量导入：建作业（autoExtract 省略即 true；返回 201）
+curl -s -X POST $BASE/api/import/jobs \
+  -H "Content-Type: application/json" \
+  -d '{"name":"十一月资料"}'
+
+# 28. 逐份上传（一次一个文件，字段名固定为 file）
+curl -s -X POST $BASE/api/import/jobs/<jobId>/items \
+  -F "file=@选题四象限法.md"
+
+# 29. 看进度与总结（items 逐条给 stage / error / assetsCreated）
+curl -s $BASE/api/import/jobs/<jobId>
+curl -s $BASE/api/import/jobs
+
+# 30. 单条重试 / 取消作业（取消不删已建草稿与资产）
+curl -s -X POST $BASE/api/import/items/<itemId>/retry
+curl -s -X POST $BASE/api/import/jobs/<jobId>/cancel
+
+# 31. 提炼这批（只入队；返回 { job, queued }，重复调用 409）
+curl -s -X POST $BASE/api/import/jobs/<jobId>/extract
+
+# 32. 看 / 调提炼预算（0 表示不限，其余 20–20000；越界 400 并指名 field）
+curl -s $BASE/api/settings/import
+curl -s -X PUT $BASE/api/settings/import \
+  -H "Content-Type: application/json" \
+  -d '{"batchLimit":800,"dailyLimit":2000}'
 ```
 
 `<id>` 替换为上一步返回的对象 `id`，`<refId>` 替换为内容引用列表里的 `id`，`<tagId>` 替换为 `GET /api/vocabulary` 返回的标签 `id`；示例里的 `revision` 需要按实际返回值调整。中文请写进 `.json` 文件再用 `--data-binary @x.json` 提交（例如 `{"label":"播客"}`），Windows 下不要把中文直接内联在 `-d` 里。词表写接口在 `AUTH_MODE=mock` 下直接放行（本地身份恒为管理员）。
@@ -2660,7 +2700,231 @@ curl -s -X POST $BASE/api/graph/retry \
 
 ---
 
-## 12. 尚未实现（不要按这些能力设计调用方）
+## 12. 批量导入（ADR-032）
+
+批量导入把「一堆杂格式文件」变成「外库作品草稿 + 可选的 AI 分类与自动提炼」。导入接口都要 `object:write`，只能看到 / 操作自己账号下的作业（跨账号一律 404）；提炼预算接口另需 `settings:read` / `settings:write`（见 12.9）。页面入口是 `/import`，ADR-041 起分「批量导入 / 批量提炼」两个分区（`/import?tab=import|extract`，缺省 `import`），两个分区共用同一套接口。
+
+阶段顺序就是进度真相：`uploaded → parsing → converting → classifying → ready → extracting → done`；任一步失败落 `failed`，内容重复落 `skipped`；自动提炼被停下（未开自动提炼 / 达到上限 / 未绑模型）的条目落终态 `pending_extract`（界面「未提炼」），只能被「提炼这批」放回 `ready`（界面「待提炼」）。两个中文说法不同：「待提炼」是在队列里等提炼的中间阶段，「未提炼」是已经停下来等人处理的终态。服务端每 5 秒跑一轮 `import-worker-runtime` 推进条目，只按数据库状态工作，进程重启自动续跑；`IMPORT_WORKER_ENABLED=false` 可整体关掉（`IMPORT_WORKER_INTERVAL_MS` 可调间隔，下限 5 秒）。
+
+每个文件落成一个草稿：`type=work`、`library=external`、`status=draft`、`origin=imported`、`source=imported`，并自动挂标签「批量导入」。`.md` / `.markdown` / `.txt` 直接作主内容（跳过 converting）；其余格式先以 `attachment` 交给 RAGFlow 解析，解析完成后把分块拼成 Markdown，再以 `primary` 挂回同一草稿。分类与标签来自词表，模型可以新建缺失词条，但要过置信度闸门（标签 0.7、分类 0.8），新建标签每次作业最多 5 个、分类最多 2 个。
+
+| 限制项 | 值 |
+|---|---|
+| 单作业文件数 | 100 |
+| 单文件大小 | 25 MB |
+| 允许扩展名 | `.pdf` `.doc` `.docx` `.ppt` `.pptx` `.xls` `.xlsx` `.txt` `.md` `.markdown` `.csv` `.json` `.html` `.htm` `.eml` `.png` `.jpg` `.jpeg` `.webp` |
+| 提炼调用上限（本批） | 默认 400 次（`import:extract:batch_limit`，见 12.9）；0 表示不限，可调 20–20000。分类调用不计入 |
+| 提炼调用上限（每日） | 默认 1200 次（`import:extract:daily_limit`，全部导入作业当天合计）；0 表示不限 |
+| 单条越界余量 | 预算在进入提炼前判定，最后一条最多越界 6 次调用（1 次提炼 + 至多 5 条候选各 1 次评分） |
+| 单条自动重试 | 2 次（不含首次） |
+| 连续失败熔断 | 同一作业连续 5 条失败即整单 `failed` |
+| 解析等待上限 | 30 分钟，超时判该条失败 |
+
+### 12.1 `POST /api/import/jobs`
+
+建作业。正文可省略；`name` 默认「批量导入 YYYY-MM-DD HH:mm」（服务端本机时间），最长 100 字；`autoExtract` 默认 `true`，设 `false` 就只做解析 → 转 Markdown → 分类，草稿落终态「未提炼」（`stage=pending_extract`），作业收尾为「部分完成」。建作业时顺带确保词表里有「批量导入」标签。
+
+`category`（可选，ADR-036）：把这个作业的大类钉死，名称或分类 code 都可以。命中现有分类就直接用；没有就按词表规则新建一个；分类已停用则拒绝。给了 `category` 之后，AI 只判断小类（标签），不再新建分类，也不会改大类。
+
+请求：
+
+```json
+{ "name": "十一月资料", "autoExtract": true, "category": "姜胡说知识库" }
+```
+
+响应 `201`：作业对象（字段见 12.5）。
+
+错误：`400 VALIDATION_FAILED` —— `name` 不是字符串或超过 100 字，`autoExtract` 不是布尔值，`category` 不是字符串 / 超过 12 字 / 名称为空，或该分类已停用。
+
+### 12.2 `POST /api/import/jobs/{id}/items`
+
+逐份上传，`multipart/form-data`，文件字段名固定为 `file`。刻意一次一个文件：`formData()` 会把整包读进内存，100 × 20 MB 不可接受；逐份还能量出单文件进度与重复。
+
+响应 `201`：
+
+```json
+{
+  "item": { "id": "…", "stage": "uploaded", "filename": "选题四象限法.md", "objectId": "…" },
+  "duplicate": false,
+  "duplicateOf": null
+}
+```
+
+命中重复（同一作业内重复，或本账号其它对象已有相同内容）不报错：插入一条 `stage=skipped` 的条目，返回 `duplicate: true` 与 `duplicateOf: { objectId, filename, title }`，不再消耗解析与模型额度。上传 RAGFlow 失败时请求仍是 `201`，但该条目为 `failed` 并写 `error`，不让整个请求无痕失败。
+
+错误：`400`（缺 `file`、文件名为空、文件为空、扩展名不在白名单、超过 25 MB、已满 100 个）、`404`（作业不存在或不属于你）、`409 CONFLICT`（作业已 `done` / `partial` / `failed` / `cancelled`，文案「作业已结束，不能再上传文件」）。
+
+### 12.3 `GET /api/import/jobs`
+
+返回 `{ "jobs": [作业对象…] }`：当前账号最近 50 条，按创建时间倒序。
+
+### 12.4 `GET /api/import/jobs/{id}`
+
+返回 `{ "job": {…}, "items": [条目对象…] }`，条目按上传顺序。跨账号 404。
+
+### 12.5 作业与条目字段
+
+作业对象：
+
+| 字段 | 说明 |
+|---|---|
+| `id` / `name` | 作业标识与名称 |
+| `status` | `queued` / `running` / `done` / `partial` / `failed` / `cancelled`（`paused` 只在数据模型里预留，worker 不会写入）。`partial`（「部分完成」）是收尾态：没有进行中的条目、但还有未提炼的草稿，只能「提炼这批」继续 |
+| `autoExtract` | 是否自动提炼 |
+| `categoryCode` | 作业钉死的大类 code；`null` 表示交给 AI 判断（ADR-036） |
+| `total` / `done` / `failed` / `skipped` / `pendingExtract` | 进度计数；`pendingExtract` 是停在「未提炼」的条目数。四个计数由条目派生，恒有 `done + failed + skipped + pendingExtract = total` |
+| `modelCalls` | 已用模型调用累计数（分类 + 提炼 + 评分；分类计入这里，但不计入提炼预算） |
+| `modelCallLimit` | **本批提炼上限**（取设置项 `batch_limit`，默认 400；字段名沿用旧名，语义自 ADR-040 起改为「本批」） |
+| `extractCallsUsed` | 本批已用的提炼调用数 = `extract_calls − extract_budget_base` |
+| `extractBatch` | 最近一次入队的**批次进度**：`{ total, done, failed, remaining, startedAt }`；从未入队（或这一批一条都没放回）时为 `null`。口径见下方说明 |
+| `summary.newTags` | 本次新建的标签 |
+| `summary.newCategories` | 本次新建的分类 `[{ code, label }]`，`code` 可直接链到词表页 |
+| `summary.modelCalls` / `summary.assetsCreated` | 与 `modelCalls`、条目 `assetsCreated` 之和一致 |
+| `summary.stopReason` | 非空表示这一批自动提炼没跑完：未开自动提炼 / 达到本批上限 / 今日额度用完 / 未绑定大模型；此时对应草稿的 `stage` 是 `pending_extract` |
+| `error` | 整单失败原因（例如连续 5 条失败） |
+| `createdAt` / `updatedAt` | ISO 时间 |
+
+条目对象：`id`、`jobId`、`filename`、`sizeBytes`、`mime`、`contentHash`、`objectId`（对应草稿，重复文件为被命中的对象）、`stage`（`uploaded` / `parsing` / `converting` / `classifying` / `ready` / `extracting` / `done` / `pending_extract` / `failed` / `skipped`；`pending_extract` 是终态，只能被 12.8 / 12.10 放回 `ready`）、`attempts`、`error`（`pending_extract` 时是停止原因文案）、`aiCategory`（分类名称；作业钉了大类时恒为该大类名，模型没给出分类时为 `null`）、`aiTags`、`aiConfidence`、`assetsCreated`、`createdAt`、`updatedAt`。
+
+**`extractBatch` 的口径**（迁移 `drizzle/0017_import_extract_batch.sql`）：
+
+- `total` 是**这一批真的被放回队列**的条目数，不是作业总条目数——额度半路停下时，停下后归位的条目仍算在本批里，落进 `remaining`。`done` / `failed` 是这批条目当前的阶段；`remaining = max(0, total − done − failed)`。
+- 批次归属只看条目上的 `import_items.extract_batch_at`：入队时与 `import_jobs.extract_started_at` 写成同一个时间戳，`startedAt` 就是它。**不用 `updated_at` 推导**——重试、租约归位都会改写它，按时间窗算会把上一批或后来重试的条目混进来。
+- 百分比不在接口里算：`remaining` 每天推进都会变，界面按 `(done + failed) / total` 显示进度，所以「完成 + 失败」满格即这批结束（失败的不重试就永远不算完成）。
+- 0017 的回填只照顾迁移瞬间 `status = 'running'` 且本批窗口内更新过条目的作业；其余历史批次没有可信基线，`extract_batch_at` 保持 `NULL`，接口如实返回 `extractBatch: null`，不臆造数字。旧作业要看到进度，重新点一次 12.8 / 12.10 即可。
+- 索引 `import_items_batch_idx (job_id, extract_batch_at)` 支撑上面两个查询（按作业 + 批次读条目）。
+
+### 12.6 `POST /api/import/jobs/{id}/cancel`
+
+只停止后续推进，**不删除**已建草稿与已提炼资产（ADR-032 第 10 条）。已取消的作业再取消是幂等的；对 `done` / `partial` / `failed` 作业取消返回 `409 CONFLICT`（「作业已结束，不能取消」——`partial` 已收尾，此时只能「提炼这批」，见 12.8）。响应为作业对象。
+
+### 12.7 `POST /api/import/items/{id}/retry`
+
+单条从失败前的阶段继续（`resumeStage`），不清空已完成步骤，`attempts` 归零，并把所属作业拉回 `running`。响应为条目对象。
+
+错误：`404`（条目不存在或不属于你）、`409 CONFLICT`（作业已取消 / 该条已完成 / 重复已跳过 / 仍在处理中 / 没有可重试的内容 / **该条停在未提炼**——文案「该条停在未提炼，请用「提炼这批」或打开草稿单独提炼」）。
+
+### 12.8 `POST /api/import/jobs/{id}/extract`
+
+「提炼这批」：把停在「未提炼」的草稿放回队列。接口**只做 CAS 入队**，不跑长任务；执行仍由同一个 worker、同一套租约推进，状态机只有一条路径：`pending_extract → ready → extracting → done | failed`。无请求体。
+
+响应 `200`：
+
+```json
+{ "job": { "id": "…", "status": "running", "pendingExtract": 3, "extractCallsUsed": 0 }, "queued": 3 }
+```
+
+`queued` 是本次放回队列的条目数（含该作业遗留的 `ready`）。
+
+判定顺序（一个事务，先读后 CAS）：
+
+1. 作业不存在或不属于你 → `404`；
+2. `cancelled` → `409`「作业已取消，不能提炼」；`queued` / `running` → `409`「作业正在推进，不能重复提炼」；
+3. `done` 且没有未提炼条目 → `200 { "queued": 0 }`，不改状态；
+4. CAS：`status IN ('partial','failed') → 'running'`，同时把批次基线重置为当前 `extract_calls`、写 `extract_started_at`、清空上一轮 `stopReason`；`changes = 0` → `409`「作业没有待提炼的草稿，或状态已变化，请刷新后重试」；
+5. 把该作业 `stage IN ('pending_extract','ready')` 且未被租用的条目改回 `ready`，`attempts` 归零。
+
+幂等与并发：效果幂等（重复点击不会二次入队，也不会二次重置预算基线），但**响应不幂等**——第二次调用返回 `409`。客户端在请求飞行期间必须禁用按钮，服务端 CAS 兜底；实测对同一作业并发两次只会有一次 `200 { "queued": 3 }`，另一次 `409`。
+
+日志：入队成功打一行 `[import] batch start job=<id> queued=<N> base=<批次基线>`；每次因预算 / 模型 / 开关停下打一行 `[import] batch stop job=<id> reason=<per_batch|daily|no_model|auto_off> used=<u>/<l> pending=<n>`。
+
+这一批的进度不在响应里，随后续轮询 `GET /api/import/jobs` 或 `GET /api/import/jobs/{id}` 读作业对象的 `extractBatch`（见 12.5）。要一次提炼多个作业，用 12.10。
+
+### 12.9 导入提炼预算：`GET` / `PUT /api/settings/import`
+
+导入提炼预算（ADR-040），仅管理员。两个上限**只约束提炼**：分类调用不计入。
+
+`GET`（需 `settings:read`）响应：
+
+```json
+{
+  "batchLimit": 400,
+  "dailyLimit": 1200,
+  "dailyUsed": 0,
+  "dailyDate": "2026-11-15",
+  "source": "default"
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `batchLimit` | 一次「提炼这批」最多消耗的提炼调用数；作业运行期那一次自动提炼算第 0 批，同样受它约束。`0` 表示不限 |
+| `dailyLimit` | 全部导入作业当天累计的提炼调用数；`0` 表示不限 |
+| `dailyUsed` / `dailyDate` | 当天已用与对应的本地日期（`YYYY-MM-DD`） |
+| `source` | `saved` 表示两个上限都保存过；否则 `default`（任一缺失或非法时回退默认值，前端文案「含默认值」与此一致；不回退到逐字段来源） |
+
+`PUT`（需 `settings:write`）请求体只写想改的字段，至少给一项：
+
+```json
+{ "batchLimit": 800, "dailyLimit": 2000 }
+```
+
+合法值是整数 `0`（不限）或 `20–20000`。非整数、越界、两项都没给 → `400 VALIDATION_FAILED`，`details.field` 指名 `batchLimit` / `dailyLimit`，不静默纠正。上限在每次进入提炼前读取，所以保存后**下一次判定**就用新值（正在跑的批次也会受影响），已经跑完的批次不变；响应与 `GET` 同形。
+
+保存写一条审计：动作 `settings.import.update`（`targetType: settings`、`targetId: import:extract`，`detail` 只含本次改动的字段）。
+
+> 逐份继续提炼仍走草稿侧 `POST /api/objects/{id}/extract`（见 4.13），本接口是「整单继续提炼」的入口（取代 ADR-032 第 7 条「没有整单续跑接口」的口径）。
+
+### 12.10 `POST /api/import/extract`（一键提炼全部）
+
+把**多个作业**里停在「未提炼」的草稿一次放回队列（ADR-041）。与 12.8 的差别只有两点：目标可以是多个作业；**单个作业被拒不影响其余作业**。入队逻辑完全复用 `queueExtractBatch`——同一个事务、同一套 CAS、同一条 `pending_extract → ready → extracting → done | failed` 状态机，本接口不重写入队规则，仍然只入队、不跑长任务。
+
+**请求体可省略**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `jobIds` | string[] | 否 | 要入队的作业 id。省略或 `null` → 本人**全部**「状态为 `partial` / `failed` 且未提炼数 > 0」的作业，按建作业时间正序；显式 `[]` → 一个都不选，返回全零结果 |
+
+`jobIds` 元素必须是字符串：去首尾空白、丢弃空串、按出现顺序去重后最多 **100** 个。元素不是字符串、或去重后超过 100 个 → `400 VALIDATION_FAILED`（`details.field = "jobIds"`，超限时另带 `details.max = 100`）；请求体不是合法 JSON → `400`「请求体不是合法 JSON」；是合法 JSON 但不是对象（数组、字符串、数字、`null`）→ `400`「请求体必须是 JSON 对象」。空请求体按 `{}` 处理，等同「本人全部」（通则见 1.5）。
+
+```json
+{ "jobIds": ["01JBDEMO000000000000000001", "01JBDEMO000000000000000002"] }
+```
+
+**响应** `200`：
+
+```json
+{
+  "queued": 587,
+  "jobs": [
+    { "id": "01JBDEMO000000000000000001", "queued": 402 },
+    { "id": "01JBDEMO000000000000000002", "queued": 185 }
+  ],
+  "blocked": [
+    { "id": "01JBDEMO000000000000000003", "reason": "作业正在推进，不能重复提炼" }
+  ],
+  "skipped": 1
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `queued` | 所有作业合计放回队列的条目数（含各作业遗留的 `ready`） |
+| `jobs` | 真正入队了的作业与各自的条数；`queued` 为 0 的作业不出现在这里 |
+| `blocked` | 被拒的作业与原因，逐条给界面展示；不影响其余作业 |
+| `skipped` | 传了（或命中缺省集合）但这次没有可入队条目的作业数（含 `done` 作业），这些作业一个字段都不改 |
+
+`blocked[].reason` 的取值：
+
+| 文案 | 何时 |
+|---|---|
+| `不存在或无权访问` | 作业不存在，或属于别的账号（逐单的 404 不进 HTTP 状态，统一记成这句） |
+| `作业已取消，不能提炼` | 作业 `cancelled` |
+| `作业正在推进，不能重复提炼` | 作业 `queued` / `running`，含并发的另一次点击已抢先入队 |
+| `作业没有待提炼的草稿` | 单作业 CAS 时状态已变化（并发抢占等），该单拿到的 409 归到这句 |
+| `入队失败，请稍后重试` | 服务端意外异常（另打一行 `console.error`） |
+
+**部分成功语义**：逐单 `requireJobRow` + `queueExtractBatch`，每单单独 try/catch。8 个作业里 1 个正在跑、1 个已取消，其余 6 个照常入队，整次请求仍是 `200`。调用方**不要把 `blocked` 当请求失败**，也不要因为 `blocked` 非空就整体重试——重试只会让已入队的作业再撞一次「作业正在推进」。
+
+**缺省集合的边界**：只有 `status IN ('partial','failed')` 且作业计数 `pendingExtract > 0` 的作业会被选中，`queued` / `running` / `done` / `cancelled` 不在缺省集合内。显式 `jobIds` 有 100 个的硬上限，缺省集合本身不截断——想一次覆盖全部就省略 `jobIds`；非要逐个指定时按 `GET /api/import/jobs`（≤50 条）分批传。
+
+日志：`[import] bulk extract jobs=<候选数> queued=<合计条数> blocked=<被拒数>`。
+
+> 12.8 的单作业入口不废弃：它回整份作业对象，适合「就这一单」；一键提炼只回汇总，进度看 12.5 的 `extractBatch`。
+
+---
+
+## 13. 尚未实现（不要按这些能力设计调用方）
 
 以下能力**当前代码中不存在**，本文不作契约承诺：
 
@@ -2678,12 +2942,14 @@ curl -s -X POST $BASE/api/graph/retry \
 | OpenAPI / Swagger 描述文件 | 未实现。本文是唯一接口说明 |
 | 词表界面之外的维护方式 | 管理页已实现（`/admin/vocabulary/categories`、`/admin/vocabulary/tags`），界面以外没有批量导入 / 导出词表、没有分类或标签的回收站，删除即不可撤销 |
 | 同步投递与解析轮询的失败路径实测 | 失败重试 / 退避 / 解析失败回写目前只有假网关单测覆盖；真实 RAGFlow 上验证的是成功路径（上传 → 解析完成 → 检索 → 下载 → 归档后检索为 0） |
+| 导入的其它格式实测 | 部分实现。`.md` / `.txt` / `.html` 已用真 RAGFlow + 真模型端到端验收；PDF / DOC / DOCX / PPT / PPTX / XLS / XLSX / CSV / JSON / EML / 图片只过了格式白名单与单测，没有逐类实机样本。图片依赖 RAGFlow 侧 OCR 配置，失败只落单条 `failed`，不影响同批 |
+| 提炼预算的真实模型停机 | 部分验证。每日上限触发与「未绑定大模型」两条停因只在单测 + 关闭自动提炼的真实链路上覆盖过，没有在真实模型环境跑到耗尽；真实模型环境下只验到「作业回到 `partial`、`stopReason` 写明停因」这一层 |
 
 > 检索的相似度由 RAGFlow 的 embedding 模型决定，换模型或换解析器后同样的查询会得到不同的分数与排序。阈值 0.2 只是默认值，不是质量承诺。
 
 ---
 
-## 13. 变更记录
+## 14. 变更记录
 
 | 日期 | 变更 |
 |------|------|
@@ -2699,3 +2965,6 @@ curl -s -X POST $BASE/api/graph/retry \
 | 2026-11-13（文档补全：形态与管理员接口） | 补入 4 条管理员接口并新增 7.4–7.8：`GET /api/admin/users`（`user:read`）、`PATCH /api/admin/users/{id}`（`user:write`，改 `sub` 另需 `role:write`；最后一个 active owner 被移除 / 停用时 422 `CONSTRAINT_VIOLATION` + `details.reason = "LAST_OWNER"`）、`GET /api/admin/roles`（`user:read`，角色 × 权限矩阵 + 权限目录只读）、`GET /api/admin/audit`（`audit:read`，游标分页，`detail` 是 JSON 字符串）。**`/api/vocabulary/formats*` 按代码核实为 ADR-023 的 308 跳转壳，不是独立词表接口**，故未按「POST /api/vocabulary/formats」另立端点，改为 6.9 说明跳转行为。端点数核实：`src/app/api/**/route.ts` 共 **31 个文件 / 31 条路径**，按本文既有的「方法 × 路径」口径展开为 **36 条**（33 业务 / 系统 + 3 Logto；此前记 32 条漏了这 4 条管理员接口，差额来自 4 个多方法文件），另有 2 条 308 旧路径单列不计。按 ADR-019 现状同步更正 §1.3 权限判定（`ADMIN_SUBS` 只剩引导作用）、§1.4 错误码（补 `QUERY_SYNTAX` / `TAG_NOT_FOUND` / `CATEGORY_EXISTS` / `CATEGORY_ARCHIVED` / `AUDIT_FAILED`，`FORBIDDEN` 改为缺权限）、§7.1 响应加 `authMode`、§7.2 / §7.3 权限表述、§11「多用户权限」现状。另按代码更正对象结构口径：`categories` / `primaryCategory` 已删除（传入即 400），`tags` 里的未知标签改为 400 `TAG_NOT_FOUND`（不再隐式创建，ADR-023），§4.1 `category` 筛选改为 code 精确匹配，§10 示例补建标签步骤。§8.2 未改动 |
 | 2026-11-13（ADR-025 / ADR-026） | 新增第 8 节「大模型配置」四条接口（GET / PUT / POST test / POST apply，需 settings:read / settings:write，权限总数 13 → 15）、`GET /api/objects/{id}/content/{refId}` 的 `?inline=1` 与内容预览弹窗，以及第 9.5 节 `POST /api/graph/retry`（需 content:sync）… 端点总数 36 → 43 条（按实际表格行核对，原文档口径少算 2 条，一并更正），route.ts 文件 31 → 35 个 |
 | 2026-11-14（ADR-029：规格 v2.0 资产生命周期） | 新增 5 条对象接口并新增 4.13–4.17：`POST /api/objects/{id}/extract`（201，`{assets}`；409 `EXTRACT_DUPLICATE` / `CONFLICT`、422 `NO_CONTENT`）、`/practice`（200，`{work, asset}`；`metrics` 与 `expectedRevision` 可选）、`/score`（200，`{asset}`；六维 20/25/20/15/10/10，服务端算总分，≥75 / 60–74 / <60 三档）、`/review`（200，`{asset}`；`decision: approve\|reject`，只接受 `needs_review`）、`/value-assess`（200，`{asset}`；只对内库资产，模型失败直接 500）。`GET /api/objects` 新增 `aiStatus` / `valueLevel` 筛选；§2 对象结构补 14 个新字段（作品侧 `publishedAt` / `practicedAt` / `practiceMetrics` / `settledAssetId`，资产侧 `sourceType` / `aiStatus` / `aiScore` / `aiScoreDetail` / `valueLevel` / `valueScores` / `valueAssessedAt` / `useCount` / `lastUsedAt` / `originWorkId`）并给出内库资产示例。按 ADR-029 更正旧口径：§4.2 作品只能建在外库（409 `WORK_MUST_BE_EXTERNAL`）、新建内库资产当场评估；§4.6 `to = practiced` 改走实践结算、错误码 `EXTERNAL_LIBRARY_PRACTICED` → `WORK_MUST_BE_EXTERNAL`；§4.7 跨库迁移只剩内→外，外库资产进内库 → 409 `LIBRARY_ENTRY_DENIED`；§1.4 错误码表补 `WORK_MUST_BE_EXTERNAL` / `LIBRARY_ENTRY_DENIED` / `EXTRACT_DUPLICATE` / `NO_CONTENT`，删掉已不存在的 `EXTERNAL_LIBRARY_PRACTICED`。补入 9.7 `GET /api/graph/entity/documents`（Phase 6H 实现、此前漏记）。端点总数按实际导出方法重核为 **47 条**（44 业务 / 系统 + 3 Logto），39 个导出接口的 route.ts + 2 个 308 跳转文件，共 41 个；此前「43 条」含 2 条 308 旧路径 |
+| 2026-11-14（ADR-032：批量导入） | 新增第 12 节「批量导入」6 条接口：`GET /api/import/jobs`（≤50 条）、`POST /api/import/jobs`（201，`{ name?, autoExtract? }`）、`GET /api/import/jobs/{id}`（作业 + 条目）、`POST /api/import/jobs/{id}/items`（multipart 逐份上传，命中重复返回 201 + `skipped` 条目）、`POST /api/import/jobs/{id}/cancel`（保留草稿与资产）、`POST /api/import/items/{id}/retry`；均需 `object:write`，跨账号 404。补入阶段机、格式白名单、100 文件 / 25 MB / 200 次模型调用 / 连续 5 条熔断等限制、作业与条目字段，以及「没有整单继续提炼接口」与「其它格式未逐类实机验收」两条未实现说明。同时按代码逐条重核端点总数：此前「47 条 / 39 个文件」少算 6 条（表格行数当时已含），本轮更正为 **59 条**（56 业务 / 系统 + 3 Logto，50 个 JSON route.ts + 2 个 308 文件 = 52）。第 11 节补 27–30 号 curl 示例；原「尚未实现」「变更记录」顺延为第 13、14 节 |
+| 2026-11-15（ADR-040：导入未提炼与提炼预算） | 新增第 12.8 / 12.9 两节、3 条方法 × 路径接口：`POST /api/import/jobs/{id}/extract`（「提炼这批」，`object:write` + owner，只入队，200 `{ job, queued }`；`cancelled` / 正在推进 / CAS 失败均 409）、`GET` 与 `PUT /api/settings/import`（`settings:read` / `settings:write`，`{ batchLimit, dailyLimit, dailyUsed, dailyDate, source }`，合法值 0 或 20–20000，越界 400 + `details.field`，审计动作 `settings.import.update`）。条目阶段加终态 `pending_extract`（「未提炼」，只能被「提炼这批」放回 `ready`）、作业状态加 `partial`（「部分完成」）；作业视图加 `pendingExtract` / `extractCallsUsed`，`modelCallLimit` 语义改为「本批提炼上限」（默认 400，取设置项），新增每日上限 1200；上传 / 取消闸门与单条重试（409）同步补 `partial` / `pending_extract`。第 13 节删掉「没有整单继续提炼接口」，改为提炼预算的真实模型停机验证边界。端点总数 59 → **62 条**（59 业务 / 系统 + 3 Logto），52 个 JSON `route.ts`（多方法文件 8 → 9 个，多出 9 → 10 条），`src/app/api` 下共 54 个 `route.ts`；第 11 节补 31–32 号 curl 示例 |
+| 2026-11-15（ADR-041：一键提炼与批次进度） | 新增 12.10 `POST /api/import/extract`（1 条方法 × 路径）：body 可省略，`{ jobIds?: string[] }`，缺省＝本人全部「`partial` / `failed` 且有未提炼」的作业，显式 `[]` 表示一个都不选；去空去重后 ≤100 个，形状或数量不合法 → 400 + `details.field = "jobIds"`；响应 `{ queued, jobs:[{id,queued}], blocked:[{id,reason}], skipped }`，**单个作业被拒（404 / 已取消 / 正在推进 / CAS 失败）只进 `blocked`，整次仍是 200**，与 12.8 的单作业 409 语义不同。作业字段新增 `extractBatch`（`{ total, done, failed, remaining, startedAt }`，按 `import_items.extract_batch_at` 归属批次，历史批次为 `null`），对应迁移 `drizzle/0017_import_extract_batch.sql`（加列 + `(job_id, extract_batch_at)` 索引，只回填迁移时在跑的作业）。12.8 补一句「进度看作业对象的 `extractBatch`」。端点总数 62 → **63 条**（60 业务 / 系统 + 3 Logto），53 个 JSON `route.ts`，`src/app/api` 下共 55 个 `route.ts` |
