@@ -6,6 +6,7 @@ import type { PermissionKey } from "../authz";
  * 成功响应是 `{ tool, data }`，`data` 与所映射的现有接口成功体相同。
  * 失败仍是 `{ error: { code, message, details? } }`，不另包一层。
  * 本目录没有写操作。评分、实践结算、上传、同步、图谱写入都不在这里。
+ * `get_lifecycle_status` 只读本人的评分队列，不重排、不打分。
  */
 
 export const agentToolNames = [
@@ -17,6 +18,7 @@ export const agentToolNames = [
   "list_graph_labels",
   "list_graph_documents",
   "get_knowledge_pack",
+  "get_lifecycle_status",
 ] as const;
 
 export type AgentToolName = (typeof agentToolNames)[number];
@@ -81,6 +83,12 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolSpec[] = [
     mapsTo: "GET /api/export/knowledge-pack",
     summary: "只读导出当前用户的高价值内库知识包。不写库、不计费。",
   },
+  {
+    name: "get_lifecycle_status",
+    permission: "object:read",
+    mapsTo: "lifecycle_jobs（只读，按会话 sub；没有单独的人机 HTTP）",
+    summary: "查看当前用户的评分队列是否还在跑，或已因失败停住。不重排、不打分。",
+  },
 ];
 
 const permissionByTool: Record<AgentToolName, PermissionKey> = {
@@ -92,6 +100,7 @@ const permissionByTool: Record<AgentToolName, PermissionKey> = {
   list_graph_labels: "object:read",
   list_graph_documents: "object:read",
   get_knowledge_pack: "object:export",
+  get_lifecycle_status: "object:read",
 };
 
 export function permissionForAgentTool(tool: AgentToolName): PermissionKey {

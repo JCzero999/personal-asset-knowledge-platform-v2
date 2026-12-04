@@ -25,13 +25,13 @@ export const assetManifest = {
     "api/lifecycle/score/route.ts",
     "api/export/knowledge-pack/route.ts",
   ],
-  tools: ["get_asset", "list_assets", "get_knowledge_pack"],
+  tools: ["get_asset", "list_assets", "get_knowledge_pack", "get_lifecycle_status"],
   skills: [
     {
       id: "asset.read",
-      summary: "读取当前用户的资产，或导出只读知识包。",
-      applies: "要看一条资产、列出资产，或拿走高价值内库包。",
-      avoids: "不改六维权重、75/60 分档、实践结算或知识包写出规则。",
+      summary: "读取当前用户的资产，导出只读知识包，或查看评分队列是否停住。",
+      applies: "要看一条资产、列出资产、拿走高价值内库包，或确认评分失败后有没有停住。",
+      avoids: "不改六维权重、75/60 分档、实践结算或知识包写出规则。不从这里重排或打分。",
     },
   ],
 } satisfies ModuleManifest;

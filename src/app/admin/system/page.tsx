@@ -12,8 +12,10 @@ import {
   parseUsageReviewHour,
   reviewTriggerLabel,
 } from "@/server/services/usage-review-schedule";
+import { readLifecycleQueueStatus } from "@/server/services/lifecycle-service";
 import { readUsageReviewLastRun } from "@/server/services/usage-review-state";
 import { listVocabulary } from "@/server/services/vocabulary-service";
+import type { LifecycleQueueStatus } from "@/lib/lifecycle-score";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +42,13 @@ export default async function AdminSystemPage() {
     usageReviewLastRun = null;
   }
   const usageReviewHour = parseUsageReviewHour(process.env.USAGE_REVIEW_HOUR);
+
+  let lifecycleQueue: LifecycleQueueStatus | null = null;
+  try {
+    lifecycleQueue = readLifecycleQueueStatus(getDb(), session.sub);
+  } catch {
+    lifecycleQueue = null;
+  }
 
   return (
     <AdminPageShell
@@ -128,6 +137,13 @@ export default async function AdminSystemPage() {
               <dt>解析失败</dt>
               <dd>{formatter.format(overview.content.parseFailed)}</dd>
             </div>
+            <div>
+              <dt>评分任务</dt>
+              <dd>
+                待处理 {overview.lifecycle.pending} · 进行中 {overview.lifecycle.running} ·
+                完成 {overview.lifecycle.done} · 失败 {overview.lifecycle.failed}
+              </dd>
+            </div>
           </dl>
         </section>
       </div>
@@ -143,6 +159,7 @@ export default async function AdminSystemPage() {
         variant="panel"
         canScore={hasPermission(session, "object:write")}
         canExport={hasPermission(session, "object:export")}
+        queue={lifecycleQueue}
       />
 
       <section className="panel" id="admin-owners" aria-labelledby="admin-owners-heading">

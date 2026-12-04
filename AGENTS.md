@@ -25,8 +25,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
    - 轻量：只允许三行输出（目标 / 改动 / 验证），禁止完整角色流程。  
    - 标准/复杂：走 SAVSP 四角色防呆卡。
 
-2. **阶段 0 已完成，阶段 3 已落地**  
-   阶段 0 已于 2026-12-04 由用户确认。阶段 1、阶段 2、阶段 3 已落地。不要开始阶段 4（自动化 Worker 完善、双入口体验）。
+2. **阶段 0 已完成，阶段 4 已落地**  
+   阶段 0 已于 2026-12-04 由用户确认。阶段 1、阶段 2、阶段 3、阶段 4 已落地。不要开始阶段 5（清理残留、文档大收敛、最终验收打包）。
 
 3. **文档即状态**  
    状态变了才写。声称更新文档时必须指明「哪个文件、哪类条目」。无变化时明确说「本次无需更新文档」。
@@ -51,7 +51,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## 当前阶段特殊约束
 
 - 增强路径以根目录 `goal.md`、`plan.md` 与 `docs/03_DECISIONS.md` 的 **ADR-048** 为准。`docs/00_SCOPE.md`、`docs/drafts/01_PHASE1_DESIGN.md`、`docs/10_BACKLOG.md` 是既有阶段记录，不得覆盖这三份。
-- 阶段顺序以 `plan.md` 为准：阶段 1 见 ADR-049；阶段 2 的只读 agent-tools 见 ADR-050；阶段 3 的 core 与模块边界见 ADR-051。不要开始阶段 4。
+- 阶段顺序以 `plan.md` 为准：阶段 1 见 ADR-049；阶段 2 的只读 agent-tools 见 ADR-050；阶段 3 的 core 与模块边界见 ADR-051；阶段 4 的评分失败可见与 `get_lifecycle_status` 见 ADR-052。不要开始阶段 5。
 - 原有已验证功能的回归条目在 `docs/REGRESSION_CHECKLIST.md`。每阶段结束后执行相关项。
 - 不做 Kiri 或其他容器运行时替换。
 - 任何与原有行为不一致的改动，必须先升维报告并获得用户确认。

@@ -4,7 +4,7 @@ import path from "node:path";
 import { eq, desc } from "drizzle-orm";
 
 import type { AppDatabase } from "@/server/db/client";
-import { contentRefs, objects, syncJobs } from "@/server/db/schema";
+import { contentRefs, lifecycleJobs, objects, syncJobs } from "@/server/db/schema";
 
 /**
  * 管理后台的只读统计 + 服务连通性探测。
@@ -39,6 +39,13 @@ export interface AdminOverview {
     syncFailed: number;
   };
   jobs: {
+    pending: number;
+    running: number;
+    done: number;
+    failed: number;
+  };
+  /** 评分队列，与同步任务分开计数。口径是全库，不是单个账号。 */
+  lifecycle: {
     pending: number;
     running: number;
     done: number;
@@ -88,6 +95,7 @@ export function loadAdminOverview(db: AppDatabase): AdminOverview {
     .all();
 
   const jobRows = db.select({ state: syncJobs.state }).from(syncJobs).all();
+  const lifecycleRows = db.select({ state: lifecycleJobs.state }).from(lifecycleJobs).all();
 
   const overview: AdminOverview = {
     objects: {
@@ -108,6 +116,7 @@ export function loadAdminOverview(db: AppDatabase): AdminOverview {
       syncFailed: 0,
     },
     jobs: { pending: 0, running: 0, done: 0, failed: 0 },
+    lifecycle: { pending: 0, running: 0, done: 0, failed: 0 },
     owners: [],
     storage: storageFile(),
   };
@@ -161,6 +170,13 @@ export function loadAdminOverview(db: AppDatabase): AdminOverview {
     else if (row.state === "failed") overview.jobs.failed += 1;
   }
 
+  for (const row of lifecycleRows) {
+    if (row.state === "pending") overview.lifecycle.pending += 1;
+    else if (row.state === "running") overview.lifecycle.running += 1;
+    else if (row.state === "done") overview.lifecycle.done += 1;
+    else if (row.state === "failed") overview.lifecycle.failed += 1;
+  }
+
   overview.owners = [...owners.values()].sort((a, b) => b.objects - a.objects);
 
   return overview;
@@ -202,7 +218,7 @@ async function probe(
 
 /** 三个外部依赖各探一次；任何一个挂了都不影响后台其余部分。 */
 export async function checkServices(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Record<string, string | undefined> = process.env,
 ): Promise<ServiceState[]> {
   const ragflowBase = env.RAGFLOW_BASE_URL?.trim().replace(/\/+$/, "");
   const lightragBase = env.LIGHTRAG_BASE_URL?.trim().replace(/\/+$/, "");
@@ -227,10 +243,10 @@ export async function checkServices(
   return [ragflow, lightrag, logto];
 }
 
-/** 总览页的最近失败：同步任务与解析失败各取几条，合并按时间倒序。 */
+/** 总览页的最近失败：同步、解析、评分各取几条，合并按时间倒序。 */
 export interface AdminFailure {
   id: string;
-  kind: "sync" | "parse";
+  kind: "sync" | "parse" | "score";
   target: string;
   message: string;
   at: string;
@@ -267,6 +283,20 @@ export function listRecentFailures(db: AppDatabase, limit = 5): AdminFailure[] {
     .limit(limit)
     .all();
 
+  const scoreRows = db
+    .select({
+      id: lifecycleJobs.id,
+      message: lifecycleJobs.lastError,
+      at: lifecycleJobs.updatedAt,
+      title: objects.title,
+    })
+    .from(lifecycleJobs)
+    .leftJoin(objects, eq(objects.id, lifecycleJobs.objectId))
+    .where(eq(lifecycleJobs.state, "failed"))
+    .orderBy(desc(lifecycleJobs.updatedAt))
+    .limit(limit)
+    .all();
+
   const failures: AdminFailure[] = [
     ...syncRows.map((row) => ({
       id: row.id,
@@ -280,6 +310,13 @@ export function listRecentFailures(db: AppDatabase, limit = 5): AdminFailure[] {
       kind: "parse" as const,
       target: row.title ?? row.name ?? "内容引用",
       message: row.message?.trim() || "解析失败，没有留下原因",
+      at: row.at,
+    })),
+    ...scoreRows.map((row) => ({
+      id: row.id,
+      kind: "score" as const,
+      target: row.title ?? "未打分资产",
+      message: row.message?.trim() || "评分失败，没有留下原因",
       at: row.at,
     })),
   ];

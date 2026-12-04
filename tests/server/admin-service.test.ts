@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { computeIsAdmin, parseAdminSubs } from "../../src/server/roles";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
-import { contentRefs, objects, syncJobs } from "../../src/server/db/schema";
-import { loadAdminOverview } from "../../src/server/services/admin-service";
+import { contentRefs, lifecycleJobs, objects, syncJobs } from "../../src/server/db/schema";
+import { listRecentFailures, loadAdminOverview } from "../../src/server/services/admin-service";
 
 /**
  * 管理后台统计的回归测试：计数口径一旦写错，
@@ -24,6 +24,7 @@ beforeEach(() => {
   handle.sqlite.exec(`
     DELETE FROM content_refs;
     DELETE FROM sync_jobs;
+    DELETE FROM lifecycle_jobs;
     DELETE FROM objects;
   `);
 });
@@ -165,10 +166,45 @@ describe("loadAdminOverview", () => {
       syncFailed: 1,
     });
     expect(overview.jobs).toMatchObject({ pending: 1, failed: 1, done: 0, running: 0 });
+    expect(overview.lifecycle).toMatchObject({ pending: 0, running: 0, done: 0, failed: 0 });
     expect(overview.owners).toHaveLength(2);
 
     const ownerA = overview.owners.find((owner) => owner.ownerSub === "owner-a");
     expect(ownerA).toMatchObject({ objects: 3, works: 1 });
+  });
+
+  it("评分失败进入最近失败，并单独计数", () => {
+    insertObject("asset-score", { library: "external", title: "停住的资产" });
+    handle.db
+      .insert(lifecycleJobs)
+      .values({
+        id: "life-1",
+        ownerSub: "owner-a",
+        objectId: "asset-score",
+        action: "score",
+        state: "failed",
+        attempts: 3,
+        lastError: "模型连接失败",
+        availableAt: base.createdAt,
+        createdAt: base.createdAt,
+        updatedAt: "2026-12-04T12:00:00.000Z",
+      })
+      .run();
+
+    expect(loadAdminOverview(handle.db).lifecycle).toMatchObject({
+      pending: 0,
+      running: 0,
+      done: 0,
+      failed: 1,
+    });
+    expect(listRecentFailures(handle.db, 5)).toEqual([
+      expect.objectContaining({
+        id: "life-1",
+        kind: "score",
+        target: "停住的资产",
+        message: "模型连接失败",
+      }),
+    ]);
   });
 });
 

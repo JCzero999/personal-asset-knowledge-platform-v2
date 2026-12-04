@@ -14,6 +14,7 @@ import {
   parseMinLevel,
   type ExportKnowledgePackOptions,
 } from "../services/knowledge-pack-service";
+import { readLifecycleQueueStatus } from "../services/lifecycle-service";
 import { getObject, listObjects, parseListObjectsQuery } from "../services/object-service";
 import { parseSearchQuery, searchContent, type SearchOptions } from "../services/search-service";
 import {
@@ -127,6 +128,8 @@ export async function invokeAgentTool(
       return listEntityDocuments(db, session.sub, requiredLabel(call.input), deps.graph ?? {});
     case "get_knowledge_pack":
       return exportKnowledgePack(db, toActor(session), knowledgePackOptions(call.input, deps));
+    case "get_lifecycle_status":
+      return readLifecycleQueueStatus(db, session.sub, { env: deps.env ?? process.env });
     default: {
       const neverTool: never = call.tool;
       throw new DomainError("UNKNOWN_TOOL", `未知工具：${String(neverTool)}`);

@@ -15,6 +15,7 @@ import type {
 } from "../../src/server/adapters/lightrag/client";
 import { toActor } from "../../src/server/authz";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
+import { lifecycleJobs } from "../../src/server/db/schema";
 import type { Session } from "../../src/server/ports/session";
 import { SqliteContentStore } from "../../src/server/repositories/sqlite-content-store";
 import { SqliteObjectRepository } from "../../src/server/repositories/sqlite-object-repository";
@@ -169,7 +170,7 @@ async function call(body: unknown, who: Session | null = reader) {
 }
 
 describe("agent-tools 契约", () => {
-  it("只登记八个只读工具，知识包单独要导出权限", () => {
+  it("只登记九个只读工具，知识包单独要导出权限", () => {
     expect([...agentToolNames]).toEqual([
       "search",
       "get_asset",
@@ -179,13 +180,16 @@ describe("agent-tools 契约", () => {
       "list_graph_labels",
       "list_graph_documents",
       "get_knowledge_pack",
+      "get_lifecycle_status",
     ]);
     expect(permissionForAgentTool("search")).toBe("object:read");
     expect(permissionForAgentTool("get_knowledge_pack")).toBe("object:export");
+    expect(permissionForAgentTool("get_lifecycle_status")).toBe("object:read");
 
     const invokeSource = readFileSync("src/server/agent-tools/invoke.ts", "utf8");
+    expect(invokeSource).toMatch(/readLifecycleQueueStatus/);
     expect(invokeSource).not.toMatch(
-      /scoreExternalAsset|practiceObject|uploadObjectContent|changeObjectStatus|enqueueJob|\bqueryGraph\b/,
+      /scoreExternalAsset|practiceObject|uploadObjectContent|changeObjectStatus|enqueueJob|\bqueryGraph\b|requeueFailedScores|runLifecycleScoreOnce|runLifecycleScorePass/,
     );
     const routeSource = readFileSync("src/app/api/agent-tools/route.ts", "utf8");
     expect(routeSource).toContain("requirePermission(");
@@ -466,5 +470,68 @@ describe("agent-tools 读行为与隔离", () => {
       code: "FORBIDDEN",
       details: { permission: "object:export" },
     });
+  });
+
+  it("get_lifecycle_status 只读本人的失败队列，忽略请求里的 ownerSub", async () => {
+    const mine = await externalAsset("我的待评");
+    const theirs = await externalAsset("别人的待评", OTHER);
+    handle.db
+      .insert(lifecycleJobs)
+      .values([
+        {
+          id: "job-mine",
+          ownerSub: OWNER,
+          objectId: mine.id,
+          action: "score",
+          state: "failed",
+          attempts: 3,
+          lastError: "模型连接失败",
+          availableAt: at,
+          createdAt: at,
+          updatedAt: at,
+        },
+        {
+          id: "job-other",
+          ownerSub: OTHER,
+          objectId: theirs.id,
+          action: "score",
+          state: "failed",
+          attempts: 3,
+          lastError: "别人的错误",
+          availableAt: at,
+          createdAt: at,
+          updatedAt: "2026-12-04T01:00:00.000Z",
+        },
+      ])
+      .run();
+
+    const rowsBefore = handle.sqlite
+      .prepare("select id, state, attempts, last_error from lifecycle_jobs order by id")
+      .all();
+
+    const result = await call({
+      tool: "get_lifecycle_status",
+      input: { ownerSub: OTHER },
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.body.tool).toBe("get_lifecycle_status");
+    expect(result.body.data).toMatchObject({
+      pending: 0,
+      running: 0,
+      failed: 1,
+      stopped: true,
+      latestFailure: {
+        objectId: mine.id,
+        title: "我的待评",
+        message: "模型连接失败",
+        attempts: 3,
+      },
+    });
+    expect(JSON.stringify(result.body.data)).not.toContain("别人的错误");
+    expect(JSON.stringify(result.body.data)).not.toContain(theirs.id);
+    expect(
+      handle.sqlite.prepare("select id, state, attempts, last_error from lifecycle_jobs order by id").all(),
+    ).toEqual(rowsBefore);
   });
 });
