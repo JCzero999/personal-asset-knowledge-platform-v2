@@ -904,3 +904,10 @@
 - **质量门**：`tsc --noEmit` 0；`eslint` 改动文件 0；`vitest run --maxWorkers=2` 80 个文件（77 通过 / 3 跳过）、1,093 条（1,088 通过 / 5 跳过）；`npm run build` 通过，3000 已重启至新构建（`/api/health` 200）
 - **未验证 / 边界**：① 用户那个 3000 标签页是重启前加载的，需要刷新才吃到新构建；无头浏览器在 3000 上没有 Logto 会话，界面读数来自**同一份生产构建**的隔离实例 + 库夹具；② 显式提炼会改动作业的 `auto_extract` 设置（依据是「按下提炼」即授权），想长期保持关闭需在批量导入时重新关掉，本轮没做「只入队本次」的开关；③ 逐条面板只列前 200 条，更多用筛选缩小范围
 - **文档**：`03_DECISIONS`（新增 ADR-047 与索引行）、`02_PHASES`（Phase 6T）、`07_PLAYBOOK`（提炼页看不懂 / 卡住改哪里）、`09_USER_GUIDE`（批量提炼怎么读、为什么停下、怎么看逐条）、`05_CHANGELOG`（本节）；`06_API` 本轮无接口变化，未改
+
+## 2026-12-04（阶段 0：AI-Native 增量增强，只落地文档）
+
+- **决策**：新增 **ADR-048**（在现有项目基础上采用 AI-Native 增量增强），状态为已于 2026-12-04 由用户确认锁定。不推翻 ADR-001～ADR-047，因此未改 `00_SCOPE.md` / `01_ARCHITECTURE.md`。
+- **新增文件**：`skills/ai-native-philosophy/SKILL.md`（V7.1 原文）、根目录 `goal.md`、`plan.md`、`docs/REGRESSION_CHECKLIST.md`。更新 `AGENTS.md`（保留 Next.js 规则块）。
+- **阶段**：阶段 0 文档与回归清单落地。阶段 1（内容生命周期最小自动化 + monetize-export）未开始，须用户确认阶段 0 完成后再进入。未改 `src/`。
+- **质量门**（均退出码 0，明细见回归清单「阶段 0 记录」）：`tsc --noEmit`；`eslint .` 0 error / 16 条既有 warning；`vitest run --maxWorkers=2` 80 文件（77 通过 / 3 跳过）、1,093 条（1,088 通过 / 5 跳过）；`check:theme`；`check:contrast` 每套 41/41。未跑 `npm run build`。
