@@ -97,8 +97,8 @@ function egoRun(scriptPath: string): Promise<{ code: number; stdout: string; std
   });
 }
 
-function parseEgoResult(stdout: string): PublishResult | null {
-  const lines = stdout
+function parseEgoResult(stdout: string, stderr = ""): PublishResult | null {
+  const lines = `${stdout}\n${stderr}`
     .split(/\r?\n/)
     .filter((line) => line.startsWith("MEDIA_RESULT:"))
     .map((line) => line.slice("MEDIA_RESULT:".length));
@@ -222,7 +222,7 @@ await task.finish({ keep: true });
 async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, XHS_SCRIPT(job));
   const result = await egoRun(scriptPath);
-  const parsed = parseEgoResult(result.stdout);
+  const parsed = parseEgoResult(result.stdout, result.stderr);
   if (parsed) return parsed;
   return {
     ok: false,
@@ -272,7 +272,10 @@ function markdownToHtml(markdown: string): string {
         out.push("<ul>");
         inList = true;
       }
-      out.push(`<li>${inline(trimmed.replace(/^[-*+]\s+/, ""))}</li>`);
+      const item = trimmed.replace(/^[-*+]\s+/, "");
+      const box = /^\[([ xX])\]\s*/.exec(item);
+      const label = box ? (box[1].toLowerCase() === "x" ? "☑ " : "□ ") : "";
+      out.push(`<li>${label}${inline(item.replace(/^\[[ xX]\]\s*/, ""))}</li>`);
     } else if (trimmed === "" || trimmed === "---") {
       if (inList) {
         out.push("</ul>");
@@ -297,17 +300,198 @@ async function wechatApi<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+/* ---------------- 公众号页面填写（没有官方接口时） ---------------- */
+
+function stripLeadingTitleHeading(markdown: string, title: string): string {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const firstIndex = lines.findIndex((line) => line.trim() !== "");
+  if (firstIndex === -1) return markdown;
+  const first = lines[firstIndex].trim();
+  if (/^#\s+/.test(first) && first.replace(/^#\s+/, "").trim() === title.trim()) {
+    lines.splice(firstIndex, 1);
+    return lines.join("\n").trim();
+  }
+  return markdown;
+}
+
+/**
+ * 没有 appid/secret 时，在已经登录的 mp.weixin.qq.com 编辑器里填写。
+ *
+ * 只填标题 / 正文 / 封面，并停在「发表」按钮前；这一版不替用户点发表，
+ * 因为个人订阅号没有发布 API，最后一击必须由人确认。返回 manual，不伪造链接。
+ */
+const WECHAT_PAGE_SCRIPT = (job: PublishJob) => {
+  const cover = absolute(job.coverPath);
+  const coverName = cover ? cover.split("/").pop() ?? "" : "";
+  const bodyText = stripLeadingTitleHeading(job.body, job.title);
+  const bodyHtml = markdownToHtml(bodyText);
+  return `
+const job = ${JSON.stringify({ title: job.title, bodyText, bodyHtml, cover, coverName })};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+  const spaces = await listTaskSpaces();
+  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
+  if (!entry) {
+    task = await taskSpace(${JSON.stringify(SPACE)});
+  } else if (entry.ownership === "agent") {
+    task = await taskSpace(entry.id);
+  } else if (entry.ownership === "agentDelegatedToUser") {
+    task = await takeOverTaskSpace(entry.id);
+  } else {
+    emit({ ok: false, manual: true, message: "公众号编辑窗口在你手里，先把那一篇处理完再发新的。" });
+    process.exit(0);
+  }
+
+  // 上一条还没发完时不要覆盖。只看有没有人写过的编辑页。
+  if (entry && entry.ownership === "agentDelegatedToUser") {
+    const tabs = await task.tabs();
+    for (const tab of tabs) {
+      if (!(tab.url || "").includes("appmsg_edit")) continue;
+      const page = tab.label ? task.page(tab.label) : await task.adopt(tab.page);
+      const busy = await page.evaluate(() => {
+        const editors = [...document.querySelectorAll("div.ProseMirror")];
+        if (editors.length < 2) return false;
+        const title = (editors[0].innerText || "").trim();
+        const body = (editors[1].innerText || "").trim();
+        return title.length > 0 || body.length > 20;
+      }).catch(() => false);
+      if (busy) {
+        await task.handOff();
+        emit({ ok: false, manual: true, message: "上一次的公众号编辑页还没处理完，先发完或关掉它，再发这一条。" });
+        process.exit(0);
+      }
+    }
+  }
+
+  const home = (await task.pages())[0] ?? (await task.newPage());
+  await home.goto("https://mp.weixin.qq.com/", { timeout: 60000 });
+  await home.waitForLoadState("load").catch(() => {});
+  const homeUrl = await home.url();
+  if (!/token=\\d+/.test(homeUrl)) {
+    await task.handOff();
+    emit({ ok: false, manual: true, message: "公众号登录态失效了，先运行 npm run media:login 扫码，再发。" });
+    process.exit(0);
+  }
+
+  const popupPromise = home.waitForEvent("popup", { timeout: 20000 }).catch(() => null);
+  await home.click('text="文章"', { label: "新建文章" });
+  let editor = await popupPromise;
+  if (!editor) {
+    await home.waitForTimeout(2000);
+    const tabs = await task.tabs();
+    const found = tabs.find((tab) => (tab.url || "").includes("appmsg_edit"));
+    if (found) editor = found.label ? task.page(found.label) : await task.adopt(found.page);
+  }
+  if (!editor) {
+    await task.handOff();
+    emit({ ok: false, manual: true, message: "没打开公众号编辑器，页面可能改版了，请手动新建一篇。" });
+    process.exit(0);
+  }
+  await editor.waitForLoadState("load").catch(() => {});
+  await editor.waitForSelector("css=div.ProseMirror >> nth=1", { state: "visible", timeout: 30000 });
+
+  await editor.click("css=div.ProseMirror >> nth=0", { label: "聚焦标题" });
+  await editor.keyboard.insertText(job.title);
+  await editor.waitForTimeout(500);
+
+  await editor.click("css=div.ProseMirror >> nth=1", { label: "聚焦正文" });
+  await editor.keyboard.paste({ text: job.bodyText, html: job.bodyHtml });
+  await editor.waitForTimeout(1200);
+
+  let coverDone = false;
+  if (job.cover && job.coverName) {
+    const point = await editor.evaluate(() => {
+      const el = document.querySelector(".js_cover_btn_area");
+      if (!el) return null;
+      el.scrollIntoView({ block: "center" });
+      const rect = el.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    });
+    if (point) {
+      await editor.mouse.click(point.x, point.y, { label: "选择封面" });
+      await editor.waitForSelector('loc=role:link[name="从图片库选择"]', { state: "visible", timeout: 15000 });
+      await editor.click('loc=role:link[name="从图片库选择"]', { label: "打开图片库" });
+      await editor.waitForFunction(() => document.querySelectorAll(".weui-desktop-img-picker__item").length > 0, undefined, { timeout: 20000 });
+      const existing = await editor.evaluate((name) => {
+        const items = [...document.querySelectorAll(".weui-desktop-img-picker__item")];
+        return items.findIndex((item) => {
+          const label = item.querySelector(".weui-desktop-img-picker__img-title");
+          return (label ? label.textContent || "" : "").trim() === name;
+        });
+      }, job.coverName);
+      if (existing >= 0) {
+        await editor.click("css=.weui-desktop-img-picker__item >> nth=" + existing, { label: "选中封面图" });
+      } else {
+        await editor.setInputFiles("css=input[type=file] >> nth=-1", job.cover);
+        await editor.waitForFunction((name) => [...document.querySelectorAll(".weui-desktop-img-picker__img-title")].some((el) => (el.textContent || "").trim() === name), job.coverName, { timeout: 60000 });
+        await editor.click("css=.weui-desktop-img-picker__item >> nth=0", { label: "选中新上传封面" });
+      }
+      await editor.click('loc=role:button[name="下一步"]', { label: "进入封面裁剪" });
+      await editor.waitForSelector('loc=role:button[name="确认"]', { state: "visible", timeout: 15000 });
+      await editor.click('loc=role:button[name="确认"]', { label: "确认封面" });
+      await editor.waitForFunction(() => {
+        const el = document.querySelector(".js_cover_preview_new");
+        return Boolean(el && el.getBoundingClientRect().width > 50);
+      }, undefined, { timeout: 30000 });
+      coverDone = true;
+    }
+  }
+
+  const filled = await editor.evaluate(() => {
+    const editors = [...document.querySelectorAll("div.ProseMirror")];
+    const title = editors[0] ? (editors[0].innerText || "").trim() : "";
+    const body = editors[1] ? (editors[1].innerText || "").trim() : "";
+    const cover = document.querySelector(".js_cover_preview_new");
+    return {
+      titleLength: title.length,
+      bodyLength: body.length,
+      cover: Boolean(cover && cover.getBoundingClientRect().width > 50),
+    };
+  });
+
+  await task.handOff();
+  if (filled.titleLength < 1 || filled.bodyLength < 10) {
+    emit({ ok: false, manual: true, message: "标题或正文没填上（标题 " + filled.titleLength + " 字，正文 " + filled.bodyLength + " 字），请手动补一下。" });
+  } else if (!coverDone || !filled.cover) {
+    emit({ ok: true, manual: true, externalUrl: null, message: "标题和正文已填好，封面没设置成功；请手动选封面后点发表。" });
+  } else {
+    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文 / 封面，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
+  }
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, message: "公众号页面填写失败：" + String(error).slice(0, 240) });
+  process.exit(0);
+}
+`;
+};
+
+async function publishWechatMpPage(job: PublishJob): Promise<PublishResult> {
+  const scriptPath = writeJobScript(job, WECHAT_PAGE_SCRIPT(job));
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoResult(result.stdout, result.stderr);
+  if (parsed) return parsed;
+  return {
+    ok: false,
+    message:
+      `ego lite 没有返回结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
 async function publishWechatMp(job: PublishJob): Promise<PublishResult> {
   const appid = process.env.WECHAT_MP_APPID;
   const secret = process.env.WECHAT_MP_APPSECRET;
-  const author = process.env.WECHAT_MP_AUTHOR || "";
   if (!appid || !secret) {
-    return {
-      ok: false,
-      manual: true,
-      message: "没有配置 WECHAT_MP_APPID / WECHAT_MP_APPSECRET，公众号先手动发",
-    };
+    return publishWechatMpPage(job);
   }
+  return publishWechatMpApi(job);
+}
+
+async function publishWechatMpApi(job: PublishJob): Promise<PublishResult> {
+  const appid = process.env.WECHAT_MP_APPID ?? "";
+  const secret = process.env.WECHAT_MP_APPSECRET ?? "";
+  const author = process.env.WECHAT_MP_AUTHOR || "";
   const cover = absolute(job.coverPath);
   if (!cover || !existsSync(cover)) {
     return { ok: false, message: "公众号需要封面图，先给这一期填 coverPath" };
@@ -428,6 +612,7 @@ async function main(): Promise<void> {
           space: SPACE,
           jobDir: JOB_DIR,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
+          wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
         },
         null,
         2,
@@ -470,6 +655,7 @@ await task.handOff();
           ego: EGO,
           space: SPACE,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
+          wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
         });
       }
 

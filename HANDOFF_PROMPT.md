@@ -62,7 +62,7 @@ npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 
 - 阶段 0–5 全部落地；需求主题、规则自动通过（留痕 / 可撤回）、生成知识包、闲鱼上架与交付、收入看板、销售反馈、交付与经营模块都已上线。
 - 自媒体模块 `media`：期（episode）→ 各平台文案（copy）→ 轮播图 / 合集 → 发布（手动或自动）→ URL → 数据 → 线索 → 需求主题。
 - 小红书已真实发出第一篇图文：`https://www.xiaohongshu.com/explore/6b153693000000001b028a05`，7 张图，合集「简历与求职」。
-- 本机桥接 `scripts/media-bridge.mts`（`127.0.0.1:9400`，Bearer token）负责小红书页面填写与发布；公众号有官方 API 分支（缺凭据就退回手动）。
+- 本机桥接 `scripts/media-bridge.mts`（`127.0.0.1:9400`，Bearer token）负责小红书页面填写与发布；公众号有官方 API 分支，缺凭据时改为在已登录编辑器里填好标题 / 正文 / 封面，停在发表前（ADR-070）。
 - 运营循环 `scripts/ops-loop.mts` 每 10 分钟一轮：订单同步、需求采集、自媒体 tick、每日排名快照，并探一次桥接写心跳。
 - `scripts/autostart.ps1` 开机拉起桥接与运营循环，`install-autostart.ps1` 创建的启动快捷方式带 `-App`，应用也一起起。
 - 心跳写在 `data/ops/status.json`（`bridge.up`、`tick_count`、`loop_started_at`），工作台「今日运营」卡与 `/admin/media` 顶部可见。
@@ -72,7 +72,7 @@ npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 
 
 严格按 `docs/22_TODO.md`，顺序是：
 
-- **P0-1 公众号图文发布**：个人订阅号一般没有发布 API 权限，需要在你已登录的 `mp.weixin.qq.com` 编辑器里填写标题 / 正文 / 封面，先做到「填完只剩点发表」，再评估能不能自动点。真实发一篇并回填 URL 才算完成。
+- **P0-1 公众号图文发布**：页面填写已落地（ADR-070）。缺官方凭据时，桥接在已登录的 `mp.weixin.qq.com` 编辑器里填好标题 / 正文 / 封面，停在「发表」前；真实发表由使用者完成，再在 `/admin/media` 点「登记已发布」回填 URL。待使用者点发表并回填 URL 后，这一项才算完成。官方 API 分支仍未实测。
 - **P0-2 统一分发**：一条资产 / 一期，一次生成目标平台文案并排队发布。
 - **P0-3 作品数据采集 v1**：先做手动录入 + 每日提醒；**不要**用个人账号抓页面。
 - **P0-4 评论收件箱 v1**：先做粘贴导入 → 线索 → 需求主题；是否允许读取自己作品下的评论，等使用者拍板。

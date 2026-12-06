@@ -107,6 +107,17 @@
 - `freepublish/submit` 成功只给 `publish_id`，不立刻给文章 URL；URL 要等发布完成后再查，别在响应里编一个。
 - IP 白名单没配时，`access_token` 会返回 `40164`，看起来像密钥错。先查公众号后台的 IP 白名单，再怀疑密钥。
 
+## 公众号编辑器页面填写（P0-1，2026-12-06）
+
+- **ego-browser 的 `console.log` 写到 stderr，不在 stdout。** 桥接原来只解析 stdout，导致小红书 / 公众号脚本明明打印了 `MEDIA_RESULT:`，桥接仍报「ego lite 没有返回结果」。现在 `parseEgoResult` 合并 stdout + stderr 再找最后一条。用 `ego-browser nodejs -e "console.log(...)" > out 2> err` 可以验证。
+- **标题和正文都是 ProseMirror，不是普通 input。** 页面里还有一个隐藏的 `textarea#title`（`visibility: hidden`，只做同步），直接填它没用。可见的是两个 `div.ProseMirror`：第 0 个是标题（`data-placeholder="请在这里输入标题"`），第 1 个是正文。标题用 `page.click` 聚焦后 `keyboard.insertText(title)`；正文用 `keyboard.paste({ text, html })` 才能保留标题、列表和段落。
+- **封面入口要用真实鼠标点。** `page.click(".js_cover_btn_area")` 会被父层拦截；`evaluate(() => el.click())` 只打开一个空下拉或没反应。正确做法是 `el.scrollIntoView({block:"center"})` 拿到 `getBoundingClientRect()`，再 `page.mouse.click(centerX, centerY)`。之后点「从图片库选择」。
+- **封面选择链路**：图片库 → 选缩略图（`.weui-desktop-img-picker__item`，选中后类名带 `selected`）→「下一步」→「编辑封面」弹窗点「确认」→ 等 `.js_cover_preview_new` 宽度 > 50 才算完成。上传新图用图片库里的最后一个 `input[type=file]`（`>> nth=-1`），传完等同名 `.weui-desktop-img-picker__img-title` 出现再选第一张。
+- **图片列表不是一个元素。** `waitForSelector("css=.weui-desktop-img-picker__item", { state: "visible" })` 会因为匹配到 24 个而报 `ElementResolutionError`；改用 `waitForFunction(() => document.querySelectorAll(...).length > 0)`。
+- **不要自动点「发表」。** 个人订阅号没有发布 API，本阶段只填到按钮前并返回 `manual`。发表后由人在 `/admin/media` 点「登记已发布」填 URL；`externalUrl: null` 是正常状态，不是失败。
+- **手交控制后空间会变成 `agentDelegatedToUser`。** 下一次发布要先 `takeOverTaskSpace(spaceId)` 才能继续；如果上一次的编辑页还写着标题或正文，直接拒绝覆盖并再 `handOff()`，避免冲掉未发表的草稿。
+- **Markdown 任务列表**：`- [ ]` 直接转 HTML 会把方括号原样带进公众号正文；`markdownToHtml` 现在把未勾选 / 已勾选渲染成 `□` / `☑`。
+
 ## 测试里「今天已发布」会串（2026-12-06）
 
 - 每日上限按本地日期统计，同一测试库里前面用例当天发过的文案会被算进去。给上限用例固定一个未来日期（例如 `2027-01-01`），不要依赖「当前时间」。
