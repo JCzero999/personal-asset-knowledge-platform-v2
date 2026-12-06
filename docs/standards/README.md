@@ -50,16 +50,17 @@
 ## 复核
 
 - 每张卡按第 6 栏的周期复核。
-- 每月系统复盘（诊断缺口 C）至少检查一张卡：是否仍被引用、有没有条款已经失效。
+- 每月系统复盘（诊断缺口 C）至少检查一张卡：是否仍被引用、有没有条款已经失效。复盘入口见 [../reviews/README.md](../reviews/README.md)。
 - 平台规则、蓝图、ADR、playbook 变化时，相关卡立即标“待复核”，不等到下一个周期。
 
 ## 与诊断缺口的关系
 
 - 本目录补的是 `docs/23_WORK_SYSTEM_DIAGNOSIS.md` 的缺口 A（判断标准卡）。
 - 缺口 B（任务级契约与证据验收）已落地为 [TASK_CONTRACT.md](TASK_CONTRACT.md)：item / dispatch spec 模板、worker_done 四类证据格式与状态判定。S3 判“是否完成”，TASK_CONTRACT 规定“任务怎么写、证据怎么交”。
-- 缺口 C（月度系统复盘）会在 `docs/reviews/` 落地；本目录只规定“复核节奏”，不提前建复盘文档。
+- 缺口 C（月度系统复盘）已落地为 [../reviews/README.md](../reviews/README.md)：每月按 [../reviews/TEMPLATE.md](../reviews/TEMPLATE.md) 复盘，至少检查一张卡，并把改动回写到本目录。
 
 ## 变更记录
 
 - 2026-12-07：建立目录，新增 S1–S4，状态均为草稿。
 - 2026-12-07：新增 `TASK_CONTRACT.md`（缺口 B），补任务契约模板与四类证据格式。
+- 2026-12-07：缺口 C 落地到 `docs/reviews/`，更新「复核」与「与诊断缺口的关系」指针。
