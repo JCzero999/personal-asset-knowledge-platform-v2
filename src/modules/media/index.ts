@@ -8,6 +8,7 @@ import {
 import {
   listCopies,
   prepareCopies,
+  readPreparePlatforms,
   updateCopy,
   markCopyPublished,
   refreshEpisodeStatus,
@@ -152,6 +153,7 @@ export {
   publishEpisode,
   readMediaSettings,
   readOpsStatus,
+  readPreparePlatforms,
   recordMetric,
   refreshEpisodeStatus,
   runMediaTick,

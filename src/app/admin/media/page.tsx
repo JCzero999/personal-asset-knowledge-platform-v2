@@ -58,6 +58,9 @@ export default async function MediaPage() {
   const canWrite = hasPermission(session, "settings:write");
   const vocabulary = listVocabulary(db);
   const ops = readOpsStatus(defaultOpsStatusFile());
+  const targetPlatforms = overview.platforms
+    .filter((platform) => platform.state === "active" && platform.contentKind === "image-text")
+    .map((platform) => ({ id: platform.id, name: platform.name }));
 
   const interactions =
     overview.today.likes + overview.today.comments + overview.today.shares;
@@ -137,7 +140,11 @@ export default async function MediaPage() {
       {canWrite ? (
         <>
           <MediaSettingsForm settings={overview.settings} autoReview={overview.autoReview} />
-          <MediaEpisodeForm packs={sources.packs} assets={sources.assets} />
+          <MediaEpisodeForm
+            packs={sources.packs}
+            assets={sources.assets}
+            platforms={targetPlatforms}
+          />
         </>
       ) : (
         <p>当前账号只能看运营数据，不能改规则或起一期。</p>
@@ -148,8 +155,8 @@ export default async function MediaPage() {
           <div>
             <h2>内容期</h2>
             <p>
-              共 {overview.episodes.length} 期。每期先「生成文案」，改好后再「发布」；
-              这一版只接图文，抖音和视频号先登记。
+              共 {overview.episodes.length} 期。起一期时选目标平台并一次生成文案；
+              填了计划时间就是排队，到点按发布设置手动或自动发。
             </p>
           </div>
         </div>
@@ -181,6 +188,8 @@ export default async function MediaPage() {
                   <MediaEpisodeActions
                     episodeId={episode.id}
                     copyCount={episode.copies.length}
+                    platforms={targetPlatforms}
+                    copiedPlatforms={episode.copies.map((copy) => copy.platform)}
                   />
                 ) : null}
 

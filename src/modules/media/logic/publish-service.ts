@@ -158,7 +158,7 @@ export async function publishEpisode(
   const episode = getEpisode(db, actor.sub, episodeId);
   let copies = listCopies(db, episodeId);
   if (copies.length === 0) {
-    prepareCopies(db, actor, episodeId, now);
+    prepareCopies(db, actor, episodeId, { now });
     copies = listCopies(db, episodeId);
   }
 

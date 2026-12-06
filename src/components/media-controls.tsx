@@ -200,9 +200,11 @@ export function MediaSettingsForm({
 export function MediaEpisodeForm({
   packs,
   assets,
+  platforms,
 }: {
   packs: { id: string; title: string }[];
   assets: { id: string; title: string }[];
+  platforms: { id: string; name: string }[];
 }) {
   const router = useRouter();
   const [sourceKind, setSourceKind] = useState<"pack" | "asset" | "free">(
@@ -215,16 +217,33 @@ export function MediaEpisodeForm({
   const [topicText, setTopicText] = useState("");
   const [bodyMarkdown, setBodyMarkdown] = useState("");
   const [publishAt, setPublishAt] = useState("");
+  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(
+    platforms.map((item) => item.id),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  function togglePlatform(id: string) {
+    setSelectedPlatforms((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
+
   async function submit() {
     if (busy) return;
+    if (selectedPlatforms.length === 0) {
+      setError("至少选择一个目标平台");
+      return;
+    }
     setBusy(true);
     setError(null);
     setMessage(null);
-    const call = await callJson<{ id: string }>("/api/admin/media/episodes", {
+    const call = await callJson<{
+      id: string;
+      status: string;
+      prepare?: { copies?: unknown[]; platforms?: string[] } | null;
+    }>("/api/admin/media/episodes", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -234,6 +253,7 @@ export function MediaEpisodeForm({
         topicText: topicText.trim() || undefined,
         bodyMarkdown: bodyMarkdown.trim() || undefined,
         publishAt: publishAt ? new Date(publishAt).toISOString() : undefined,
+        platforms: selectedPlatforms,
       }),
     });
     setBusy(false);
@@ -241,7 +261,14 @@ export function MediaEpisodeForm({
       setError(call.message);
       return;
     }
-    setMessage("已起一期。下一步点「生成文案」。");
+    const count = Array.isArray(call.data.prepare?.copies)
+      ? call.data.prepare.copies.length
+      : 0;
+    setMessage(
+      call.data.status === "scheduled"
+        ? `已起一期并生成 ${count} 条文案，已排期；到点按发布设置手动或自动发布。`
+        : `已起一期并生成 ${count} 条文案。改好后点发布；填了计划时间就是排队。`,
+    );
     setTitle("");
     setTopicText("");
     setBodyMarkdown("");
@@ -341,6 +368,19 @@ export function MediaEpisodeForm({
           />
         </label>
       </div>
+      <div className="llm-fields">
+        <span className="field-label">目标平台（起好期后一次生成这些平台的文案）</span>
+        {platforms.map((platform) => (
+          <label className="check-row" key={platform.id}>
+            <input
+              type="checkbox"
+              checked={selectedPlatforms.includes(platform.id)}
+              onChange={() => togglePlatform(platform.id)}
+            />
+            <span>{platform.name}</span>
+          </label>
+        ))}
+      </div>
       <label className="field">
         <span className="field-label">正文（留空用来源正文）</span>
         <textarea
@@ -353,7 +393,7 @@ export function MediaEpisodeForm({
       </label>
       <div className="llm-actions">
         <button className="primary-button" type="submit" disabled={busy}>
-          {busy ? "创建中…" : "起一期"}
+          {busy ? "创建中…" : "起一期并生成文案"}
         </button>
         {error ? <p className="form-error">{error}</p> : null}
         {message ? <p className="form-hint">{message}</p> : null}
@@ -365,21 +405,48 @@ export function MediaEpisodeForm({
 export function MediaEpisodeActions({
   episodeId,
   copyCount,
+  platforms,
+  copiedPlatforms,
 }: {
   episodeId: string;
   copyCount: number;
+  platforms: { id: string; name: string }[];
+  copiedPlatforms: string[];
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const known = platforms.map((item) => item.id);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(
+    copiedPlatforms.length > 0
+      ? copiedPlatforms.filter((id) => known.includes(id))
+      : known,
+  );
+
+  function togglePlatform(id: string) {
+    setSelectedPlatforms((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
 
   async function run(kind: "prepare" | "publish") {
     if (busy) return;
+    if (kind === "prepare" && selectedPlatforms.length === 0) {
+      setMessage("至少选择一个目标平台");
+      return;
+    }
     setBusy(true);
     setMessage(null);
     const call = await callJson<Record<string, unknown>>(
       `/api/admin/media/episodes/${encodeURIComponent(episodeId)}/${kind}`,
-      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body:
+          kind === "prepare"
+            ? JSON.stringify({ platforms: selectedPlatforms })
+            : JSON.stringify({}),
+      },
     );
     setBusy(false);
     if (!call.ok) {
@@ -387,7 +454,8 @@ export function MediaEpisodeActions({
       return;
     }
     if (kind === "prepare") {
-      setMessage("文案已生成。先改一改，再点发布。");
+      const count = Array.isArray(call.data.copies) ? call.data.copies.length : 0;
+      setMessage(`已按目标平台生成 ${count} 条文案。改一改再点发布。`);
     } else {
       const mode = String(call.data.mode ?? "");
       setMessage(
@@ -401,6 +469,19 @@ export function MediaEpisodeActions({
 
   return (
     <div className="llm-actions">
+      <div className="llm-fields">
+        <span className="field-label">目标平台</span>
+        {platforms.map((platform) => (
+          <label className="check-row" key={platform.id}>
+            <input
+              type="checkbox"
+              checked={selectedPlatforms.includes(platform.id)}
+              onChange={() => togglePlatform(platform.id)}
+            />
+            <span>{platform.name}</span>
+          </label>
+        ))}
+      </div>
       <button
         className="primary-button"
         type="button"

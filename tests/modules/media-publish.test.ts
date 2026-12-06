@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   createEpisode,
+  dispatchDueEpisodes,
   listCopies,
   prepareCopies,
   updateCopy,
@@ -119,6 +120,39 @@ describe("自媒体发布", () => {
     const job = bridge.calls.find((item) => item.platform === "xiaohongshu")!;
     const suffix = job.tags.length > 0 ? "\n\n" + job.tags.map((tag) => "#" + tag).join(" ") : "";
     expect(job.body.length + suffix.length).toBeLessThanOrEqual(1000);
+  });
+
+  it("排期的期到点后由 auto 调度发出排队文案", async () => {
+    const fresh = openDatabase({ file: ":memory:" });
+    try {
+      const episode = await createEpisode(fresh.db, actor, {
+        sourceKind: "free",
+        title: "排队发布",
+        topicText: "简历怎么改",
+        bodyMarkdown: "# 简历怎么改\n\n先改最近一段经历。",
+        publishAt: "2027-03-01T08:00:00.000Z",
+      });
+      prepareCopies(fresh.db, actor, episode.id);
+      expect(listCopies(fresh.db, episode.id).every((item) => item.status === "queued")).toBe(
+        true,
+      );
+
+      saveMediaSettings(fresh.db, actor, { publishMode: "auto", dailyLimit: 20 });
+      const bridge = new FakeBridge();
+      const result = await dispatchDueEpisodes(fresh.db, actor, {
+        bridge,
+        now: new Date("2027-03-01T09:00:00Z"),
+      });
+
+      expect(result.dispatched).toBe(1);
+      expect(result.outcomes[0].published).toBe(2);
+      expect(bridge.calls).toHaveLength(2);
+      expect(
+        listCopies(fresh.db, episode.id).every((item) => item.status === "published"),
+      ).toBe(true);
+    } finally {
+      fresh.close();
+    }
   });
 
   it("每日上限到了就跳过，不连发", async () => {

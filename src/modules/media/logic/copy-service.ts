@@ -2,7 +2,11 @@ import { and, eq } from "drizzle-orm";
 
 import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
 import { sanitizePublicUrl } from "@/lib/identity";
-import type { MediaCopyStatus, MediaPlatformId } from "@/lib/media";
+import type {
+  MediaCopyStatus,
+  MediaEpisodeStatus,
+  MediaPlatformId,
+} from "@/lib/media";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
@@ -174,20 +178,86 @@ export interface PrepareResult {
   copies: CopyView[];
   created: number;
   refreshed: number;
+  /** 本次生成文案的目标平台。页面用它说明「发到哪几个平台」。 */
+  platforms: MediaPlatformId[];
+}
+
+/**
+ * 目标平台：只收已接入的图文平台。
+ *
+ * 不传表示「沿用这一期已有的平台；一条文案都没有时用全部已接入图文平台」。
+ * 显式传空数组不合法——一期至少要有 1 个目标平台，避免静默什么都不做。
+ */
+export function readPreparePlatforms(raw: unknown): MediaPlatformId[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new ValidationError("目标平台要写成数组", { field: "platforms" });
+  }
+
+  const active = activePlatforms("image-text");
+  const platforms: MediaPlatformId[] = [];
+  for (const item of raw) {
+    const platform = active.find((candidate) => candidate.id === item);
+    if (!platform) {
+      throw new ValidationError("目标平台只能是已接入的图文平台（小红书、公众号）", {
+        field: "platforms",
+      });
+    }
+    if (!platforms.includes(platform.id)) platforms.push(platform.id);
+  }
+  if (platforms.length === 0) {
+    throw new ValidationError("至少选择一个目标平台", { field: "platforms" });
+  }
+  return platforms;
+}
+
+function resolveTargets(
+  db: AppDatabase,
+  episodeId: string,
+  requested: MediaPlatformId[] | undefined,
+): MediaPlatform[] {
+  const active = activePlatforms("image-text");
+  if (requested) {
+    return requested
+      .map((id) => active.find((platform) => platform.id === id))
+      .filter((platform): platform is MediaPlatform => Boolean(platform));
+  }
+
+  const existing = new Set(
+    db
+      .select({ platform: mediaCopies.platform })
+      .from(mediaCopies)
+      .where(eq(mediaCopies.episodeId, episodeId))
+      .all()
+      .map((row) => row.platform),
+  );
+  const inherited = active.filter((platform) => existing.has(platform.id));
+  return inherited.length > 0 ? inherited : active;
+}
+
+export interface PrepareOptions {
+  /** 目标平台；不传时沿用已有文案的平台，没有文案时用全部已接入图文平台。 */
+  platforms?: MediaPlatformId[];
+  now?: Date;
 }
 
 export function prepareCopies(
   db: AppDatabase,
   actor: ActorContext,
   episodeId: string,
-  now: Date = new Date(),
+  options: PrepareOptions = {},
 ): PrepareResult {
   const episode = getEpisode(db, actor.sub, episodeId);
+  const now = options.now ?? new Date();
   const nowIso = now.toISOString();
-  const platforms = activePlatforms("image-text");
+  const requested = readPreparePlatforms(options.platforms);
+  const platforms = resolveTargets(db, episodeId, requested);
   if (platforms.length === 0) {
     throw new DomainError("CONSTRAINT_VIOLATION", "没有可用的图文平台，先检查平台登记表");
   }
+
+  /** 已排期的期，新文案直接进「排队中」；没有排期就先备着。 */
+  const queuedStatus: MediaCopyStatus = episode.publishAt ? "queued" : "draft";
 
   let created = 0;
   let refreshed = 0;
@@ -210,7 +280,7 @@ export function prepareCopies(
       if (!existing) {
         database
           .insert(mediaCopies)
-          .values({ ...fresh, episodeId })
+          .values({ ...fresh, episodeId, status: queuedStatus })
           .run();
         created += 1;
         continue;
@@ -224,6 +294,7 @@ export function prepareCopies(
             title: fresh.title,
             body: fresh.body,
             tags: fresh.tags,
+            status: queuedStatus,
             updatedAt: nowIso,
           })
           .where(eq(mediaCopies.id, existing.id))
@@ -232,10 +303,19 @@ export function prepareCopies(
       }
     }
 
-    if (episode.status === "draft") {
+    // 有排期就是「已排期」，没排期回到「待发布」；发布中 / 已发布不动。
+    let nextEpisodeStatus: MediaEpisodeStatus | null = null;
+    if (episode.publishAt) {
+      if (episode.status === "draft" || episode.status === "ready") {
+        nextEpisodeStatus = "scheduled";
+      }
+    } else if (episode.status === "draft" || episode.status === "scheduled") {
+      nextEpisodeStatus = "ready";
+    }
+    if (nextEpisodeStatus) {
       database
         .update(mediaEpisodes)
-        .set({ status: "ready", updatedAt: nowIso })
+        .set({ status: nextEpisodeStatus, updatedAt: nowIso })
         .where(eq(mediaEpisodes.id, episodeId))
         .run();
     }
@@ -250,7 +330,13 @@ export function prepareCopies(
     });
   });
 
-  return { episodeId, copies: listCopies(db, episodeId), created, refreshed };
+  return {
+    episodeId,
+    copies: listCopies(db, episodeId),
+    created,
+    refreshed,
+    platforms: platforms.map((item) => item.id),
+  };
 }
 
 export function listCopies(db: AppDatabase, episodeId: string): CopyView[] {

@@ -2203,10 +2203,10 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 |------|------|------|------|
 | GET | `/api/admin/media` | `system:read` | 总览：设置、自动审核、平台注册表、期与文案、待处理线索、今日运营 |
 | GET | `/api/admin/media/episodes` | `system:read` | 列出期；`?limit=` |
-| POST | `/api/admin/media/episodes` | `settings:write` | 起一期 `{ sourceKind: "pack"\|"asset"\|"free", sourceId?, title?, topicText?, bodyMarkdown? }`。成功 201 |
+| POST | `/api/admin/media/episodes` | `settings:write` | 起一期 `{ sourceKind: "pack"\|"asset"\|"free", sourceId?, title?, topicText?, bodyMarkdown?, publishAt?, platforms?, prepare? }`。默认按 `platforms`（目标平台，缺省用全部已接入图文平台）一次生成文案；`prepare: false` 只起期。成功 201，响应带 `prepare` 摘要 |
 | GET | `/api/admin/media/episodes/{id}` | `system:read` | 一期详情，含各平台文案 |
 | PATCH | `/api/admin/media/episodes/{id}` | `settings:write` | 改标题、正文、排期或状态；已发布的期不能倒回 |
-| POST | `/api/admin/media/episodes/{id}/prepare` | `settings:write` | 按平台规则生成或刷新文案；成功后期限转 `ready` |
+| POST | `/api/admin/media/episodes/{id}/prepare` | `settings:write` | `{ platforms?: ["xiaohongshu"\|"wechat_mp"] }`。按平台规则生成或刷新文案；不带 `platforms` 时沿用已有文案的平台。有 `publishAt` 时新文案 `queued`、期 `scheduled`，否则 `draft` / `ready` |
 | POST | `/api/admin/media/episodes/{id}/publish` | `settings:write` | `{ publishMode?: "manual"\|"auto" }`。手动只标成待你发；自动交给本机桥接，失败只记 `failed` |
 | PATCH | `/api/admin/media/copies/{id}` | `settings:write` | 改单平台文案（标题 / 正文 / 标签 / `images` 轮播图 / `collectionId`）；超出平台字数 400，已发布 409 |
 | POST | `/api/admin/media/copies/{id}` | `settings:write` | 标记已发布 `{ externalUrl? }`；URL 先清洗，非法值不落库 |
@@ -2227,7 +2227,8 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 
 几条边界：
 
-- **平台状态机**：期 `draft → ready → scheduled → publishing → published`，异常为 `partial` / `failed` / `paused`；单平台文案 `draft → queued → publishing → published`，退回人工或失败为 `manual` / `failed` / `paused`。已发布文案冻结，改内容要新起一期。
+- **平台状态机**：期 `draft → ready → scheduled → publishing → published`，异常为 `partial` / `failed` / `paused`；单平台文案 `draft → queued → publishing → published`，退回人工或失败为 `manual` / `failed` / `paused`。有排期时生成文案直接进 `queued`、期进 `scheduled`；没有排期时是 `draft` / `ready`。已发布文案冻结，改内容要新起一期。
+- **统一分发**：起一期时勾选目标平台，一次生成这些平台的文案；目标平台只接受已接入的图文平台（小红书、公众号），空数组或抖音 / 视频号返回 400。重新生成沿用已有平台，不悄悄补建未选的平台。
 - **发布执行**：小红书走 ego lite 的 `media-publish` TaskSpace（一次 `npm run media:login` 登录后复用），公众号走官方 `draft/add` + `freepublish/submit`（需要 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET`；没配就退回 `manual`）。抖音、视频号只在注册表里标 `planned`，当前不发布。
 - **每日上限**：自动模式按「每个平台当天已发布条数」计算，到达上限就跳过并说明原因，不连发。
 - **自动审核**：只对白名单渠道、命中关键词（没设关键词则不限）、去重后未重复、且没超每日上限的待审核题目生效。通过备注写「自动通过：命中规则」，审计动作 `demand.topic.auto_review`，任何一条可撤回。生成内容仍带「生成内容」标记，**不自动打分、不自动写进内库**。

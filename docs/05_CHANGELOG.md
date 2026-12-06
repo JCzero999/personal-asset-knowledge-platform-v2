@@ -1,4 +1,13 @@
-## 2026-12-06（P0-1：公众号页面填写）
+## 2026-12-06（P0-2：统一分发）
+
+- `/admin/media` 起一期时新增「目标平台」勾选（小红书 / 公众号）；提交后一次生成所选平台的文案，不再需要先建期、再逐平台点生成。见 ADR-071。
+- `POST /api/admin/media/episodes` 支持 `platforms` 与 `prepare: false`：默认起好期就生成所选平台文案；`prepare: false` 只起期。
+- `POST /api/admin/media/episodes/{id}/prepare` 可带 `platforms`；不带时沿用这一期已有文案的平台，一条文案都没有时才用全部已接入图文平台。
+- 排期进入队列：期有 `publishAt` 时，新文案状态为 `queued`、期状态为 `scheduled`；没有排期时文案为 `draft`、期为 `ready`。手动「发布」和运营循环 auto 调度都从这份队列走，失败仍只记 `failed`。
+- 期卡片里的「重新生成文案」同样按目标平台勾选，不会把没选的平台悄悄建出来；已改过或已发布的文案不覆盖。
+- 新增 4 条测试：目标平台过滤、沿用已有平台、非法 / 空目标平台、排期后 queued / scheduled；另加 1 条 auto 调度排队文案的测试。
+- 验证：`npm run typecheck`、`npm run lint`（0 error）、`npm run build`、全量 Vitest（96 个文件 / 1198 通过 / 5 跳过）通过。未改评分、首页入口、收入口径与桥接发布行为。
+
 
 - `scripts/media-bridge.mts` 新增公众号页面填写分支：没有 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时，用 ego lite 在已登录的 `mp.weixin.qq.com` 新建文章，填标题、正文（Markdown→HTML 粘贴）和封面，停在「发表」前，返回 `manual: true`、`externalUrl: null`。
 - 封面优先复用公众号图片库中同名图片，缺了才上传；封面选择走「从图片库选择 → 下一步 → 确认」。

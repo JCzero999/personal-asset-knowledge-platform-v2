@@ -105,6 +105,49 @@ describe("自媒体运营：期与平台文案", () => {
     expect(episodeAfter.status).toBe("ready");
   });
 
+  it("一次只生成目标平台的文案，重新生成沿用已有平台", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "pack",
+      sourceId: "pack_media_1",
+    });
+    const first = prepareCopies(handle.db, actor, episode.id, {
+      platforms: ["xiaohongshu"],
+    });
+    expect(first.platforms).toEqual(["xiaohongshu"]);
+    expect(first.copies.map((item) => item.platform)).toEqual(["xiaohongshu"]);
+
+    // 不传 platforms 时沿用这一期已有的平台，不会偷偷把公众号也建出来。
+    const again = prepareCopies(handle.db, actor, episode.id);
+    expect(again.copies.map((item) => item.platform)).toEqual(["xiaohongshu"]);
+  });
+
+  it("目标平台只接受已接入的图文平台", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "pack",
+      sourceId: "pack_media_1",
+    });
+    expect(() =>
+      prepareCopies(handle.db, actor, episode.id, { platforms: ["douyin"] }),
+    ).toThrow(ValidationError);
+    expect(() =>
+      prepareCopies(handle.db, actor, episode.id, { platforms: [] }),
+    ).toThrow(/至少选择一个目标平台/);
+  });
+
+  it("排期后文案进排队，期变已排期", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "free",
+      title: "排期的一期",
+      topicText: "简历怎么改",
+      bodyMarkdown: "# 简历怎么改\n\n先改最近一段经历。",
+      publishAt: "2027-01-01T09:00:00.000Z",
+    });
+    const result = prepareCopies(handle.db, actor, episode.id);
+    expect(result.copies.length).toBe(2);
+    expect(result.copies.every((item) => item.status === "queued")).toBe(true);
+    expect(getEpisode(handle.db, actor.sub, episode.id).status).toBe("scheduled");
+  });
+
   it("轮播图和合集能存下来，按平台限制张数", async () => {
     const episode = await createEpisode(handle.db, actor, {
       sourceKind: "pack",
