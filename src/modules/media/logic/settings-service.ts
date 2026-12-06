@@ -1,0 +1,112 @@
+import { and, eq, gte, lt, sql } from "drizzle-orm";
+
+import { ValidationError } from "@/domain/errors";
+import type { MediaPublishMode, MediaPlatformId } from "@/lib/media";
+import { isMediaPublishMode } from "@/lib/media";
+import type { ActorContext } from "@/server/authz";
+import type { AppDatabase } from "@/server/db/client";
+import { mediaCopies, mediaEpisodes, mediaSettings } from "@/server/db/schema";
+import { writeAudit } from "@/server/services/audit-service";
+
+import { isRecord, readPositiveInt } from "./fields";
+
+/**
+ * 自媒体运营设置：发布模式与每日上限。
+ *
+ * 默认 manual：平台只准备文案，最后一下由人点。
+ * 打开 auto 后，运营循环可以把到期的期交给本机桥接自动发布，
+ * 但仍受每日上限约束；桥接不可用时退回 manual，不伪造成功。
+ */
+
+export interface MediaSettingsView {
+  ownerSub: string;
+  publishMode: MediaPublishMode;
+  dailyLimit: number;
+  updatedAt: string | null;
+}
+
+const DEFAULT_LIMIT = 3;
+
+export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSettingsView {
+  const row = db.select().from(mediaSettings).where(eq(mediaSettings.ownerSub, ownerSub)).get();
+  if (!row) {
+    return {
+      ownerSub,
+      publishMode: "manual",
+      dailyLimit: DEFAULT_LIMIT,
+      updatedAt: null,
+    };
+  }
+  return {
+    ownerSub: row.ownerSub,
+    publishMode: row.publishMode as MediaPublishMode,
+    dailyLimit: row.dailyLimit,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function saveMediaSettings(
+  db: AppDatabase,
+  actor: ActorContext,
+  body: unknown,
+  now: Date = new Date(),
+): MediaSettingsView {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const current = readMediaSettings(db, actor.sub);
+  const publishMode = body.publishMode ?? current.publishMode;
+  if (!isMediaPublishMode(publishMode)) {
+    throw new ValidationError("发布模式只能是 manual 或 auto", { field: "publishMode" });
+  }
+  const dailyLimit =
+    body.dailyLimit === undefined
+      ? current.dailyLimit
+      : readPositiveInt(body.dailyLimit, "dailyLimit", 20);
+
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .insert(mediaSettings)
+      .values({ ownerSub: actor.sub, publishMode, dailyLimit, updatedAt: nowIso })
+      .onConflictDoUpdate({
+        target: mediaSettings.ownerSub,
+        set: { publishMode, dailyLimit, updatedAt: nowIso },
+      })
+      .run();
+
+    writeAudit(database, {
+      actor,
+      action: "media.settings.update",
+      targetType: "media_settings",
+      targetId: actor.sub,
+      detail: { publishMode, dailyLimit },
+      createdAt: nowIso,
+    });
+  });
+
+  return readMediaSettings(db, actor.sub);
+}
+
+/** 今天已经发到某平台的条数。跨零点按本地日期算。 */
+export function publishedToday(
+  db: AppDatabase,
+  ownerSub: string,
+  platform: MediaPlatformId,
+  today: string,
+): number {
+  const row = db
+    .select({ n: sql<number>`count(*)` })
+    .from(mediaCopies)
+    .innerJoin(mediaEpisodes, eq(mediaEpisodes.id, mediaCopies.episodeId))
+    .where(
+      and(
+        eq(mediaEpisodes.ownerSub, ownerSub),
+        eq(mediaCopies.platform, platform),
+        eq(mediaCopies.status, "published"),
+        gte(mediaCopies.publishedAt, `${today}T00:00:00`),
+        lt(mediaCopies.publishedAt, `${today}T23:59:59.999Z`),
+      ),
+    )
+    .get();
+  return Number(row?.n ?? 0);
+}

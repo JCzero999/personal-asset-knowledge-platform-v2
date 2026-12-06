@@ -210,7 +210,7 @@ describe("模块边界", () => {
       const file = path.join(contractDir, name);
       const specs = importsOf(file).map((item) => item.spec);
       expect(specs, name).toHaveLength(1);
-      expect(specs[0], name).toMatch(/^@\/modules\/(content|asset|graph|admin)\/logic\//);
+      expect(specs[0], name).toMatch(/^@\/modules\/[a-z-]+\/logic\//);
     }
   });
 });

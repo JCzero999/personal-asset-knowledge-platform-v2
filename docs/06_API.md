@@ -325,10 +325,26 @@
 | POST | `/api/admin/demand-topics` | 自己补一条需求题目（需 `settings:write`） | 201 |
 | POST | `/api/admin/demand-topics/{id}` | 通过或拒绝一条待审核题目 | 200 |
 | POST | `/api/admin/demand-topics/collect` | 马上按官方渠道收一轮；缺密钥则跳过 | 200 |
+| GET | `/api/admin/generated-packs` | 生成知识包列表（需 `system:read`） | 200 |
+| POST | `/api/admin/demand-topics/{id}/generate` | 从已通过题目生成知识包（需 `settings:write`） | 201 |
+| GET | `/api/admin/generated-packs/{id}/export` | 下载生成知识包（需 `object:export`） | 200 |
+| POST | `/api/admin/generated-packs/{id}/list` | 上架到闲鱼（需 `settings:write`） | 201 |
+| GET | `/api/admin/commerce/listings` | 闲鱼上架记录（需 `system:read`） | 200 |
+| GET | `/api/commerce/delivery/{token}` | 公开交付链接（随机 token，无需登录） | 200 |
+| GET | `/api/admin/revenue` | 收入汇总与记录（需 `system:read`） | 200 |
+| POST | `/api/admin/revenue` | 记一笔闲鱼收入（需 `settings:write`） | 201 |
+| GET | `/api/admin/delivery` | 交付渠道与本月收支（需 `system:read`） | 200 |
+| GET | `/api/admin/delivery/costs` | 经营开支列表（需 `system:read`） | 200 |
+| POST | `/api/admin/delivery/costs` | 记一笔经营开支（需 `settings:write`） | 201 |
+| DELETE | `/api/admin/delivery/costs/{id}` | 删一笔经营开支（需 `settings:write`） | 200 |
+| POST | `/api/admin/generated-packs/{id}/promote` | 把生成知识包存进知识库（需 `object:write`） | 201 |
+| POST | `/api/admin/delivery/orders/sync` | 从本机工具回写成交订单（需 `settings:write`）；桥接不可用时 200 + `skipped` | 200 |
 
-合计 **67 条**「方法 × 路径」接口：**64 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **56 个导出 JSON 接口的 `route.ts` 文件**上。67 与 56 的差额来自 10 个挂了多个方法的文件（多出 11 条）：`/api/objects`（GET + POST）、`/api/objects/{id}`（GET + PATCH + DELETE）、`/api/objects/{id}/content`（GET + POST）、`/api/objects/{id}/library`（GET + POST）、`/api/vocabulary/categories/{code}`（PATCH + DELETE）、`/api/vocabulary/tags/{id}`（PATCH + DELETE）、`/api/settings/llm`（GET + PUT）、`/api/settings/import`（GET + PUT）、`/api/import/jobs`（GET + POST）、`/api/agent-tools`（GET + POST）。
+合计 **108 条**「方法 × 路径」接口：**105 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **85 个导出 JSON 接口的 `route.ts` 文件**上。差额 23 条来自挂了多个方法的文件（例如 `/api/objects`、`/api/objects/{id}`、`/api/settings/llm`、`/api/agent-tools`、`/api/admin/revenue`、`/api/admin/media/episodes`、`/api/admin/media/settings`）。
 
-另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 67 条能力数，也不在 56 个文件里。仓库里 `src/app/api` 下共 **58 个 `route.ts`**（56 + 这 2 个）。
+另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 108 条能力数，也不在 85 个 JSON 文件里。仓库里 `src/app/api` 下共 **87 个 `route.ts`**（85 + 这 2 个）。
+
+> 2026-12-06 按代码重核：`src/app/api/**/route.ts` 共 87 个文件，导出 HTTP 方法 118 个；减去 2 条 308 跳转文件的 10 个方法，能力数为 **108**（105 业务 / 系统 + 3 Logto），JSON 接口文件 **85** 个。此前各节末尾的增量注记保留当时口径，不再逐个回填。
 
 > 2026-11-14 按代码逐条重核：上一版写的「47 条 / 39 个文件」比实际少 6 条，表格行数当时已含这 6 条但汇总数字没改。以后以「表格行数 − 2 条 308 行 = 能力数」与 `route.ts` 实际导出为准。
 >
@@ -2154,6 +2170,71 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 成功的题目对象只有：`id`、`topicText`、`channel`（`manual` / `douyin` / `x`）、`sourceUrl`、`sourceTopicId`、`status`、`collectedAt`、`reviewedAt`。
 
 2026-12-04：上面四条使方法×路径由 67 增至 71，JSON 路由文件由 56 增至 59，`route.ts` 由 58 增至 61。
+
+### 7.12 生成知识包、闲鱼上架与收入（ADR-055～ADR-058）
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/generated-packs` | `system:read` | 当前账号生成过的知识包 |
+| POST | `/api/admin/demand-topics/{id}/generate` | `settings:write` | 从已通过题目生成；未通过返回 409 |
+| GET | `/api/admin/generated-packs/{id}/export` | `object:export` | 返回 `{ filename, markdown, generated: true }` |
+| POST | `/api/admin/generated-packs/{id}/list` | `settings:write` | 正文 `{ priceFen }`；配置不全时仍 201，状态 `skipped` |
+| GET | `/api/admin/commerce/listings` | `system:read` | 上架记录与交付链接 |
+| GET | `/api/commerce/delivery/{token}` | 随机 token | 公开下载；只放行 `listed` / `delisted` |
+| GET | `/api/admin/revenue` | `system:read` | `{ summary, entries }`，只含闲鱼收入 |
+| POST | `/api/admin/revenue` | `settings:write` | `{ entryDate?, amountFen, listingId?, externalOrderId?, note? }` |
+| GET | `/api/admin/delivery` | `system:read` | `{ channels, mediums, costs, analysis }`；渠道是声明式登记，不发请求 |
+| GET | `/api/admin/delivery/costs` | `system:read` | 经营开支列表（ADR-066） |
+| POST | `/api/admin/delivery/costs` | `settings:write` | `{ spentAt?, category, label, amountFen, note? }` |
+| DELETE | `/api/admin/delivery/costs/{id}` | `settings:write` | 只删自己名下的记录 |
+| POST | `/api/admin/generated-packs/{id}/promote` | `object:write` | `{ packId, objectId, title }`；已入过库返回 409 |
+| POST | `/api/admin/delivery/orders/sync` | `settings:write` | `{ skipped, reason, fetched, created, duplicated, rejected, createdOrders }` |
+
+生成物写 `generated_packs`，不写 `objects`，不参与现有打分。闲鱼上架只走闲管家开放平台官方接口；官方没有无物流发货接口，自动发货由管家侧发送交付链接。
+
+2026-12-05：新增 7 个 `route.ts`、8 条方法；当前 83 条方法、69 个 JSON 路由文件、共 71 个 `route.ts`。
+2026-12-06：新增交付与经营接口 3 个 `route.ts`、4 条方法（ADR-066）；再新增入库与订单回写 2 个 `route.ts`、2 条方法（ADR-067）。
+
+### 7.13 自媒体运营（ADR-068）
+
+平台只做中控：期、各平台文案、数据、线索、规则。它**不存账号密码，也不存 Cookie**；真正的发布动作在本机桥接 `scripts/media-bridge.mts`，桥接不可用时自动模式退回「等你自己发」，平台本身照常可用。
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/media` | `system:read` | 总览：设置、自动审核、平台注册表、期与文案、待处理线索、今日运营 |
+| GET | `/api/admin/media/episodes` | `system:read` | 列出期；`?limit=` |
+| POST | `/api/admin/media/episodes` | `settings:write` | 起一期 `{ sourceKind: "pack"\|"asset"\|"free", sourceId?, title?, topicText?, bodyMarkdown? }`。成功 201 |
+| GET | `/api/admin/media/episodes/{id}` | `system:read` | 一期详情，含各平台文案 |
+| PATCH | `/api/admin/media/episodes/{id}` | `settings:write` | 改标题、正文、排期或状态；已发布的期不能倒回 |
+| POST | `/api/admin/media/episodes/{id}/prepare` | `settings:write` | 按平台规则生成或刷新文案；成功后期限转 `ready` |
+| POST | `/api/admin/media/episodes/{id}/publish` | `settings:write` | `{ publishMode?: "manual"\|"auto" }`。手动只标成待你发；自动交给本机桥接，失败只记 `failed` |
+| PATCH | `/api/admin/media/copies/{id}` | `settings:write` | 改单平台文案（标题 / 正文 / 标签 / `images` 轮播图 / `collectionId`）；超出平台字数 400，已发布 409 |
+| POST | `/api/admin/media/copies/{id}` | `settings:write` | 标记已发布 `{ externalUrl? }`；URL 先清洗，非法值不落库 |
+| GET | `/api/admin/media/metrics` | `system:read` | 近期数据；`?episodeId=` |
+| POST | `/api/admin/media/metrics` | `settings:write` | 记一条 `{ copyId, collectedAt?, views?, likes?, comments?, shares?, followersDelta? }`；同文案同时间幂等更新 |
+| GET | `/api/admin/media/leads` | `system:read` | 线索列表；`?status=pending\|converted\|ignored\|all` |
+| POST | `/api/admin/media/leads` | `settings:write` | 收一条线索 `{ channel, questionText }`。只留题目文字；同一句话重复 409 |
+| POST | `/api/admin/media/leads/{id}` | `settings:write` | `{ action: "convert"\|"ignore"\|"get" }`。convert 建需求主题并跑一次自动审核 |
+| GET | `/api/admin/media/collections` | `system:read` | 合集 / 系列列表 |
+| POST | `/api/admin/media/collections` | `settings:write` | 登记合集 `{ platform, name, description?, platformCollectionId? }`；同名 409 |
+| GET | `/api/admin/media/collections/{id}` | `system:read` | 单个合集 |
+| PATCH | `/api/admin/media/collections/{id}` | `settings:write` | 改名字、简介或平台合集 ID |
+| GET | `/api/admin/media/settings` | `system:read` | 发布模式与每日上限 |
+| PATCH | `/api/admin/media/settings` | `settings:write` | `{ publishMode: "manual"\|"auto", dailyLimit }`；上限 1–20 |
+| GET | `/api/admin/demand-topics/auto-review` | `system:read` | 需求自动审核设置（ADR-069） |
+| PATCH | `/api/admin/demand-topics/auto-review` | `settings:write` | `{ enabled, channels, keywords, dailyLimit }`；审计 `demand.auto_review.settings` |
+| POST | `/api/admin/demand-topics/{id}/revoke` | `settings:write` | 撤回自动通过，退回待审核；只接受备注以「自动通过」开头的条目 |
+
+几条边界：
+
+- **平台状态机**：期 `draft → ready → scheduled → publishing → published`，异常为 `partial` / `failed` / `paused`；单平台文案 `draft → queued → publishing → published`，退回人工或失败为 `manual` / `failed` / `paused`。已发布文案冻结，改内容要新起一期。
+- **发布执行**：小红书走 ego lite 的 `media-publish` TaskSpace（一次 `npm run media:login` 登录后复用），公众号走官方 `draft/add` + `freepublish/submit`（需要 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET`；没配就退回 `manual`）。抖音、视频号只在注册表里标 `planned`，当前不发布。
+- **每日上限**：自动模式按「每个平台当天已发布条数」计算，到达上限就跳过并说明原因，不连发。
+- **自动审核**：只对白名单渠道、命中关键词（没设关键词则不限）、去重后未重复、且没超每日上限的待审核题目生效。通过备注写「自动通过：命中规则」，审计动作 `demand.topic.auto_review`，任何一条可撤回。生成内容仍带「生成内容」标记，**不自动打分、不自动写进内库**。
+- **线索**：只记渠道与题目文字，不记评论者名字、账号、头像；转成需求后仍走同一套审核，不直接进知识库。
+- **数据与收入分开**：阅读、点赞、评论、涨粉只进 `media_metrics` 与「今日运营」，不写收入看板；收入看板口径不变。
+
+2026-12-06：新增 12 个 `route.ts`、19 条方法（ADR-068 / ADR-069）；随后新增轮播图与合集，补 2 个 `route.ts`、4 条方法。仓库当前 108 条能力、85 个 JSON 文件、87 个 `route.ts`。
 
 ---
 

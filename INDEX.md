@@ -39,6 +39,8 @@ docs/screenshots/  docs/mockups/  docs/reference/   截图和视觉参照，留�
 | `docs/18_REQUIREMENTS_LLM_PREVIEW.md` | active | 历史规格/设计，部分条款已被后续 ADR 取代，为免打断链接暂不移动。 | 大模型预览需求稿。 | 原产品 Phase 记录 |
 | `docs/19_DESIGN_LLM_PREVIEW.md` | active | 历史规格/设计，部分条款已被后续 ADR 取代，为免打断链接暂不移动。 | 大模型预览设计稿。 | 原产品 Phase 记录 |
 | `docs/20_FOLLOWUP_BLUEPRINT.md` | active | 阶段 5 之后的唯一后续依据。本地工具不得加蓝图里没有的功能。 | 核对语音里说定的完整计划。 | 后续工作 |
+| `docs/21_MONETIZATION_PLAYBOOK.md` | active | 卖法指引，只指导人怎么上架和复盘，不改系统功能。 | 上架文案、投放节奏、10 天复盘口径。 | 后续工作（ADR-061） |
+| `docs/22_TODO.md` | active | 当前未完成事项的唯一清单；只记待办，不记历史。 | 接手时按 P0 → P1 → P2 做，先看「需要使用者参与」那张表。 | 后续工作 |
 | `docs/REGRESSION_CHECKLIST.md` | active | 已有功能的回归清单。 | 改完后核对旧功能没被弄坏。 | 阶段 0 起 |
 | `docs/archive/01_PHASE1_DESIGN.md` | deprecated | 早期设计草案，已被后来的实现和 ADR 取代。 | 历史材料，只供回看。 | 阶段 0 之前的旧材料 |
 | `docs/archive/14_REFERENCE_RESEARCH.md` | deprecated | 一次性开源调研，不是当前规格。 | 历史材料，只供回看。 | 阶段 0 之前的旧材料 |
@@ -53,8 +55,11 @@ docs/screenshots/  docs/mockups/  docs/reference/   截图和视觉参照，留�
 | `docs/modules/admin.md` | active | 当前业务模块的能力说明。 | 说明这个模块做什么、不做什么。 | 阶段 3 模块边界；demand 属于后续工作 |
 | `docs/modules/asset.md` | active | 当前业务模块的能力说明。 | 说明这个模块做什么、不做什么。 | 阶段 3 模块边界；demand 属于后续工作 |
 | `docs/modules/content.md` | active | 当前业务模块的能力说明。 | 说明这个模块做什么、不做什么。 | 阶段 3 模块边界；demand 属于后续工作 |
-| `docs/modules/demand.md` | active | 当前业务模块的能力说明。 | 说明这个模块做什么、不做什么。 | 阶段 3 模块边界；demand 属于后续工作 |
+| `docs/modules/demand.md` | active | 当前业务模块的能力说明。 | 说明这个模块做什么、不做什么。 | 阶段 3 模块边界；ADR-069 自动审核 |
+| `docs/modules/media.md` | active | 自媒体运营模块说明。 | 看期、平台文案、发布、数据与线索的边界。 | ADR-068 / ADR-069 |
+| `docs/modules/delivery.md` | active | 交付与经营模块说明。 | 看渠道登记、交付方式与本月收支的边界。 | ADR-066 |
 | `docs/modules/graph.md` | active | 当前业务模块的能力说明。 | 说明这个模块做什么、不做什么。 | 阶段 3 模块边界；demand 属于后续工作 |
+| `docs/modules/studio.md` | active | 生成知识包、闲鱼上架、收入与销售反馈的模块说明。 | 看生成物和销售能力的边界。 | ADR-055～ADR-058 |
 | `docs/prompts/maintain-docs.md` | active | 文档维护规则，当前仍要遵守。 | 告诉助手何时改哪份文档。 | 全程 |
 | `docs/reference/galaxy-reference.png` | active | 参照图，留在原处，不是当前规格正文。 | 做视觉对照。 | 原产品视觉 |
 | `docs/screenshots/graph-glass-2d-1920.png` | active | 验收或联调时留下的截图，不是规格正文。 | 看某次界面长什么样。 | 原产品各阶段验收 |
@@ -191,7 +196,13 @@ docs/screenshots/  docs/mockups/  docs/reference/   截图和视觉参照，留�
 | `src/modules/content/README.md` | active | 模块自带的说明或边界，和代码放在一起。 | 看该模块的适用和不适用。 | 阶段 3；demand 属于后续工作 |
 | `src/modules/content/policy.md` | active | 模块自带的说明或边界，和代码放在一起。 | 看该模块的适用和不适用。 | 阶段 3；demand 属于后续工作 |
 | `src/modules/demand/README.md` | active | 模块自带的说明或边界，和代码放在一起。 | 看该模块的适用和不适用。 | 阶段 3；demand 属于后续工作 |
-| `src/modules/demand/policy.md` | active | 模块自带的说明或边界，和代码放在一起。 | 看该模块的适用和不适用。 | 阶段 3；demand 属于后续工作 |
+| `src/modules/demand/policy.md` | active | 模块自带的说明或边界，和代码放在一起。 | 看该模块的适用和不适用。 | 阶段 3；ADR-069 自动审核 |
+| `src/modules/media/README.md` | active | 自媒体运营模块说明。 | 看代码分工与入口。 | ADR-068 / ADR-069 |
+| `src/modules/media/policy.md` | active | 自媒体运营的适用和不适用。 | 看哪些事不做、怎么降级。 | ADR-068 / ADR-069 |
+| `src/modules/delivery/README.md` | active | 交付与经营模块说明。 | 看代码分工与入口。 | ADR-066 |
+| `src/modules/delivery/policy.md` | active | 交付与经营的适用和不适用。 | 看哪些事不做。 | ADR-066 |
+| `src/modules/studio/README.md` | active | 生成与销售模块说明。 | 看生成物和销售能力的边界。 | ADR-055～ADR-058 |
+| `src/modules/studio/policy.md` | active | 生成与销售的适用和不适用。 | 看哪些事不做。 | ADR-055～ADR-058 |
 | `src/modules/graph/README.md` | active | 模块自带的说明或边界，和代码放在一起。 | 看该模块的适用和不适用。 | 阶段 3；demand 属于后续工作 |
 | `src/modules/graph/policy.md` | active | 模块自带的说明或边界，和代码放在一起。 | 看该模块的适用和不适用。 | 阶段 3；demand 属于后续工作 |
 | `src/server/adapters/ragflow/README.md` | active | 代码旁边的说明，描述当前实现。 | 看这一层代码负责什么。 | 当前实现 |

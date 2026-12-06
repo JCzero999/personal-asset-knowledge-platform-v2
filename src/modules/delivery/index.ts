@@ -1,0 +1,76 @@
+import { analyzeBusiness, type BusinessAnalysis } from "./logic/analysis";
+import {
+  DELIVERY_CHANNELS,
+  DELIVERY_MEDIUMS,
+  activeChannels,
+  plannedChannels,
+  type DeliveryChannel,
+  type DeliveryMedium,
+} from "./logic/channels";
+import { listOperatingCosts, type OperatingCostView } from "./logic/cost-service";
+import { DELIVERY_MONTHLY_TARGET_FEN } from "@/lib/delivery";
+import { listRevenueEntries } from "@/modules/studio";
+import type { AppDatabase } from "@/server/db/client";
+
+/**
+ * 交付模块的对外能力（ADR-066）。
+ *
+ * 渠道是声明式登记表，经营分析是纯算术 + 一次只读汇总；
+ * 这里不发请求、不上架、不发消息。
+ */
+
+export { DELIVERY_MONTHLY_TARGET_FEN } from "@/lib/delivery";
+
+export interface DeliveryOverview {
+  channels: readonly DeliveryChannel[];
+  mediums: readonly DeliveryMedium[];
+  activeCount: number;
+  plannedCount: number;
+  costs: readonly OperatingCostView[];
+  analysis: BusinessAnalysis;
+}
+
+export function deliveryOverview(
+  db: AppDatabase,
+  ownerSub: string,
+  now: Date = new Date(),
+): DeliveryOverview {
+  const revenue = listRevenueEntries(db, ownerSub, 400).map((item) => ({
+    entryDate: item.entryDate,
+    amountFen: item.amountFen,
+  }));
+  const costs = listOperatingCosts(db, ownerSub);
+
+  return {
+    channels: DELIVERY_CHANNELS,
+    mediums: DELIVERY_MEDIUMS,
+    activeCount: activeChannels().length,
+    plannedCount: plannedChannels().length,
+    costs,
+    analysis: analyzeBusiness({
+      revenue,
+      costs: costs.map((item) => ({
+        spentAt: item.spentAt,
+        category: item.category,
+        amountFen: item.amountFen,
+      })),
+      now,
+      monthlyTargetFen: DELIVERY_MONTHLY_TARGET_FEN,
+    }),
+  };
+}
+
+export { analyzeBusiness, monthBounds } from "./logic/analysis";
+export { DEAD_ORDER_STATES, syncOrders, type OrderSyncResult } from "./logic/order-sync";
+export { addOperatingCost, deleteOperatingCost, listOperatingCosts, parseCostBody } from "./logic/cost-service";
+export {
+  DELIVERY_CHANNELS,
+  DELIVERY_MEDIUMS,
+  activeChannels,
+  capabilityLabel,
+  channelById,
+  plannedChannels,
+} from "./logic/channels";
+export type { BusinessAnalysis, DailyPoint } from "./logic/analysis";
+export type { ChannelCapability, ChannelState, DeliveryChannel, DeliveryMedium } from "./logic/channels";
+export type { CostCategory, OperatingCostInput, OperatingCostView } from "./logic/cost-service";

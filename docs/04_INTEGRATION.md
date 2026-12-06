@@ -193,6 +193,56 @@
 
 代码调用的官方地址：`https://open.douyin.com/oauth/client_token/`、`https://open.douyin.com/hotsearch/sentences/`、`https://api.x.com/2/tweets/search/recent`。没有密钥或官方拒绝时只记跳过或失败。不要把真实密钥写进本文档。
 
+## 生成知识包、闲鱼上架与收入（代码已接，本环境未实测）
+
+本环境没有大模型之外的闲管家凭据，也没有发出真实上架请求。下面是代码实际读取的变量名与调用的官方地址，不是实测结果。
+
+| 变量名 | 用途 |
+|--------|------|
+| `APP_URL` | 生成交付链接的站点地址；不填按 `http://localhost:3000` |
+| `XIANYU_BUTLER_APP_ID` / `XIANYU_BUTLER_APP_SECRET` | 闲管家开放平台应用凭据 |
+| `XIANYU_BUTLER_MCH_ID` / `XIANYU_BUTLER_MCH_SECRET` | 商户凭据 |
+| `XIANYU_BUTLER_USER_NAME` | 闲鱼会员名 |
+| `XIANYU_BUTLER_CHANNEL_CAT_ID` | 官方类目 hash |
+| `XIANYU_BUTLER_IMAGE_URLS` | 至少一张公网封面图，多个用逗号分隔 |
+| `XIANYU_BUTLER_PROVINCE` / `CITY` / `DISTRICT` | 发货地区编码 |
+| `XIANYU_BUTLER_STOCK` | 库存，默认 100 |
+| `XIANYU_BUTLER_ITEM_BIZ_TYPE` / `SP_BIZ_TYPE` | 商品业务类型，默认 2 / 1，需按官方类目确认 |
+
+官方地址与调用方式：
+
+- 基础地址 `https://open.goofish.pro`；
+- 创建商品 `POST /api/open/product/create`；
+- 上架商品 `POST /api/open/product/publish`；
+- 查询参数 `appid`、`timestamp`、`sign`；签名 `md5(app_id,app_secret,body_md5,timestamp,mch_id,mch_secret)`，成功码 `code = 0`；
+- 官方没有无物流的自动发货接口。系统生成 `GET /api/commerce/delivery/<token>` 的公开下载链接，由管家侧的自动发货消息发送；`listed` / `delisted` 才放行。
+
+生成内容与个人资产隔离：写 `generated_packs`，不写 `objects`，不打分，不排评分队列。
+
+交付链接要买家能打开。`APP_URL` 是 localhost 时只能自己测试；正式上架需要一个买家可访问的公网地址，或按哲学 Skill 的本地桥接方式暴露这一条下载路由。
+
+## 自媒体发布桥接（ADR-068 / ADR-069）
+
+平台不直接保存账号凭据。发布由本机 `scripts/media-bridge.mts` 执行，平台只通过 HTTP 下发任务：
+
+| 变量名 | 用途 |
+|--------|------|
+| `MEDIA_BRIDGE_PORT` | 桥接端口，默认 `9400` |
+| `MEDIA_BRIDGE_BASE_URL` | 平台调桥接的地址，默认 `http://127.0.0.1:9400` |
+| `MEDIA_BRIDGE_TOKEN` | 平台与桥接之间的 Bearer token；只放 `.env.local` |
+| `EGO_BROWSER_BIN` | ego-browser 可执行文件路径，默认从 PATH 找 |
+| `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` | 公众号官方 API；不填则公众号退回 `manual` |
+| `WECHAT_MP_AUTHOR` | 公众号作者名，可空 |
+
+使用顺序：
+
+1. `npm run media:check`：确认 ego-browser 与配置可读。
+2. `npm run media:login`：在 ego lite 的 `media-publish` TaskSpace 里打开小红书创作页与公众号后台，各登录一次。登录态只在本机浏览器。
+3. `npm run media:bridge`：启动桥接；`GET /health` 返回 `{ ok, ego, space, wechatApi }`。
+4. 在 `/admin/media` 打开自动发布或保持 `manual`；自动模式受平台每日上限限制。
+
+降级行为：桥接未启动、token 不匹配、ego-browser 缺失、公众号缺密钥，都只让对应文案退回 `manual` 或记 `failed`，平台其他功能照常可用。发布失败不重试到失控，也不伪造链接。
+
 ## 设计草案（非已验证集成）
 
 - [DRAFT：元数据、content_ref、四阶段状态机与 Logto 清单](archive/01_PHASE1_DESIGN.md)

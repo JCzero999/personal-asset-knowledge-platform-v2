@@ -758,3 +758,470 @@ export const demandTopics = sqliteTable(
 
 export type DemandTopicRow = typeof demandTopics.$inferSelect;
 export type NewDemandTopicRow = typeof demandTopics.$inferInsert;
+
+/**
+ * 生成的知识包（ADR-055）。
+ *
+ * 与 `objects` 完全隔离：这是模型根据已通过需求主题写出的草稿，
+ * 不是使用者实践过的原始知识，不参与现有六维 / 五维打分，也不写进内库。
+ * `generated` 始终为 1，作为「生成内容」标记的数据库护栏。
+ *
+ * 每次生成追加一行，不覆盖旧结果；`demand_topic_id` 只做来源线索，
+ * 同一题目可以生成多版。
+ */
+export const generatedPacks = sqliteTable(
+  "generated_packs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    demandTopicId: text("demand_topic_id")
+      .notNull()
+      .references(() => demandTopics.id),
+    /** 生成时的题目快照：题目以后被改，也还能看出这一版依据什么。 */
+    topicText: text("topic_text").notNull(),
+    sourceUrl: text("source_url"),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    /** 已带「生成内容」标记的完整 Markdown，下载时原样返回。 */
+    bodyMarkdown: text("body_markdown").notNull(),
+    /** 生成时引用的内库资产，JSON 数组 [{ id, title }]。 */
+    evidence: text("evidence").notNull(),
+    model: text("model").notNull(),
+    generated: integer("generated", { mode: "boolean" }).notNull().default(true),
+    generatedAt: text("generated_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("generated_packs_generated_check", sql`generated = 1`),
+    check(
+      "generated_packs_topic_text_check",
+      sql`length(topic_text) >= 2 AND length(topic_text) <= 200`,
+    ),
+    check("generated_packs_title_check", sql`length(title) >= 1 AND length(title) <= 60`),
+    check("generated_packs_summary_check", sql`length(summary) >= 1 AND length(summary) <= 300`),
+    check("generated_packs_body_check", sql`length(body_markdown) > 0`),
+    check("generated_packs_model_check", sql`length(model) > 0`),
+    index("generated_packs_owner_time_idx").on(table.ownerSub, table.generatedAt),
+    index("generated_packs_topic_idx").on(table.demandTopicId, table.generatedAt),
+  ],
+);
+
+export type GeneratedPackRow = typeof generatedPacks.$inferSelect;
+export type NewGeneratedPackRow = typeof generatedPacks.$inferInsert;
+
+/**
+ * 生成知识包 → 内/外库资产的去向（ADR-067）。
+ *
+ * 一份生成物最多入库一次；删掉资产不回收这条记录，避免同一份包被重复入库。
+ */
+export const packAssetLinks = sqliteTable(
+  "pack_asset_links",
+  {
+    packId: text("pack_id")
+      .primaryKey()
+      .references(() => generatedPacks.id),
+    ownerSub: text("owner_sub").notNull(),
+    objectId: text("object_id")
+      .notNull()
+      .references(() => objects.id),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("pack_asset_links_object_uq").on(table.objectId),
+    index("pack_asset_links_owner_idx").on(table.ownerSub),
+  ],
+);
+
+export type PackAssetLinkRow = typeof packAssetLinks.$inferSelect;
+export type NewPackAssetLinkRow = typeof packAssetLinks.$inferInsert;
+
+/**
+ * 闲鱼上架记录（ADR-056）。
+ *
+ * 只通过闲管家开放平台（open.goofish.pro）的官方接口创建与发布商品，
+ * 不抓网页、不用个人 Cookie。没有配置完整的应用密钥、闲鱼会员名、
+ * 类目、图片与地区时，记录为 skipped，不发起请求，也不猜默认值。
+ *
+ * `delivery_token` 是公开下载链接的随机凭据；管家侧的自动发货消息
+ * 可以填这个链接。token 本身不是密钥，泄露只影响这一份知识包。
+ */
+export const commerceListings = sqliteTable(
+  "commerce_listings",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    packId: text("pack_id")
+      .notNull()
+      .references(() => generatedPacks.id),
+    packTitle: text("pack_title").notNull(),
+    priceFen: integer("price_fen").notNull(),
+    provider: text("provider").notNull().default("xianyu_butler"),
+    state: text("state").notNull(),
+    externalProductId: text("external_product_id"),
+    shopName: text("shop_name"),
+    deliveryToken: text("delivery_token").notNull(),
+    lastError: text("last_error"),
+    listedAt: text("listed_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "commerce_listings_state_check",
+      sql`state in ('skipped', 'creating', 'listed', 'failed', 'delisted')`,
+    ),
+    check("commerce_listings_provider_check", sql`provider in ('xianyu_butler')`),
+    check("commerce_listings_price_check", sql`price_fen >= 0`),
+    check("commerce_listings_title_check", sql`length(pack_title) >= 1 AND length(pack_title) <= 60`),
+    check("commerce_listings_token_check", sql`length(delivery_token) >= 20`),
+    uniqueIndex("commerce_listings_token_uq").on(table.deliveryToken),
+    uniqueIndex("commerce_listings_active_uq")
+      .on(table.packId)
+      .where(sql`state in ('creating', 'listed')`),
+    index("commerce_listings_owner_state_idx").on(table.ownerSub, table.state),
+    index("commerce_listings_pack_idx").on(table.packId, table.createdAt),
+  ],
+);
+
+export type CommerceListingRow = typeof commerceListings.$inferSelect;
+export type NewCommerceListingRow = typeof commerceListings.$inferInsert;
+
+/**
+ * 闲鱼收入（ADR-057）。
+ *
+ * 这一期只记闲鱼收入，不记 AI 成本或其他开支。
+ * 一条记录 = 一笔收入；`entry_date` 是本地日期，看板按天汇总。
+ * `listing_id` 选填，填了才能把收入归因到某份知识包，用于销售反馈。
+ */
+export const revenueEntries = sqliteTable(
+  "revenue_entries",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    source: text("source").notNull().default("xianyu"),
+    entryDate: text("entry_date").notNull(),
+    amountFen: integer("amount_fen").notNull(),
+    listingId: text("listing_id").references(() => commerceListings.id),
+    externalOrderId: text("external_order_id"),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("revenue_entries_source_check", sql`source in ('xianyu')`),
+    check("revenue_entries_date_check", sql`length(entry_date) = 10`),
+    check("revenue_entries_amount_check", sql`amount_fen >= 1`),
+    check("revenue_entries_note_check", sql`note IS NULL OR length(note) <= 200`),
+    check(
+      "revenue_entries_order_check",
+      sql`external_order_id IS NULL OR (length(external_order_id) > 0 AND length(external_order_id) <= 64)`,
+    ),
+    uniqueIndex("revenue_entries_order_uq")
+      .on(table.ownerSub, table.source, table.externalOrderId)
+      .where(sql`external_order_id IS NOT NULL`),
+    index("revenue_entries_owner_date_idx").on(table.ownerSub, table.entryDate),
+    index("revenue_entries_listing_idx").on(table.listingId, table.entryDate),
+  ],
+);
+
+export type RevenueEntryRow = typeof revenueEntries.$inferSelect;
+export type NewRevenueEntryRow = typeof revenueEntries.$inferInsert;
+
+/**
+ * 经营开支（ADR-066）。
+ *
+ * 只记「这一期为了把东西卖出去，实际花出去的钱」：模型调用、网盘、工具订阅。
+ * 收入仍只写 revenue_entries，两块数据各记各的，收入看板口径不变。
+ */
+export const operatingCosts = sqliteTable(
+  "operating_costs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    /** 本地日期 YYYY-MM-DD。 */
+    spentAt: text("spent_at").notNull(),
+    category: text("category").notNull(),
+    label: text("label").notNull(),
+    amountFen: integer("amount_fen").notNull(),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("operating_costs_date_check", sql`length(spent_at) = 10`),
+    check("operating_costs_amount_check", sql`amount_fen >= 1`),
+    check(
+      "operating_costs_category_check",
+      sql`category in ('ai', 'storage', 'tool', 'other')`,
+    ),
+    check(
+      "operating_costs_label_check",
+      sql`length(label) >= 1 AND length(label) <= 40`,
+    ),
+    check("operating_costs_note_check", sql`note IS NULL OR length(note) <= 200`),
+    index("operating_costs_owner_date_idx").on(table.ownerSub, table.spentAt),
+  ],
+);
+
+export type OperatingCostRow = typeof operatingCosts.$inferSelect;
+export type NewOperatingCostRow = typeof operatingCosts.$inferInsert;
+
+/**
+ * 需求自动审核规则（ADR-069）。
+ *
+ * 让「需求 → 内容」这一段不再卡在人工点通过上：
+ * 来源白名单、关键词、每日上限命中即自动通过，并写审计留痕。
+ * 生成内容仍然带「生成内容」标记，不自动打分、不进内库。
+ */
+export const demandAutoReviewSettings = sqliteTable(
+  "demand_auto_review_settings",
+  {
+    ownerSub: text("owner_sub").primaryKey(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+    /** JSON 数组：允许自动通过的需求渠道。 */
+    channels: text("channels").notNull().default('["manual","douyin","x"]'),
+    /** JSON 数组：题目命中任一关键词才自动通过；空数组表示不限制关键词。 */
+    keywords: text("keywords").notNull().default("[]"),
+    dailyLimit: integer("daily_limit").notNull().default(10),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("demand_auto_review_limit_check", sql`daily_limit between 1 and 50`),
+  ],
+);
+
+export type DemandAutoReviewSettingsRow = typeof demandAutoReviewSettings.$inferSelect;
+export type NewDemandAutoReviewSettingsRow = typeof demandAutoReviewSettings.$inferInsert;
+
+/**
+ * 自媒体运营设置（ADR-068）。
+ *
+ * publish_mode = manual：平台只准备文案，发布由人完成；
+ * publish_mode = auto：到点后交给本机桥接自动发布（仍受每日上限约束）。
+ */
+export const mediaSettings = sqliteTable(
+  "media_settings",
+  {
+    ownerSub: text("owner_sub").primaryKey(),
+    publishMode: text("publish_mode").notNull().default("manual"),
+    dailyLimit: integer("daily_limit").notNull().default(3),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("media_settings_mode_check", sql`publish_mode in ('manual', 'auto')`),
+    check("media_settings_limit_check", sql`daily_limit between 1 and 20`),
+  ],
+);
+
+export type MediaSettingsRow = typeof mediaSettings.$inferSelect;
+export type NewMediaSettingsRow = typeof mediaSettings.$inferInsert;
+
+/**
+ * 自媒体运营的一期内容（ADR-068）。
+ *
+ * 一期只记录来源、标题、正文和计划时间；各平台文案另存 media_copies。
+ * 来源可以是生成知识包、平台资产，或手写一条；来源只做引用，不复制评分。
+ */
+export const mediaEpisodes = sqliteTable(
+  "media_episodes",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    sourceKind: text("source_kind").notNull(),
+    sourceId: text("source_id"),
+    title: text("title").notNull(),
+    topicText: text("topic_text").notNull(),
+    bodyMarkdown: text("body_markdown").notNull(),
+    status: text("status").notNull().default("draft"),
+    publishAt: text("publish_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("media_episodes_source_kind_check", sql`source_kind in ('asset', 'pack', 'free')`),
+    check(
+      "media_episodes_source_id_check",
+      sql`(source_kind = 'free' AND source_id IS NULL) OR (source_kind IN ('asset', 'pack') AND source_id IS NOT NULL)`,
+    ),
+    check(
+      "media_episodes_status_check",
+      sql`status in ('draft', 'ready', 'scheduled', 'publishing', 'published', 'partial', 'failed', 'paused')`,
+    ),
+    check("media_episodes_title_check", sql`length(title) >= 1 AND length(title) <= 120`),
+    check(
+      "media_episodes_topic_check",
+      sql`length(topic_text) >= 2 AND length(topic_text) <= 200`,
+    ),
+    check("media_episodes_body_check", sql`length(body_markdown) > 0`),
+    index("media_episodes_owner_status_idx").on(table.ownerSub, table.status, table.createdAt),
+  ],
+);
+
+export type MediaEpisodeRow = typeof mediaEpisodes.$inferSelect;
+export type NewMediaEpisodeRow = typeof mediaEpisodes.$inferInsert;
+
+/**
+ * 一期内容在单个平台上的文案与发布状态（ADR-068）。
+ * 平台取值与 `src/lib/media.ts` 保持一致；每期每平台最多一条。
+ */
+export const mediaCopies = sqliteTable(
+  "media_copies",
+  {
+    id: text("id").primaryKey(),
+    episodeId: text("episode_id")
+      .notNull()
+      .references(() => mediaEpisodes.id),
+    platform: text("platform").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    /** JSON 字符串数组，最多 10 个。 */
+    tags: text("tags").notNull().default("[]"),
+    /** JSON 字符串数组，按发布顺序排列的本地图片路径；空数组时退回 cover_path。 */
+    images: text("images").notNull().default("[]"),
+    collectionId: text("collection_id"),
+    coverPath: text("cover_path"),
+    mediaPath: text("media_path"),
+    status: text("status").notNull().default("draft"),
+    externalUrl: text("external_url"),
+    error: text("error"),
+    publishedAt: text("published_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "media_copies_platform_check",
+      sql`platform in ('xiaohongshu', 'wechat_mp', 'douyin', 'wechat_channels')`,
+    ),
+    check(
+      "media_copies_status_check",
+      sql`status in ('draft', 'queued', 'publishing', 'published', 'manual', 'failed', 'paused')`,
+    ),
+    check("media_copies_title_check", sql`length(title) >= 1 AND length(title) <= 120`),
+    check("media_copies_body_check", sql`length(body) > 0`),
+    check(
+      "media_copies_url_check",
+      sql`external_url IS NULL OR (length(external_url) > 0 AND length(external_url) <= 800)`,
+    ),
+    check("media_copies_error_check", sql`error IS NULL OR length(error) <= 300`),
+    uniqueIndex("media_copies_episode_platform_uq").on(table.episodeId, table.platform),
+  ],
+);
+
+export type MediaCopyRow = typeof mediaCopies.$inferSelect;
+export type NewMediaCopyRow = typeof mediaCopies.$inferInsert;
+
+/**
+ * 平台合集 / 系列（ADR-068）。
+ * 小红书叫「合集」，公众号叫「合集 / 话题」；这里只存映射，不代替平台创建。
+ */
+export const mediaCollections = sqliteTable(
+  "media_collections",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    platformCollectionId: text("platform_collection_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "media_collections_platform_check",
+      sql`platform in ('xiaohongshu', 'wechat_mp', 'douyin', 'wechat_channels')`,
+    ),
+    check(
+      "media_collections_name_check",
+      sql`length(name) >= 1 AND length(name) <= 20`,
+    ),
+    uniqueIndex("media_collections_owner_platform_name_idx").on(
+      table.ownerSub,
+      table.platform,
+      table.name,
+    ),
+  ],
+);
+
+export type MediaCollectionRow = typeof mediaCollections.$inferSelect;
+export type NewMediaCollectionRow = typeof mediaCollections.$inferInsert;
+
+/**
+ * 每期每平台每天一条数据快照（ADR-068）。
+ * 平台数据由本机桥接导入或人工登记；平台本身不抓页面。
+ */
+export const mediaMetrics = sqliteTable(
+  "media_metrics",
+  {
+    id: text("id").primaryKey(),
+    copyId: text("copy_id")
+      .notNull()
+      .references(() => mediaCopies.id),
+    collectedAt: text("collected_at").notNull(),
+    views: integer("views").notNull().default(0),
+    likes: integer("likes").notNull().default(0),
+    comments: integer("comments").notNull().default(0),
+    shares: integer("shares").notNull().default(0),
+    followersDelta: integer("followers_delta").notNull().default(0),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check("media_metrics_date_check", sql`length(collected_at) = 10`),
+    check(
+      "media_metrics_values_check",
+      sql`views >= 0 AND likes >= 0 AND comments >= 0 AND shares >= 0`,
+    ),
+    check("media_metrics_note_check", sql`note IS NULL OR length(note) <= 200`),
+    uniqueIndex("media_metrics_copy_date_uq").on(table.copyId, table.collectedAt),
+  ],
+);
+
+export type MediaMetricRow = typeof mediaMetrics.$inferSelect;
+export type NewMediaMetricRow = typeof mediaMetrics.$inferInsert;
+
+/**
+ * 匿名线索（ADR-068）：自媒体评论/私信里出现的问题。
+ *
+ * 只存题目文字、渠道、时间和可选公开链接；不存评论者名字、账号、头像。
+ * 转成需求主题后回填 demand_topic_id；原始渠道保留在这张表里。
+ */
+export const mediaLeads = sqliteTable(
+  "media_leads",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    channel: text("channel").notNull(),
+    questionText: text("question_text").notNull(),
+    /** 题目文字的归一化哈希，用来阻止同一句话反复进队列。 */
+    fingerprint: text("fingerprint").notNull(),
+    sourceUrl: text("source_url"),
+    collectedAt: text("collected_at").notNull(),
+    status: text("status").notNull().default("pending"),
+    demandTopicId: text("demand_topic_id").references(() => demandTopics.id),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "media_leads_channel_check",
+      sql`channel in ('xiaohongshu', 'wechat_mp', 'douyin', 'wechat_channels', 'other')`,
+    ),
+    check("media_leads_status_check", sql`status in ('pending', 'converted', 'ignored')`),
+    check(
+      "media_leads_question_check",
+      sql`length(question_text) >= 2 AND length(question_text) <= 200`,
+    ),
+    check(
+      "media_leads_url_check",
+      sql`source_url IS NULL OR (length(source_url) > 0 AND length(source_url) <= 500)`,
+    ),
+    uniqueIndex("media_leads_owner_fingerprint_uq").on(table.ownerSub, table.fingerprint),
+    index("media_leads_owner_status_idx").on(table.ownerSub, table.status, table.collectedAt),
+  ],
+);
+
+export type MediaLeadRow = typeof mediaLeads.$inferSelect;
+export type NewMediaLeadRow = typeof mediaLeads.$inferInsert;

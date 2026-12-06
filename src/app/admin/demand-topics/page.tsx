@@ -1,9 +1,11 @@
+import Link from "next/link";
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import {
   DemandCollectButton,
   DemandReviewButtons,
   DemandTopicForm,
 } from "@/components/demand-topic-controls";
+import { GeneratePackButton } from "@/components/generated-pack-actions";
 import { formatDateTime } from "@/lib/content-format";
 import {
   DEMAND_CHANNEL_LABEL,
@@ -96,6 +98,11 @@ export default async function DemandTopicsPage({
           密钥是开放平台发给应用的，不是你的抖音或 X 登录密码，也不会用你的个人账号去抓。
           快手、小红书、B 站、混帝网这一轮没有合规入口，先不收。小暴通不收。
         </p>
+        <p>
+          题目通过审核后，可以在那一行点「生成知识包」。生成物在
+          {" "}<Link className="text-button" href="/admin/generated-packs">生成知识包</Link>{" "}
+          里查看，带「生成内容」标记，不会写进知识库，也不会计入现有打分。
+        </p>
         {canWrite ? <DemandCollectButton /> : <p>当前账号只能看，不能收集或审核。</p>}
       </section>
 
@@ -133,7 +140,7 @@ export default async function DemandTopicsPage({
                   <th scope="col">来源</th>
                   <th scope="col">收集时间</th>
                   <th scope="col">状态</th>
-                  {canWrite ? <th scope="col">审核</th> : null}
+                  {canWrite ? <th scope="col">操作</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -153,7 +160,13 @@ export default async function DemandTopicsPage({
                     <td>{DEMAND_STATUS_LABEL[item.status]}</td>
                     {canWrite ? (
                       <td>
-                        {item.status === "pending" ? <DemandReviewButtons id={item.id} /> : "已审"}
+                        {item.status === "pending" ? (
+                          <DemandReviewButtons id={item.id} />
+                        ) : item.status === "approved" ? (
+                          <GeneratePackButton demandTopicId={item.id} />
+                        ) : (
+                          "已拒绝"
+                        )}
                       </td>
                     ) : null}
                   </tr>

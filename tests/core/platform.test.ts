@@ -34,7 +34,7 @@ describe("平台壳", () => {
     expect(seen).toEqual([1]);
   });
 
-  it("登记五个模块，重复登记不追加", () => {
+  it("登记八个模块，重复登记不追加", () => {
     resetPlatformForTests();
     const seen: string[] = [];
     const off = platformBus.on("module.registered", (payload) => {
@@ -49,8 +49,20 @@ describe("平台壳", () => {
       "graph",
       "admin",
       "demand",
+      "studio",
+      "delivery",
+      "media",
     ]);
-    expect(seen).toEqual(["content", "asset", "graph", "admin", "demand"]);
+    expect(seen).toEqual([
+      "content",
+      "asset",
+      "graph",
+      "admin",
+      "demand",
+      "studio",
+      "delivery",
+      "media",
+    ]);
   });
 
   it("导航、路由文件、技能与只读工具名和现有契约对齐", () => {
@@ -72,6 +84,15 @@ describe("平台壳", () => {
       "graph.query",
       "admin.inspect",
       "demand.record",
+      "studio.generate",
+      "studio.list",
+      "studio.revenue",
+      "studio.sales-feedback",
+      "delivery.channels",
+      "delivery.analysis",
+      "media.plan",
+      "media.publish",
+      "media.leads",
     ]);
 
     const tools = collectModuleTools(listModules());

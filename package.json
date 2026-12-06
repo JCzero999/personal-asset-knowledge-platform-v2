@@ -13,7 +13,10 @@
     "check:contrast": "node scripts/check-contrast.mjs",
     "check:theme": "node scripts/check-theme.mjs",
     "verify": "npm run check:theme && npm run check:contrast && npm run typecheck",
-    "admin:grant": "node scripts/admin-grant.mjs"
+    "admin:grant": "node scripts/admin-grant.mjs",
+    "media:bridge": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts",
+    "media:check": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts --check",
+    "media:login": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts --login"
   },
   "dependencies": {
     "@logto/next": "^4.2.11",

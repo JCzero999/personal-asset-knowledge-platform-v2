@@ -13,3 +13,115 @@
 - 现象：合法的 `https://` 链接被报成「不是网址」。
 - 根因：文件里用 `const URL = /.../` 盖住了全局的 `URL` 构造器，`new URL(...)` 抛错后被收成校验失败。
 - 方案：正则改名，不要占用 `URL`。单测里放一条真实的 X 状态链接。
+
+## 闲管家没有无物流的自动发货接口（2026-12-05）
+
+- 现象：想给虚拟知识包找「付款后自动发货」的官方接口，只找到 `order/ship`（要快递单号）。
+- 根因：闲管家开放平台只覆盖物流发货；虚拟商品的自动发货依赖管家侧的自动发货配置或虚拟货源，不在 API 里。
+- 方案：上架走官方 `product/create` + `product/publish`；交付用系统生成的稳定下载链接，一次性填进管家自动发货消息。不要调用 `order/ship` 假装发货，也不要发明接口。
+
+## 闲管家没有沙箱，凭据必须绑定真实店铺（2026-12-05）
+
+- 现象：想先找测试账号把上架跑通，再换正式凭据。
+- 根因：闲管家官方说明没有沙箱环境，也不提供测试账号；`app_id` / `app_secret` 只能在注册、绑定闲鱼店铺并开通可用套餐后，从开放平台应用里生成。个人卖家可以接入，但绑定和开通都要真实账号操作。
+- 方案：不要找公共测试账号，也不要用 Cookie 登录。先由账号本人在闲管家完成注册与店铺绑定，拿到 `app_id` / `app_secret`；`mch_id` / `mch_secret` 由自研方自己生成。缺任何一项，系统只记 `skipped`，不发请求。
+
+## 新增迁移后 migration 计数测试会红（2026-12-05）
+
+- 现象：加了 `0020`–`0022` 后，`tests/server/import-migration.test.ts` 三条用例报 `expected 23 to be 19`。
+- 根因：用例把当前 journal 条数写死成 19，注释也停在「0000–0018」。
+- 方案：每次新增迁移，同步改这个文件里的条数与注释；不要改成「读取 journal 自动算」，那会让迁移链缺失也照样通过。
+
+## 闲管家绑定店铺不等于拿到密钥（2026-12-05）
+
+- 现象：店铺绑定成功，但「开放平台 → 应用 → 我有自研系统」点「下一步」后弹套餐订购；没订购时应用创建不完成，拿不到 `app_id` / `app_secret`。
+- 根因：开放平台接口只对已订购套餐的店铺开放。页面提供 7 天免费试用，以及 ERP专业版 ¥118/年、铂金版 ¥198/年、高级版 ¥138/年。
+- 方案：不要绕过订购去猜接口，也不要代用户付款或点自动续费。用户不订购时，上架继续记 `skipped`。免费试用也会生成订购关系，要用户明确同意。
+
+## 闲鱼授权的回调页是空白页（2026-12-05）
+
+- 现象：闲鱼授权完成后，`goofish.pro/xym/taobao/auth.html?...` 是空白页，看起来像失败。
+- 根因：回调页通过 `postMessage` 通知打开它的店铺页，自己不留内容；回调 URL 里还带着 `access_token`。
+- 方案：回「店铺管理」刷新，看到店铺名和闲鱼号就是绑定成功。不要把回调 URL 里的 `access_token` 存下来或拿去调接口。
+
+## 重启后 Docker Desktop 不会被拉起（2026-12-06）
+
+- 现象：机器重启后 `docker ps` 报 `npipe:////./pipe/dockerDesktopLinuxEngine` 不存在；`cmd /c start "Docker Desktop.exe"` 也起不来。
+- 根因：这台机器没有装 Windows 服务（`sc query com.docker.service` 报未安装），且从非交互 shell 用 `start` 拉起不可靠。
+- 方案：直接在安装目录运行 `Docker Desktop.exe`（后台方式），等 `docker info` 能返回版本号再起 compose；不要反复 `start`。
+
+## Cloudflare 快速隧道 429 与地址漂移（2026-12-06）
+
+- 现象：一天内多次新建 quick tunnel 后返回 `429 Tunnelstore request failed`；即使成功，进程重启地址就变。
+- 根因：无账号的快速隧道有频率限制，且地址不固定。
+- 方案：需要临时演示时等几分钟再试；正式售卖前换固定地址（命名隧道或自有域名），或改为把正文直接放进发货消息，不依赖外链。
+
+## 发布成功后商品列表不会立刻出现（2026-12-06）
+
+- 现象：发布接口返回成功、给了 item_id，但紧接着的商品同步只抓到 2 件旧商品，`命中目标商品=False`。
+- 根因：新商品入库有延迟，同步在发布后 2 秒执行。
+- 方案：等几分钟再调 `POST /api/v1/items/get-all-from-account` 重新同步，第二次就能抓到；不要因为第一次没出现就重复发布。
+
+## 闲鱼网页端未登录看不到商品详情（2026-12-06）
+
+- 现象：浏览器直接打开 `https://www.goofish.com/item?id=...` 只弹登录框和「网络不见了」。
+- 根因：商品详情页现在要求登录。
+- 方案：验证商品是否存在、标题与价格是否正确，用工具侧接口（`/api/v1/items/get-all-from-account`）或手机 App，不要靠匿名网页。
+
+## 普通卖家的改价、下架、删除接口都无权限（2026-12-06）
+
+- 现象：想把这件 ¥8 的商品改成 ¥1，`seller-detail` 返回「该账号未开通鱼小铺，无法编辑平台商品」；`batch-delete-xianyu` 和 `batch-offline` 都返回 `FAIL_BIZ_IDLE_USER_UNAUTHORIZED::无权限访问`。
+- 根因：这些接口走的是鱼小铺卖家后台，普通卖家账号没有权限。工具对普通卖家只开了发布一条路。
+- 方案：普通卖家要改价/下架只能走闲鱼 App 或网页版人工操作。工具里的 `DELETE /api/v1/items/delete` 只删本地记录、不删平台商品，别拿它当平台删除用。
+
+## 重新发布踩到的三个坑（2026-12-06）
+
+- **改了价格没换封面**：商品从 ¥8 改成 ¥1 后，封面图右下角还写着「¥8 起」，等于自己劝退买家。价格变了必须重画封面，别只改平台价格字段。
+- **不带渠道类目发布必失败**：`POST /api/v1/external/publish/single` 只传 `platform_category_id` 会返回 `FAIL_BIZ_CHANNEL_CAT_ID_PATH_QUERY_ERROR::闲鱼渠道类目路径查询失败`。先调 `POST /api/v1/product-publish/category/recommend` 拿候选，把 `cat_id`、`channel_cat_id`、`channel_cat_name` 一起传。
+- **普通卖家能擦亮，不能编辑**：`mtop.taobao.idle.item.polish` 对普通卖家可用（一天一次，重复擦亮返回 `FAIL_BIZ_ITEM_ERROR_POLISH_DUPLICATE` 当成功处理）；改价、下架、删除仍然无权限，只能删了重发。
+
+## 网页版删除商品可行（2026-12-06）
+
+- 平台接口没权限时，用容器里的 Playwright 带登录态打开 `https://www.goofish.com/item?id=<商品ID>`，页面上有「下架」「删除」按钮；点「删除」后弹出确认框，点「确定」，页面变成「糟糕！宝贝被删掉了」，删除成功。
+- 注意：`docker exec` 传 `/tmp/xxx` 路径时，Git Bash 会把路径改成 Windows 路径；要加 `MSYS_NO_PATHCONV=1`，并且 `docker cp` 的源路径用 `cygpath -w` 转成 Windows 路径。
+
+## 夸克网盘做发货链接：网页端只有悬停图标，没有文字按钮
+
+- 夸克网盘文件列表的操作（下载/分享/移动/更多）是悬停才出现的一排**纯图标**，DOM 里没有 `分享` 这样的文字节点。用文字选择器 `text=分享` 会命中左侧菜单的「我的分享」而报歧义；正确做法是先 `page.hover()` 到行上，再按截图里图标的坐标 `mouse.click`。
+- 上传多个文件走隐藏的 `#ListHeader-file` 输入框（`setInputFiles` 一次性传完），不要点「上传文件」按钮等文件选择器——按钮本身是两层嵌套的 `button`，role 选择器会命中 2 个元素。
+- 上传进度提示的文案不稳定，等待时不要按「上传中」关键字的消失来判断完成，直接数文件行数或看 `已完成` 计数。
+- 网页端创建分享的对话框只有三个开关：有效期 / 提取码 / 创建分享。选「永久有效」+「需要提取码」，创建成功后弹窗里有「复制链接及提取码」，文本形如 `链接：https://pan.quark.cn/s/<id> 提取码：<4位>`。
+- 想验证分享对陌生人生效，别用已登录的浏览器（自己看自己的分享会跳过提取码，还显示「该链接为本人发出，不支持保存」）。用一个全新的 `--user-data-dir` 临时 profile 起 Chrome 无头截图，能看到「XXX 向你分享了1个文件」+ 提取码输入框，才算真的可用。
+- 夸克文件管理页会偶发弹「账号涉嫌违规已被封禁，暂时无法使用该功能」，与分享功能是否可用无关——以游客页能否打开为准。
+
+## ego-browser 桥接的启动与传参（2026-12-06）
+
+- 现象：Windows 上 `spawn` 加 `shell: true` 调 `ego-browser nodejs -e "..."`，脚本里的引号和路径会被 cmd 改写，任务随机失败。
+- 方案：`ego-browser.exe` 是真实可执行文件，直接 `spawn(bin, args, { shell: false })`；把要执行的脚本先写成 `data/ops/media-jobs/<jobId>.mjs` 文件，再 `import(file:///...)`，不要在命令行里塞整段代码。
+- 一次性登录用 `npm run media:login`，它只在 `media-publish` 这个 TaskSpace 里打开小红书创作页与公众号后台。登录态留在本机浏览器；平台数据库不存 Cookie，所以换机要重新登录。
+- 桥接用 `127.0.0.1:9400` + Bearer token。`MEDIA_BRIDGE_TOKEN` 只放 `.env.local`，不写仓库、不写文档；`/health` 不校验业务数据，可用来确认桥接活着。
+
+## 公众号发布：没有 AppID/AppSecret 时不要假装成功（2026-12-06）
+
+- 官方发布要先换 `access_token`，再传封面素材、建草稿、提交发布；缺 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时直接退回 `manual`，不要返回一个假 URL。
+- `freepublish/submit` 成功只给 `publish_id`，不立刻给文章 URL；URL 要等发布完成后再查，别在响应里编一个。
+- IP 白名单没配时，`access_token` 会返回 `40164`，看起来像密钥错。先查公众号后台的 IP 白名单，再怀疑密钥。
+
+## 测试里「今天已发布」会串（2026-12-06）
+
+- 每日上限按本地日期统计，同一测试库里前面用例当天发过的文案会被算进去。给上限用例固定一个未来日期（例如 `2027-01-01`），不要依赖「当前时间」。
+
+## 小红书发布页的四个实际坑（2026-12-06）
+
+- **默认是「上传视频」**：`creator.xiaohongshu.com/publish/publish` 打开后默认视频 tab，`input[type=file]` 只收 `.mp4/.mov`。要发图文，先点可见的 `.creator-tab` 里的「上传图文」（页面里有三份重复节点，用 `>> nth=2`），之后文件输入才接受 `.jpg/.jpeg/.png/.webp`。
+- **图片是追加不是替换**：`setInputFiles` 在已有图片时会追加，旧封面会留在第一张。换图前先把鼠标移到旧图上，点 `.close-btn` 删掉，再传新图。
+- **发布按钮在 closed shadow DOM 里**：`document.querySelector("xhs-publish-btn")` 能拿到自定义元素，但没有 `shadowRoot`，文字选择器找不到「发布」。元素上有 `_onPublish` / `_onSave`，直接调用 `el._onPublish()` 最稳；调用前检查 `submit-disabled="false"`。
+- **正文 1000 字是连标签一起算的**：正文 985 字再加 5 个标签就会超。发布工单里要先算 `body + "\n\n" + tags`，超了从最后一个换行处截断再补「…」，不要等平台截。
+- **合集**：内容设置里的「创建合集」打开模态框，填名称（≤20）和简介（≤50），点「创建并加入」会直接把这期加进去。合集文案写的是「系列视频」，但图文也能加入。
+
+## 本机循环开机自启与心跳（2026-12-06）
+
+- 开机快捷方式只负责「拉起」，不负责「守着」：`scripts/autostart.ps1` 用端口 9400 判断桥接、用 `data/ops/loop.pid` 判断运营循环，两个都活着就跳过，重复执行不会起第二份。
+- 运营循环自己写 pid，退出时清理；进程被强杀留下的 pid 文件用 `Get-Process -Id` 判活即可，不需要额外锁。
+- 心跳写进 `data/ops/status.json`：`bridge.up`、`tick_count`、`loop_started_at`、`media.errors`。页面只读这个文件，读不到就显示「还没跑过」，不让一次文件缺失把整页弄挂。
+- 这台机器上 `npx vitest` 会跑到上级目录找包（路径里有空格和 `&`），用 `node node_modules/vitest/vitest.mjs run` 最稳；`npm run <script>` 正常。

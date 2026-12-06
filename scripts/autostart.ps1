@@ -58,7 +58,43 @@ if (-not $Check -and ((-not $lightragUp) -or (-not $embeddingUp))) {
 Report "LightRAG embedding (9381)" $embeddingUp "infra/lightrag/start.ps1"
 Report "LightRAG server (9621)" $lightragUp "infra/lightrag/start.ps1"
 
-# 3. 可选：应用本身
+# 3. 自媒体桥接 + 运营循环（媒体模块自己拉起自己）
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+
+function Test-PidFile([string]$file) {
+  if (-not (Test-Path $file)) { return $false }
+  $raw = Get-Content $file -ErrorAction SilentlyContinue | Select-Object -First 1
+  $procId = 0
+  if (-not [int]::TryParse($raw, [ref]$procId)) { return $false }
+  return [bool](Get-Process -Id $procId -ErrorAction SilentlyContinue)
+}
+
+$opsDir = Join-Path $root "data\ops"
+if (-not (Test-Path $opsDir)) { New-Item -ItemType Directory -Path $opsDir -Force | Out-Null }
+
+$bridgeUp = Test-Port 9400
+if (-not $Check -and -not $bridgeUp -and $node) {
+  Start-Process -FilePath $node -ArgumentList "node_modules/tsx/dist/cli.mjs", "scripts/media-bridge.mts" `
+    -WorkingDirectory $root -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $opsDir "bridge.out.log") `
+    -RedirectStandardError (Join-Path $opsDir "bridge.err.log")
+  Start-Sleep -Seconds 4
+  $bridgeUp = Test-Port 9400
+}
+Report "自媒体桥接 (9400)" $bridgeUp "scripts/media-bridge.mts"
+
+$loopAlive = Test-PidFile (Join-Path $opsDir "loop.pid")
+if (-not $Check -and -not $loopAlive -and $node) {
+  Start-Process -FilePath $node -ArgumentList "node_modules/tsx/dist/cli.mjs", "scripts/ops-loop.mts" `
+    -WorkingDirectory $root -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $opsDir "loop.out.log") `
+    -RedirectStandardError (Join-Path $opsDir "loop.err.log")
+  Start-Sleep -Seconds 3
+  $loopAlive = Test-PidFile (Join-Path $opsDir "loop.pid")
+}
+Report "运营循环" $loopAlive "scripts/ops-loop.mts，每 10 分钟"
+
+# 4. 可选：应用本身
 if ($App) {
   if (-not $Check -and -not (Test-Port 3000)) {
     Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "npm run dev > dev.log 2> dev.err.log" `

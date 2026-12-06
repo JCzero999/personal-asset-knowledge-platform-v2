@@ -1,0 +1,182 @@
+import { localDateKey } from "@/lib/commerce";
+import type { AppDatabase } from "@/server/db/client";
+import {
+  readAutoReviewSettings,
+  type AutoReviewSettingsView,
+} from "@/shared/contracts/demand-auto-review";
+
+import {
+  listCopies,
+  prepareCopies,
+  updateCopy,
+  markCopyPublished,
+  refreshEpisodeStatus,
+  type CopyView,
+  type MarkPublishedInput,
+} from "./logic/copy-service";
+import {
+  createCollection,
+  getCollectionOwned,
+  listCollections,
+  updateCollection,
+  type CollectionView,
+} from "./logic/collection-service";
+import {
+  createEpisode,
+  getEpisode,
+  listEpisodes,
+  listEpisodeSources,
+  stripGenerationMeta,
+  updateEpisode,
+  type EpisodeView,
+} from "./logic/episode-service";
+import {
+  addLead,
+  convertLeadToDemand,
+  getLead,
+  ignoreLead,
+  leadCounts,
+  listLeads,
+  type LeadView,
+} from "./logic/lead-service";
+import {
+  listMetricsForEpisode,
+  listRecentMetrics,
+  recordMetric,
+  todayOperations,
+  type MetricView,
+  type TodayOperations,
+} from "./logic/metrics-service";
+import {
+  defaultOpsStatusFile,
+  parseOpsStatus,
+  readOpsStatus,
+  type OpsStatusView,
+} from "./logic/ops-status";
+import { activePlatforms, MEDIA_PLATFORMS, plannedPlatforms } from "./logic/platforms";
+import {
+  bridgeFromEnv,
+  dispatchDueEpisodes,
+  HttpMediaBridge,
+  parsePublishMode,
+  publishEpisode,
+  type MediaBridge,
+  type PublishJob,
+  type PublishOutcome,
+  type PublishResult,
+} from "./logic/publish-service";
+import {
+  publishedToday,
+  readMediaSettings,
+  saveMediaSettings,
+  type MediaSettingsView,
+} from "./logic/settings-service";
+import { MEDIA_LOOP_SYSTEM_SUB, runMediaTick, systemMediaActor } from "./logic/loop";
+
+/**
+ * 自媒体运营的公开入口（ADR-068）。
+ *
+ * 平台做中控：期、各平台文案、数据、线索、规则；发布交给本机桥接。
+ * 其它模块不要进 `logic/`，从这里或 `@/shared/contracts` 取。
+ */
+
+export interface EpisodeWithCopies extends EpisodeView {
+  copies: CopyView[];
+}
+
+export interface MediaOverview {
+  settings: MediaSettingsView;
+  autoReview: AutoReviewSettingsView;
+  platforms: typeof MEDIA_PLATFORMS;
+  activeCount: number;
+  plannedCount: number;
+  episodes: EpisodeWithCopies[];
+  leads: LeadView[];
+  leadCounts: ReturnType<typeof leadCounts>;
+  today: TodayOperations;
+}
+
+export function mediaOverview(
+  db: AppDatabase,
+  ownerSub: string,
+  now: Date = new Date(),
+): MediaOverview {
+  const episodes = listEpisodes(db, ownerSub, 50).map((episode) => ({
+    ...episode,
+    copies: listCopies(db, episode.id),
+  }));
+
+  return {
+    settings: readMediaSettings(db, ownerSub),
+    autoReview: readAutoReviewSettings(db, ownerSub),
+    platforms: MEDIA_PLATFORMS,
+    activeCount: activePlatforms().length,
+    plannedCount: plannedPlatforms().length,
+    episodes,
+    leads: listLeads(db, ownerSub, "pending"),
+    leadCounts: leadCounts(db, ownerSub),
+    today: todayOperations(db, ownerSub, localDateKey(now)),
+  };
+}
+
+export {
+  addLead,
+  activePlatforms,
+  bridgeFromEnv,
+  convertLeadToDemand,
+  createEpisode,
+  defaultOpsStatusFile,
+  dispatchDueEpisodes,
+  getEpisode,
+  getLead,
+  HttpMediaBridge,
+  ignoreLead,
+  leadCounts,
+  listCopies,
+  listEpisodes,
+  listEpisodeSources,
+  listLeads,
+  listMetricsForEpisode,
+  listRecentMetrics,
+  createCollection,
+  getCollectionOwned,
+  listCollections,
+  markCopyPublished,
+  MEDIA_LOOP_SYSTEM_SUB,
+  MEDIA_PLATFORMS,
+  parseOpsStatus,
+  parsePublishMode,
+  plannedPlatforms,
+  prepareCopies,
+  publishedToday,
+  publishEpisode,
+  readMediaSettings,
+  readOpsStatus,
+  recordMetric,
+  refreshEpisodeStatus,
+  runMediaTick,
+  saveMediaSettings,
+  stripGenerationMeta,
+  systemMediaActor,
+  todayOperations,
+  updateCollection,
+  updateCopy,
+  updateEpisode,
+};
+
+export type {
+  AutoReviewSettingsView,
+  CollectionView,
+  CopyView,
+  EpisodeView,
+  LeadView,
+  MarkPublishedInput,
+  MediaBridge,
+  MediaSettingsView,
+  MetricView,
+  OpsStatusView,
+  PublishJob,
+  PublishOutcome,
+  PublishResult,
+  TodayOperations,
+};

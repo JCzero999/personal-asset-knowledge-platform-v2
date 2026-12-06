@@ -12,6 +12,8 @@ export const demandManifest = {
     "api/admin/demand-topics/route.ts",
     "api/admin/demand-topics/[id]/route.ts",
     "api/admin/demand-topics/collect/route.ts",
+    "api/admin/demand-topics/auto-review/route.ts",
+    "api/admin/demand-topics/[id]/revoke/route.ts",
   ],
   tools: [],
   skills: [

@@ -1,0 +1,251 @@
+/**
+ * 本机运营循环（ADR-067 / ADR-068 / ADR-069）。
+ *
+ * 每 10 分钟一轮，只做四件事：
+ * 1. 调用 delivery 模块的 syncOrders，把本机闲鱼工具里的成交订单记成收入；
+ * 2. 到点采集需求（抖音热点词 / X 搜索，缺密钥就跳过）；
+ * 3. 跑自媒体运营：需求规则自动通过、到期的期交给本机桥接发布；
+ * 4. 每天第一次运行时，抓一次关键搜索词下自己商品的排名，写进 data/ops/snapshots.jsonl。
+ *
+ * 业务规则都在模块里，这个文件只负责「什么时候跑」。
+ * 跑法：node node_modules/tsx/dist/cli.mjs scripts/ops-loop.mts
+ */
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+
+import { syncOrders } from "../src/modules/delivery/logic/order-sync";
+import { runDemandCollectTick } from "../src/modules/demand";
+import { runMediaTick } from "../src/modules/media";
+import { openDatabase } from "../src/server/db/client";
+
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  // 没有 .env.local 时按系统环境变量走；两者都没有就整轮跳过。
+}
+
+const OWNER = process.env.OPS_OWNER_SUB || "gdv8t04dw4ca";
+const OPS_DIR = "data/ops";
+const SNAPSHOTS = `${OPS_DIR}/snapshots.jsonl`;
+const STATUS = `${OPS_DIR}/status.json`;
+const LOOP_PID_FILE = `${OPS_DIR}/loop.pid`;
+const TOOL = (process.env.XIANYU_BRIDGE_BASE_URL || "").replace(/\/$/, "");
+const TOKEN = process.env.XIANYU_BRIDGE_TOKEN || "";
+const INTERVAL_MS = 10 * 60 * 1000;
+const BRIDGE_BASE = (process.env.MEDIA_BRIDGE_BASE_URL || `http://127.0.0.1:${process.env.MEDIA_BRIDGE_PORT || 9400}`).replace(/\/$/, "");
+const BRIDGE_TOKEN = process.env.MEDIA_BRIDGE_TOKEN || "";
+const startedAt = stamp();
+let tickCount = 0;
+
+/** 自己在售的商品；这份清单只用于排名快照，不影响记账。 */
+const ITEMS: Record<string, string> = {
+  "1104700050941": "虚拟资料副业",
+  "1105831869243": "小红书起号",
+  "1103752319659": "虚拟资料首单",
+  "1103752251919": "知识管理整理",
+  "1104705330063": "简历初筛",
+  "1106930888457": "Excel模板",
+  "1104704890878": "副业项目筛选",
+};
+
+const KEYWORDS = ["虚拟资料 变现", "小红书 起号", "知识包", "简历 模板", "Excel 模板", "副业 项目"];
+
+const actor = { sub: OWNER, userId: OWNER, permissions: ["settings:write", "system:read"] };
+
+function stamp(): string {
+  return new Date().toISOString().replace("T", " ").slice(0, 19);
+}
+
+async function toolApi(path: string, body?: unknown): Promise<unknown> {
+  if (!TOOL || !TOKEN) throw new Error("没有配置本机工具地址或 token");
+  const response = await fetch(`${TOOL}/api/v1${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(90_000),
+  });
+  return response.json();
+}
+
+function todayKey(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function alreadySnapshotted(today: string): boolean {
+  try {
+    return readFileSync(SNAPSHOTS, "utf8")
+      .split("\n")
+      .some((line) => line.includes(`"date":"${today}"`));
+  } catch {
+    return false;
+  }
+}
+
+async function snapshot(): Promise<void> {
+  const today = todayKey();
+  if (alreadySnapshotted(today)) return;
+
+  const row: {
+    date: string;
+    ts: string;
+    keywords: Record<string, { total?: number; hits?: Record<string, unknown>; error?: string }>;
+  } = { date: today, ts: stamp(), keywords: {} };
+
+  for (const keyword of KEYWORDS) {
+    try {
+      const response = (await toolApi("/search/items", {
+        keyword,
+        page: 1,
+        page_size: 30,
+      })) as { data?: { items?: { item_id?: unknown; want_count?: unknown }[] } };
+      const items = response.data?.items ?? [];
+      const hits: Record<string, { rank: number; want: unknown }> = {};
+      items.forEach((item, index) => {
+        const label = ITEMS[String(item.item_id)];
+        if (label) hits[label] = { rank: index + 1, want: item.want_count };
+      });
+      row.keywords[keyword] = { total: items.length, hits };
+    } catch (error) {
+      row.keywords[keyword] = { error: String(error).slice(0, 120) };
+    }
+  }
+
+  appendFileSync(SNAPSHOTS, `${JSON.stringify(row)}\n`);
+  console.log(stamp(), "今日排名快照已写入");
+}
+
+/** 探一次本机发布桥接；连不上只记 down，不让整轮失败。 */
+async function bridgeHealth(): Promise<{
+  up: boolean;
+  wechatApi: boolean;
+  checked_at: string;
+  message?: string;
+}> {
+  const checked_at = stamp();
+  if (!BRIDGE_TOKEN) {
+    return { up: false, wechatApi: false, checked_at, message: "没有配置 MEDIA_BRIDGE_TOKEN" };
+  }
+  try {
+    const response = await fetch(`${BRIDGE_BASE}/health`, {
+      headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    const body = (await response.json()) as { ok?: boolean; wechatApi?: boolean; message?: string };
+    return {
+      up: response.ok && body.ok === true,
+      wechatApi: body.wechatApi === true,
+      checked_at,
+      message: body.message,
+    };
+  } catch (error) {
+    return { up: false, wechatApi: false, checked_at, message: String(error).slice(0, 160) };
+  }
+}
+
+function writeStatus(db: ReturnType<typeof openDatabase>["db"], extra: Record<string, unknown>): void {
+  const rows = db.$client
+    .prepare("select coalesce(sum(amount_fen),0) as revenue, count(*) as n from revenue_entries where owner_sub = ?")
+    .get(OWNER) as { revenue: number; n: number };
+  const costs = db.$client
+    .prepare("select coalesce(sum(amount_fen),0) as total from operating_costs where owner_sub = ?")
+    .get(OWNER) as { total: number };
+
+  writeFileSync(
+    STATUS,
+    JSON.stringify(
+      {
+        updated_at: stamp(),
+        revenue_fen: rows.revenue,
+        cost_fen: costs.total,
+        net_fen: rows.revenue - costs.total,
+        order_count: rows.n,
+        breakeven: rows.revenue >= costs.total,
+        ...extra,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+async function tick(): Promise<void> {
+  const handle = openDatabase({ file: "data/app.db", migrate: false });
+  try {
+    let synced: unknown = null;
+    try {
+      const result = await syncOrders(handle.db, actor, {});
+      synced = result;
+      if (result.skipped) {
+        console.log(stamp(), "订单同步跳过：", result.reason);
+      } else if (result.created > 0) {
+        console.log(stamp(), "新订单入账：", result.createdOrders.join(", "));
+      }
+    } catch (error) {
+      console.log(stamp(), "订单同步失败：", error);
+    }
+
+    let demand: unknown = null;
+    try {
+      demand = await runDemandCollectTick(handle.db);
+      if (demand) console.log(stamp(), "需求采集完成");
+    } catch (error) {
+      console.log(stamp(), "需求采集失败：", error);
+    }
+
+    let media: unknown = null;
+    try {
+      const result = await runMediaTick(handle.db);
+      media = {
+        approved: result.autoReview.approved,
+        dispatched: result.dispatched,
+        errors: result.errors,
+      };
+      if (result.autoReview.approved > 0) {
+        console.log(stamp(), "自动通过需求：", result.autoReview.approved, "条");
+      }
+      if (result.dispatched > 0) {
+        console.log(stamp(), "自动发布期数：", result.dispatched);
+      }
+    } catch (error) {
+      console.log(stamp(), "运营循环失败：", error);
+    }
+
+    try {
+      await snapshot();
+    } catch (error) {
+      console.log(stamp(), "快照失败：", error);
+    }
+
+    const bridge = await bridgeHealth();
+    tickCount += 1;
+    writeStatus(handle.db, {
+      last_sync: synced,
+      demand,
+      media,
+      bridge,
+      tick_count: tickCount,
+      loop_started_at: startedAt,
+    });
+  } finally {
+    handle.close();
+  }
+}
+
+mkdirSync(OPS_DIR, { recursive: true });
+writeFileSync(LOOP_PID_FILE, String(process.pid));
+process.on("exit", () => {
+  try {
+    if (readFileSync(LOOP_PID_FILE, "utf8").trim() === String(process.pid)) {
+      rmSync(LOOP_PID_FILE, { force: true });
+    }
+  } catch {
+    // pid 文件已经没了就不用管。
+  }
+});
+console.log(stamp(), "运营循环启动，每 10 分钟一轮");
+await tick();
+
+setInterval(() => {
+  void tick().catch((error) => console.log(stamp(), "本轮失败：", error));
+}, INTERVAL_MS);

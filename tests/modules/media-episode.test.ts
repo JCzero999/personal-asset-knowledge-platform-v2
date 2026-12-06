@@ -1,0 +1,157 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { ValidationError } from "../../src/domain/errors";
+import { createManualDemandTopic, reviewDemandTopic } from "../../src/modules/demand";
+import {
+  createCollection,
+  createEpisode,
+  getEpisode,
+  listCopies,
+  markCopyPublished,
+  prepareCopies,
+  updateCopy,
+} from "../../src/modules/media";
+import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
+import { generatedPacks } from "../../src/server/db/schema";
+
+const actor = {
+  sub: "owner-1",
+  userId: "u1",
+  permissions: ["settings:write", "system:read"],
+};
+
+const markdown = [
+  "# 简历第一轮就被刷，怎么改",
+  "",
+  "> **生成内容**：这份稿子由 AI 整理，不是个人实践笔记。",
+  "> 涉及平台规则的部分请自己核实。",
+  "",
+  "- 生成内容标记：`generated-content`",
+  "- 来源需求：简历怎么改",
+  "- 生成时间：2026-12-06T00:00:00.000Z",
+  "- 使用模型：test-model",
+  "",
+  "## 先说结论",
+  "",
+  "先改**最近一段经历**，再改格式。",
+].join("\n");
+
+function seedPack(handle: DatabaseHandle): void {
+  const topic = createManualDemandTopic(handle.db, actor, { topicText: "简历怎么改" });
+  reviewDemandTopic(handle.db, actor, topic.id, { status: "approved" });
+  const now = new Date().toISOString();
+  handle.db
+    .insert(generatedPacks)
+    .values({
+      id: "pack_media_1",
+      ownerSub: actor.sub,
+      demandTopicId: topic.id,
+      topicText: "简历怎么改",
+      sourceUrl: null,
+      title: "简历第一轮就被刷，怎么改",
+      summary: "先改最近一段经历。",
+      bodyMarkdown: markdown,
+      evidence: "[]",
+      model: "test-model",
+      generated: true,
+      generatedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+}
+
+describe("自媒体运营：期与平台文案", () => {
+  let handle: DatabaseHandle;
+
+  beforeAll(() => {
+    handle = openDatabase({ file: ":memory:" });
+    seedPack(handle);
+  });
+
+  afterAll(() => {
+    handle.close();
+  });
+
+  it("从知识包起一期，公开正文去掉生成说明与元数据", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "pack",
+      sourceId: "pack_media_1",
+    });
+    expect(episode.title).toBe("简历第一轮就被刷，怎么改");
+    expect(episode.bodyMarkdown).toContain("先说结论");
+    expect(episode.bodyMarkdown).not.toContain("生成内容");
+    expect(episode.bodyMarkdown).not.toContain("使用模型");
+  });
+
+  it("按平台生成文案：小红书截断标题、去 Markdown 记号", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "pack",
+      sourceId: "pack_media_1",
+    });
+    const result = prepareCopies(handle.db, actor, episode.id);
+    expect(result.copies.map((item) => item.platform).sort()).toEqual([
+      "wechat_mp",
+      "xiaohongshu",
+    ]);
+
+    const xhs = result.copies.find((item) => item.platform === "xiaohongshu")!;
+    expect(xhs.title.length).toBeLessThanOrEqual(20);
+    expect(xhs.body).not.toContain("**");
+    expect(xhs.body).not.toContain("# 简历");
+    expect(xhs.tags.length).toBeGreaterThan(0);
+
+    const episodeAfter = getEpisode(handle.db, actor.sub, episode.id);
+    expect(episodeAfter.status).toBe("ready");
+  });
+
+  it("轮播图和合集能存下来，按平台限制张数", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "pack",
+      sourceId: "pack_media_1",
+    });
+    prepareCopies(handle.db, actor, episode.id);
+    const copies = listCopies(handle.db, episode.id);
+    const xhs = copies.find((item) => item.platform === "xiaohongshu")!;
+
+    updateCopy(handle.db, actor, xhs.id, { images: ["a.png", "b.png"] });
+    expect(listCopies(handle.db, episode.id).find((item) => item.id === xhs.id)?.images).toEqual([
+      "a.png",
+      "b.png",
+    ]);
+
+    const collection = createCollection(handle.db, actor, {
+      platform: "xiaohongshu",
+      name: "简历与求职",
+    });
+    updateCopy(handle.db, actor, xhs.id, { collectionId: collection.id });
+    expect(
+      listCopies(handle.db, episode.id).find((item) => item.id === xhs.id)?.collectionId,
+    ).toBe(collection.id);
+
+    const mp = copies.find((item) => item.platform === "wechat_mp")!;
+    expect(() =>
+      updateCopy(handle.db, actor, mp.id, { images: ["a.png", "b.png"] }),
+    ).toThrow(/最多 1 张/);
+  });
+
+  it("改文案时按平台字数拦住，发布后不能再改", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "pack",
+      sourceId: "pack_media_1",
+    });
+    prepareCopies(handle.db, actor, episode.id);
+    const xhs = listCopies(handle.db, episode.id).find(
+      (item) => item.platform === "xiaohongshu",
+    )!;
+
+    expect(() =>
+      updateCopy(handle.db, actor, xhs.id, { title: "一二三四五六七八九十一二三四五六七八九十一" }),
+    ).toThrow(ValidationError);
+
+    markCopyPublished(handle.db, actor, xhs.id, { externalUrl: "https://www.xiaohongshu.com/explore/abc" });
+    expect(() => updateCopy(handle.db, actor, xhs.id, { title: "新标题" })).toThrow(
+      /已发布/,
+    );
+  });
+});

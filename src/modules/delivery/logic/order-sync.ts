@@ -1,0 +1,138 @@
+import { ConflictError } from "@/domain/errors";
+import type { ActorContext } from "@/server/authz";
+import type { AppDatabase } from "@/server/db/client";
+import { addRevenueEntry } from "@/modules/studio";
+
+/**
+ * 订单回写（ADR-067）：把本机闲鱼工具里的成交订单记成收入。
+ *
+ * 这是「本地桥接」：工具跑在本机 127.0.0.1，平台只读它的订单列表。
+ * 桥接不可用就整轮跳过并给出原因，不重试、不编数、不写半条记录：
+ * - 没配 `XIANYU_BRIDGE_BASE_URL` 或 `XIANYU_BRIDGE_TOKEN` → skipped
+ * - 工具没起 / 返回不是 JSON / 抛错 → skipped
+ * - 单条订单金额为 0 或没有订单号 → 计入 rejected，不写库
+ */
+
+export const DEAD_ORDER_STATES = new Set([
+  "已关闭",
+  "已取消",
+  "退款中",
+  "退款成功",
+  "交易关闭",
+  "closed",
+  "cancelled",
+  "refunded",
+]);
+
+export interface BridgeOrder {
+  order_id?: unknown;
+  status?: unknown;
+  amount?: unknown;
+  placed_at?: unknown;
+  created_at?: unknown;
+  item_title?: unknown;
+}
+
+export interface OrderSyncResult {
+  skipped: boolean;
+  reason: string | null;
+  fetched: number;
+  created: number;
+  duplicated: number;
+  rejected: number;
+  createdOrders: string[];
+}
+
+const PAGE_SIZE = 50;
+
+function readText(value: unknown, max: number): string {
+  return typeof value === "string" ? value.slice(0, max) : "";
+}
+
+function dateKeyOf(order: BridgeOrder, fallback: string): string {
+  const raw = readText(order.placed_at, 10) || readText(order.created_at, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : fallback;
+}
+
+function amountFenOf(order: BridgeOrder): number {
+  const amount = Number(order.amount);
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round(amount * 100);
+}
+
+async function defaultFetchOrders(): Promise<BridgeOrder[]> {
+  const base = process.env.XIANYU_BRIDGE_BASE_URL;
+  const token = process.env.XIANYU_BRIDGE_TOKEN;
+  if (!base || !token) {
+    throw new Error("没有配置 XIANYU_BRIDGE_BASE_URL / XIANYU_BRIDGE_TOKEN");
+  }
+
+  const url = `${base.replace(/\/$/, "")}/api/v1/orders?page=1&page_size=${PAGE_SIZE}`;
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) {
+    throw new Error(`本机工具返回 ${response.status}`);
+  }
+  const payload = (await response.json()) as { data?: unknown };
+  return Array.isArray(payload.data) ? (payload.data as BridgeOrder[]) : [];
+}
+
+export async function syncOrders(
+  db: AppDatabase,
+  actor: ActorContext,
+  options: { fetchOrders?: () => Promise<BridgeOrder[]>; today?: string } = {},
+): Promise<OrderSyncResult> {
+  const empty: OrderSyncResult = {
+    skipped: true,
+    reason: null,
+    fetched: 0,
+    created: 0,
+    duplicated: 0,
+    rejected: 0,
+    createdOrders: [],
+  };
+
+  let orders: BridgeOrder[];
+  try {
+    orders = await (options.fetchOrders ?? defaultFetchOrders)();
+  } catch (error) {
+    return { ...empty, reason: error instanceof Error ? error.message : String(error) };
+  }
+
+  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const result: OrderSyncResult = { ...empty, skipped: false, fetched: orders.length };
+
+  for (const order of orders) {
+    const status = readText(order.status, 40);
+    if (DEAD_ORDER_STATES.has(status)) continue;
+
+    const orderId = readText(order.order_id, 64);
+    const amountFen = amountFenOf(order);
+    if (!orderId || amountFen < 1) {
+      result.rejected += 1;
+      continue;
+    }
+
+    const title = readText(order.item_title, 120);
+    try {
+      addRevenueEntry(db, actor, {
+        entryDate: dateKeyOf(order, today),
+        amountFen,
+        externalOrderId: orderId,
+        note: title ? `${title}（本机工具同步）` : "本机工具同步",
+      });
+      result.created += 1;
+      result.createdOrders.push(orderId);
+    } catch (error) {
+      if (error instanceof ConflictError) {
+        result.duplicated += 1;
+        continue;
+      }
+      result.rejected += 1;
+    }
+  }
+
+  return result;
+}

@@ -1,0 +1,239 @@
+import { and, desc, eq, sql } from "drizzle-orm";
+
+import { ConflictError, DomainError, NotFoundError, ValidationError } from "@/domain/errors";
+import {
+  MEDIA_LEAD_STATUSES,
+  type MediaLeadChannel,
+  type MediaLeadStatus,
+} from "@/lib/media";
+import { createManualDemandTopic } from "@/shared/contracts/demand-topics";
+import type { ActorContext } from "@/server/authz";
+import type { AppDatabase } from "@/server/db/client";
+import { ulid } from "@/server/db/id";
+import { mediaLeads } from "@/server/db/schema";
+import { writeAudit } from "@/server/services/audit-service";
+
+import {
+  fingerprintLead,
+  isRecord,
+  readDateKey,
+  readLeadChannel,
+  readOptionalPublicUrl,
+  readQuestionText,
+} from "./fields";
+
+/**
+ * 匿名线索箱（ADR-068）。
+ *
+ * 评论、私信、群里出现的问题，只记题目文字、渠道、时间和可选公开链接。
+ * 不存评论者名字、账号、头像或原始响应。转成需求主题后走 demand 的审核，
+ * 审核通过才能生成内容；线索本身不直接进知识库。
+ */
+
+const LIST_LIMIT = 100;
+
+export interface LeadView {
+  id: string;
+  channel: MediaLeadChannel;
+  questionText: string;
+  sourceUrl: string | null;
+  collectedAt: string;
+  status: MediaLeadStatus;
+  demandTopicId: string | null;
+  createdAt: string;
+}
+
+function toView(row: typeof mediaLeads.$inferSelect): LeadView {
+  return {
+    id: row.id,
+    channel: row.channel as MediaLeadChannel,
+    questionText: row.questionText,
+    sourceUrl: row.sourceUrl,
+    collectedAt: row.collectedAt,
+    status: row.status as MediaLeadStatus,
+    demandTopicId: row.demandTopicId,
+    createdAt: row.createdAt,
+  };
+}
+
+export function addLead(
+  db: AppDatabase,
+  actor: ActorContext,
+  body: unknown,
+  now: Date = new Date(),
+): LeadView {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const channel = readLeadChannel(body.channel);
+  const questionText = readQuestionText(body.questionText);
+  const sourceUrl = readOptionalPublicUrl(body.sourceUrl);
+  const today = now.toISOString().slice(0, 10);
+  const collectedAt =
+    body.collectedAt === undefined ? today : readDateKey(body.collectedAt, "collectedAt");
+  const fingerprint = fingerprintLead(channel, questionText);
+  const nowIso = now.toISOString();
+
+  const duplicate = db
+    .select({ id: mediaLeads.id })
+    .from(mediaLeads)
+    .where(and(eq(mediaLeads.ownerSub, actor.sub), eq(mediaLeads.fingerprint, fingerprint)))
+    .get();
+  if (duplicate) {
+    throw new ConflictError("同一句话已经记过，不用再写一条", { field: "questionText" });
+  }
+
+  const id = ulid();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .insert(mediaLeads)
+      .values({
+        id,
+        ownerSub: actor.sub,
+        channel,
+        questionText,
+        fingerprint,
+        sourceUrl,
+        collectedAt,
+        status: "pending",
+        demandTopicId: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+
+    writeAudit(database, {
+      actor,
+      action: "media.lead.create",
+      targetType: "media_lead",
+      targetId: id,
+      detail: { channel, collectedAt },
+      createdAt: nowIso,
+    });
+  });
+
+  return getLead(db, actor.sub, id);
+}
+
+export function listLeads(
+  db: AppDatabase,
+  ownerSub: string,
+  status: MediaLeadStatus | "all" = "pending",
+): LeadView[] {
+  const rows = db
+    .select()
+    .from(mediaLeads)
+    .where(
+      status === "all"
+        ? eq(mediaLeads.ownerSub, ownerSub)
+        : and(eq(mediaLeads.ownerSub, ownerSub), eq(mediaLeads.status, status)),
+    )
+    .orderBy(desc(mediaLeads.collectedAt), desc(mediaLeads.id))
+    .limit(LIST_LIMIT)
+    .all();
+  return rows.map(toView);
+}
+
+export function leadCounts(
+  db: AppDatabase,
+  ownerSub: string,
+): Record<MediaLeadStatus, number> {
+  const rows = db
+    .select({ status: mediaLeads.status, n: sql<number>`count(*)` })
+    .from(mediaLeads)
+    .where(eq(mediaLeads.ownerSub, ownerSub))
+    .groupBy(mediaLeads.status)
+    .all();
+  const counts: Record<MediaLeadStatus, number> = { pending: 0, converted: 0, ignored: 0 };
+  for (const row of rows) {
+    if ((MEDIA_LEAD_STATUSES as readonly string[]).includes(row.status)) {
+      counts[row.status as MediaLeadStatus] = Number(row.n);
+    }
+  }
+  return counts;
+}
+
+export function getLead(db: AppDatabase, ownerSub: string, id: string): LeadView {
+  const row = db
+    .select()
+    .from(mediaLeads)
+    .where(and(eq(mediaLeads.id, id), eq(mediaLeads.ownerSub, ownerSub)))
+    .get();
+  if (!row) throw new NotFoundError("没有这条线索");
+  return toView(row);
+}
+
+export function ignoreLead(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  now: Date = new Date(),
+): LeadView {
+  const current = getLead(db, actor.sub, id);
+  if (current.status !== "pending") {
+    throw new DomainError("INVALID_TRANSITION", "这条线索已经处理过", { status: current.status });
+  }
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(mediaLeads)
+      .set({ status: "ignored", updatedAt: nowIso })
+      .where(eq(mediaLeads.id, id))
+      .run();
+    writeAudit(database, {
+      actor,
+      action: "media.lead.ignore",
+      targetType: "media_lead",
+      targetId: id,
+      createdAt: nowIso,
+    });
+  });
+  return getLead(db, actor.sub, id);
+}
+
+/** 线索 → 需求主题（待审核）。原始渠道保留在线索表里。 */
+export function convertLeadToDemand(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  now: Date = new Date(),
+): { lead: LeadView; demandTopicId: string } {
+  const current = getLead(db, actor.sub, id);
+  if (current.status !== "pending") {
+    throw new DomainError("INVALID_TRANSITION", "这条线索已经处理过", { status: current.status });
+  }
+  if (current.demandTopicId) {
+    return { lead: current, demandTopicId: current.demandTopicId };
+  }
+
+  const topic = createManualDemandTopic(
+    db,
+    actor,
+    {
+      topicText: current.questionText,
+      sourceUrl: current.sourceUrl ?? undefined,
+      sourceTopicId: `media:${current.id}`,
+    },
+    now.toISOString(),
+  );
+
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(mediaLeads)
+      .set({ status: "converted", demandTopicId: topic.id, updatedAt: nowIso })
+      .where(eq(mediaLeads.id, id))
+      .run();
+    writeAudit(database, {
+      actor,
+      action: "media.lead.convert",
+      targetType: "media_lead",
+      targetId: id,
+      detail: { demandTopicId: topic.id, channel: current.channel },
+      createdAt: nowIso,
+    });
+  });
+
+  return { lead: getLead(db, actor.sub, id), demandTopicId: topic.id };
+}

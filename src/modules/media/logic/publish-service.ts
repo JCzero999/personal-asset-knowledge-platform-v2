@@ -1,0 +1,344 @@
+import { and, eq, inArray, lte, or, isNull } from "drizzle-orm";
+
+import { DomainError, ValidationError } from "@/domain/errors";
+import type { MediaPlatformId, MediaPublishMode } from "@/lib/media";
+import type { ActorContext } from "@/server/authz";
+import type { AppDatabase } from "@/server/db/client";
+import { mediaCopies, mediaEpisodes } from "@/server/db/schema";
+import { writeAudit } from "@/server/services/audit-service";
+
+import {
+  listCopies,
+  prepareCopies,
+  refreshEpisodeStatus,
+  type CopyView,
+} from "./copy-service";
+import { getEpisode } from "./episode-service";
+import { platformById } from "./platforms";
+import { publishedToday, readMediaSettings } from "./settings-service";
+
+/**
+ * 发布执行（ADR-068）。
+ *
+ * 平台只发「发布工单」给本机桥接；浏览器/官方接口的脏活都在桥接里。
+ * 桥接不可用时退回「等你点发布」，不伪造成功、不重试到死。
+ * 自动模式仍受每日上限约束；失败只记 failed，下一轮可以重试。
+ */
+
+/**
+ * 正文加上标签不能超过平台上限。小红书 1000 字是连标签一起算的，
+ * 不处理就会出现「正文能存、发出去被截断」。
+ */
+function fitCopyBody(body: string, tags: string[], max: number): string {
+  const suffix = tags.length > 0 ? `
+
+${tags.map((tag) => "#" + tag).join(" ")}` : "";
+  if (body.length + suffix.length <= max) return body;
+  const room = Math.max(0, max - suffix.length - 1);
+  let trimmed = body.slice(0, room);
+  const cut = trimmed.lastIndexOf("\n");
+  if (cut > room * 0.6) trimmed = trimmed.slice(0, cut);
+  return trimmed.trimEnd() + "…";
+}
+
+export interface PublishJob {
+  jobId: string;
+  platform: MediaPlatformId;
+  title: string;
+  body: string;
+  tags: string[];
+  /** 轮播图，按顺序；空数组时桥接退回 coverPath 单图。 */
+  images: string[];
+  coverPath: string | null;
+  mediaPath: string | null;
+  /** true = 由桥接点最后一下；false = 只填写，等人点。 */
+  autoClick: boolean;
+}
+
+export interface PublishResult {
+  ok: boolean;
+  externalUrl?: string | null;
+  /** true 表示桥接已填好，但停在发布按钮前等人。 */
+  manual?: boolean;
+  message?: string;
+}
+
+export interface MediaBridge {
+  publish(job: PublishJob): Promise<PublishResult>;
+  health?(): Promise<{ ok: boolean; detail?: string }>;
+}
+
+export class HttpMediaBridge implements MediaBridge {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly token: string,
+    private readonly timeoutMs = 180_000,
+  ) {}
+
+  async publish(job: PublishJob): Promise<PublishResult> {
+    const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/publish`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(job),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    const payload = (await response.json().catch(() => null)) as
+      | (PublishResult & { error?: string })
+      | null;
+    if (payload?.manual === true) {
+      return payload;
+    }
+    if (!response.ok || !payload || payload.ok !== true) {
+      throw new Error(payload?.message || payload?.error || `本机桥接返回 ${response.status}`);
+    }
+    return payload;
+  }
+
+  async health(): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/health`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      return { ok: response.ok, detail: response.ok ? undefined : `HTTP ${response.status}` };
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+}
+
+export function bridgeFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): MediaBridge | null {
+  const base = env.MEDIA_BRIDGE_BASE_URL?.trim();
+  const token = env.MEDIA_BRIDGE_TOKEN?.trim();
+  if (!base || !token) return null;
+  return new HttpMediaBridge(base, token);
+}
+
+function safeError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/Bearer\s+\S+/gi, "Bearer ***").slice(0, 300);
+}
+
+export interface PublishOutcome {
+  episodeId: string;
+  mode: MediaPublishMode | "manual";
+  published: number;
+  manual: number;
+  failed: number;
+  skipped: number;
+  reason: string | null;
+  copies: CopyView[];
+}
+
+function setCopyStatus(
+  db: AppDatabase,
+  copyId: string,
+  patch: Partial<typeof mediaCopies.$inferInsert>,
+): void {
+  db.update(mediaCopies).set(patch).where(eq(mediaCopies.id, copyId)).run();
+}
+
+export async function publishEpisode(
+  db: AppDatabase,
+  actor: ActorContext,
+  episodeId: string,
+  options: {
+    bridge?: MediaBridge | null;
+    mode?: MediaPublishMode;
+    now?: Date;
+  } = {},
+): Promise<PublishOutcome> {
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const episode = getEpisode(db, actor.sub, episodeId);
+  let copies = listCopies(db, episodeId);
+  if (copies.length === 0) {
+    prepareCopies(db, actor, episodeId, now);
+    copies = listCopies(db, episodeId);
+  }
+
+  const settings = readMediaSettings(db, actor.sub);
+  const effectiveMode = options.mode ?? settings.publishMode;
+  const bridge = options.bridge === undefined ? bridgeFromEnv() : options.bridge;
+
+  if (effectiveMode === "manual" || !bridge) {
+    const reason = effectiveMode === "manual" ? null : "没有配置本机桥接，已退回等你点发布";
+    db.transaction((tx) => {
+      const database = tx as unknown as AppDatabase;
+      for (const copy of copies) {
+        if (copy.status === "published" || copy.status === "publishing") continue;
+        setCopyStatus(database, copy.id, {
+          status: "manual",
+          error: reason,
+          updatedAt: nowIso,
+        });
+      }
+      refreshEpisodeStatus(database, episodeId, nowIso);
+      writeAudit(database, {
+        actor,
+        action: "media.publish.manual",
+        targetType: "media_episode",
+        targetId: episodeId,
+        detail: { reason },
+        createdAt: nowIso,
+      });
+    });
+
+    return {
+      episodeId,
+      mode: "manual",
+      published: copies.filter((item) => item.status === "published").length,
+      manual: copies.filter((item) => item.status !== "published").length,
+      failed: 0,
+      skipped: 0,
+      reason,
+      copies: listCopies(db, episodeId),
+    };
+  }
+
+  const today = nowIso.slice(0, 10);
+  let published = 0;
+  let manual = 0;
+  let failed = 0;
+  let skipped = 0;
+  let reason: string | null = null;
+
+  for (const copy of copies) {
+    if (copy.status === "published") {
+      skipped += 1;
+      continue;
+    }
+    const platform = platformById(copy.platform);
+    if (!platform || platform.state !== "active") {
+      skipped += 1;
+      reason = reason ?? `${copy.platform} 还没接入，先跳过`;
+      continue;
+    }
+    if (publishedToday(db, actor.sub, copy.platform, today) >= settings.dailyLimit) {
+      skipped += 1;
+      reason = reason ?? `${platform.name}今天已到每日上限 ${settings.dailyLimit} 条`;
+      continue;
+    }
+
+    setCopyStatus(db, copy.id, {
+      status: "publishing",
+      error: null,
+      updatedAt: nowIso,
+    });
+
+    try {
+      const images = copy.images.length > 0
+        ? copy.images
+        : copy.coverPath
+          ? [copy.coverPath]
+          : [];
+      const result = await bridge.publish({
+        jobId: copy.id,
+        platform: copy.platform,
+        title: copy.title,
+        body: fitCopyBody(copy.body, copy.tags, platform.bodyMax),
+        tags: copy.tags,
+        images,
+        coverPath: copy.coverPath ?? images[0] ?? null,
+        mediaPath: copy.mediaPath,
+        autoClick: true,
+      });
+
+      if (result.manual) {
+        setCopyStatus(db, copy.id, {
+          status: "manual",
+          externalUrl: result.externalUrl ?? copy.externalUrl,
+          error: result.message ?? null,
+          updatedAt: nowIso,
+        });
+        manual += 1;
+      } else {
+        setCopyStatus(db, copy.id, {
+          status: "published",
+          externalUrl: result.externalUrl ?? null,
+          error: null,
+          publishedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        published += 1;
+      }
+    } catch (error) {
+      setCopyStatus(db, copy.id, {
+        status: "failed",
+        error: safeError(error),
+        updatedAt: nowIso,
+      });
+      failed += 1;
+    }
+  }
+
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    refreshEpisodeStatus(database, episodeId, nowIso);
+    writeAudit(database, {
+      actor,
+      action: "media.publish.auto",
+      targetType: "media_episode",
+      targetId: episodeId,
+      detail: { published, manual, failed, skipped },
+      createdAt: nowIso,
+    });
+  });
+
+  return {
+    episodeId,
+    mode: "auto",
+    published,
+    manual,
+    failed,
+    skipped,
+    reason,
+    copies: listCopies(db, episodeId),
+  };
+}
+
+/** 运营循环：到期且自动模式的一期逐个发。只发 ready / scheduled。 */
+export async function dispatchDueEpisodes(
+  db: AppDatabase,
+  actor: ActorContext,
+  options: { bridge?: MediaBridge | null; now?: Date } = {},
+): Promise<{ dispatched: number; outcomes: PublishOutcome[] }> {
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const settings = readMediaSettings(db, actor.sub);
+  if (settings.publishMode !== "auto") return { dispatched: 0, outcomes: [] };
+
+  const due = db
+    .select({ id: mediaEpisodes.id })
+    .from(mediaEpisodes)
+    .where(
+      and(
+        eq(mediaEpisodes.ownerSub, actor.sub),
+        inArray(mediaEpisodes.status, ["ready", "scheduled"]),
+        or(isNull(mediaEpisodes.publishAt), lte(mediaEpisodes.publishAt, nowIso)),
+      ),
+    )
+    .all();
+
+  const outcomes: PublishOutcome[] = [];
+  for (const row of due) {
+    outcomes.push(
+      await publishEpisode(db, actor, row.id, {
+        bridge: options.bridge,
+        mode: "auto",
+        now,
+      }),
+    );
+  }
+  return { dispatched: outcomes.length, outcomes };
+}
+
+export function parsePublishMode(raw: unknown): MediaPublishMode {
+  if (raw === "manual" || raw === "auto") return raw;
+  throw new ValidationError("发布模式只能是 manual 或 auto", { field: "publishMode" });
+}

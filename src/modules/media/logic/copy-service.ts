@@ -1,0 +1,500 @@
+import { and, eq } from "drizzle-orm";
+
+import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
+import { sanitizePublicUrl } from "@/lib/identity";
+import type { MediaCopyStatus, MediaPlatformId } from "@/lib/media";
+import type { ActorContext } from "@/server/authz";
+import type { AppDatabase } from "@/server/db/client";
+import { ulid } from "@/server/db/id";
+import { mediaCopies, mediaEpisodes } from "@/server/db/schema";
+import { writeAudit } from "@/server/services/audit-service";
+
+import { getCollectionOwned } from "./collection-service";
+import { getEpisode } from "./episode-service";
+import { isRecord, readBodyMarkdown, readTitle } from "./fields";
+import { activePlatforms, type MediaPlatform } from "./platforms";
+
+/**
+ * 一期内容 → 各平台文案。
+ *
+ * 第一版用确定性规则改写，不调用模型：
+ * 标题按平台字数截断，正文去 Markdown 记号，标签从题目里抽。
+ * 人可以在页面上改；改过的草稿再次「生成文案」时才覆盖。
+ */
+
+export interface CopyView {
+  id: string;
+  episodeId: string;
+  platform: MediaPlatformId;
+  title: string;
+  body: string;
+  tags: string[];
+  /** 轮播图，按发布顺序。空数组时退回 coverPath 单图。 */
+  images: string[];
+  collectionId: string | null;
+  coverPath: string | null;
+  mediaPath: string | null;
+  status: MediaCopyStatus;
+  externalUrl: string | null;
+  error: string | null;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const TAG_STOPWORDS = new Set([
+  "怎么",
+  "什么",
+  "如何",
+  "为什么",
+  "可以",
+  "一个",
+  "这个",
+  "那个",
+  "我们",
+  "你们",
+  "他们",
+  "自己",
+  "已经",
+  "还是",
+  "就是",
+  "不是",
+  "没有",
+  "知识",
+  "内容",
+]);
+
+function parseTags(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string");
+  } catch {
+    return [];
+  }
+}
+
+function parseImages(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string");
+  } catch {
+    return [];
+  }
+}
+
+function toView(row: typeof mediaCopies.$inferSelect): CopyView {
+  return {
+    id: row.id,
+    episodeId: row.episodeId,
+    platform: row.platform as MediaPlatformId,
+    title: row.title,
+    body: row.body,
+    tags: parseTags(row.tags),
+    images: parseImages(row.images),
+    collectionId: row.collectionId,
+    coverPath: row.coverPath,
+    mediaPath: row.mediaPath,
+    status: row.status as MediaCopyStatus,
+    externalUrl: row.externalUrl,
+    error: row.error,
+    publishedAt: row.publishedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function markdownToPlain(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-zA-Z]*\n?/g, ""))
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^>\s?/gm, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*[-*+]\s+/gm, "· ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function truncateTitle(title: string, max: number): string {
+  const clean = title.replace(/\s+/g, " ").trim();
+  return clean.length <= max ? clean : `${clean.slice(0, Math.max(1, max - 1))}…`;
+}
+
+function extractTags(topicText: string, title: string, platform: MediaPlatform): string[] {
+  const source = `${topicText} ${title}`;
+  const candidates = source
+    .split(/[\s，。！？、；：,.!?;:（）()【】\[\]“”"'’‘/\\|—\-]+/)
+    .map((item) => item.trim().replace(/^#+/, ""))
+    .filter((item) => item.length >= 2 && item.length <= 12 && !TAG_STOPWORDS.has(item));
+
+  const unique: string[] = [];
+  for (const item of candidates) {
+    if (!unique.includes(item)) unique.push(item);
+    if (unique.length >= platform.tagMax) break;
+  }
+  return unique;
+}
+
+function buildCopy(
+  episode: { title: string; topicText: string; bodyMarkdown: string },
+  platform: MediaPlatform,
+  nowIso: string,
+): typeof mediaCopies.$inferInsert {
+  const title = truncateTitle(episode.title, platform.titleMax);
+  const body =
+    platform.id === "wechat_mp"
+      ? episode.bodyMarkdown
+      : markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
+  return {
+    id: ulid(),
+    episodeId: "",
+    platform: platform.id,
+    title,
+    body,
+    tags: JSON.stringify(extractTags(episode.topicText, episode.title, platform)),
+    images: "[]",
+    collectionId: null,
+    coverPath: null,
+    mediaPath: null,
+    status: "draft",
+    externalUrl: null,
+    error: null,
+    publishedAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export interface PrepareResult {
+  episodeId: string;
+  copies: CopyView[];
+  created: number;
+  refreshed: number;
+}
+
+export function prepareCopies(
+  db: AppDatabase,
+  actor: ActorContext,
+  episodeId: string,
+  now: Date = new Date(),
+): PrepareResult {
+  const episode = getEpisode(db, actor.sub, episodeId);
+  const nowIso = now.toISOString();
+  const platforms = activePlatforms("image-text");
+  if (platforms.length === 0) {
+    throw new DomainError("CONSTRAINT_VIOLATION", "没有可用的图文平台，先检查平台登记表");
+  }
+
+  let created = 0;
+  let refreshed = 0;
+
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    for (const platform of platforms) {
+      const fresh = buildCopy(episode, platform, nowIso);
+      const existing = database
+        .select()
+        .from(mediaCopies)
+        .where(
+          and(
+            eq(mediaCopies.episodeId, episodeId),
+            eq(mediaCopies.platform, platform.id),
+          ),
+        )
+        .get();
+
+      if (!existing) {
+        database
+          .insert(mediaCopies)
+          .values({ ...fresh, episodeId })
+          .run();
+        created += 1;
+        continue;
+      }
+
+      // 只刷新还没被改过、也没发过的草稿；人改过的文案保留。
+      if (existing.status === "draft") {
+        database
+          .update(mediaCopies)
+          .set({
+            title: fresh.title,
+            body: fresh.body,
+            tags: fresh.tags,
+            updatedAt: nowIso,
+          })
+          .where(eq(mediaCopies.id, existing.id))
+          .run();
+        refreshed += 1;
+      }
+    }
+
+    if (episode.status === "draft") {
+      database
+        .update(mediaEpisodes)
+        .set({ status: "ready", updatedAt: nowIso })
+        .where(eq(mediaEpisodes.id, episodeId))
+        .run();
+    }
+
+    writeAudit(database, {
+      actor,
+      action: "media.copies.prepare",
+      targetType: "media_episode",
+      targetId: episodeId,
+      detail: { created, refreshed, platforms: platforms.map((item) => item.id) },
+      createdAt: nowIso,
+    });
+  });
+
+  return { episodeId, copies: listCopies(db, episodeId), created, refreshed };
+}
+
+export function listCopies(db: AppDatabase, episodeId: string): CopyView[] {
+  return db
+    .select()
+    .from(mediaCopies)
+    .where(eq(mediaCopies.episodeId, episodeId))
+    .all()
+    .map(toView);
+}
+
+export function getCopyOwned(
+  db: AppDatabase,
+  ownerSub: string,
+  copyId: string,
+): CopyView {
+  const row = db
+    .select({ copy: mediaCopies, ownerSub: mediaEpisodes.ownerSub })
+    .from(mediaCopies)
+    .innerJoin(mediaEpisodes, eq(mediaEpisodes.id, mediaCopies.episodeId))
+    .where(and(eq(mediaCopies.id, copyId), eq(mediaEpisodes.ownerSub, ownerSub)))
+    .get();
+  if (!row) throw new NotFoundError("没有这条平台文案");
+  return toView(row.copy);
+}
+
+export function readTagsInput(raw: unknown, max: number): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    throw new ValidationError("标签要是数组", { field: "tags" });
+  }
+  const tags: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      throw new ValidationError("标签只能是文字", { field: "tags" });
+    }
+    const tag = item.trim().replace(/^#+/, "");
+    if (!tag) continue;
+    if (tag.length > 30) {
+      throw new ValidationError("单个标签最长 30 字", { field: "tags" });
+    }
+    if (!tags.includes(tag)) tags.push(tag);
+  }
+  if (tags.length > max) {
+    throw new ValidationError(`这个平台最多 ${max} 个标签`, { field: "tags" });
+  }
+  return tags;
+}
+
+function readImagesInput(raw: unknown, max: number): string[] {
+  if (!Array.isArray(raw)) {
+    throw new ValidationError("图片要写成数组", { field: "images" });
+  }
+  const images: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      throw new ValidationError("图片路径只能是文字", { field: "images" });
+    }
+    const path = item.trim();
+    if (!path) continue;
+    if (path.length > 500) {
+      throw new ValidationError("单张图片路径太长", { field: "images" });
+    }
+    if (!images.includes(path)) images.push(path);
+  }
+  if (images.length > max) {
+    throw new ValidationError(`这个平台最多 ${max} 张图`, { field: "images" });
+  }
+  return images;
+}
+
+export function updateCopy(
+  db: AppDatabase,
+  actor: ActorContext,
+  copyId: string,
+  body: unknown,
+  now: Date = new Date(),
+): CopyView {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const current = getCopyOwned(db, actor.sub, copyId);
+  const platform = activePlatforms().find((item) => item.id === current.platform);
+  if (!platform) {
+    throw new ValidationError("这个平台还没接入，不能改文案", { field: "platform" });
+  }
+  if (current.status === "published") {
+    throw new DomainError("INVALID_TRANSITION", "已发布的文案不能再改，可以另起一期", {
+      copyId,
+    });
+  }
+
+  const patch: Partial<typeof mediaCopies.$inferInsert> = {
+    updatedAt: now.toISOString(),
+  };
+  if (body.title !== undefined) {
+    const title = readTitle(body.title);
+    if (title.length > platform.titleMax) {
+      throw new ValidationError(`这个平台标题最多 ${platform.titleMax} 字`, { field: "title" });
+    }
+    patch.title = title;
+  }
+  if (body.body !== undefined) {
+    const text = readBodyMarkdown(body.body);
+    if (platform.id !== "wechat_mp" && text.length > platform.bodyMax) {
+      throw new ValidationError(`这个平台正文最多 ${platform.bodyMax} 字`, { field: "body" });
+    }
+    patch.body = platform.id === "wechat_mp" ? text : text.slice(0, platform.bodyMax);
+  }
+  if (body.tags !== undefined) {
+    patch.tags = JSON.stringify(readTagsInput(body.tags, platform.tagMax));
+  }
+  if (body.images !== undefined) {
+    patch.images = JSON.stringify(readImagesInput(body.images, platform.imageMax));
+  }
+  if (body.collectionId !== undefined) {
+    if (body.collectionId === null || body.collectionId === "") {
+      patch.collectionId = null;
+    } else if (typeof body.collectionId !== "string") {
+      throw new ValidationError("合集 ID 要写文字", { field: "collectionId" });
+    } else {
+      const collection = getCollectionOwned(db, actor.sub, body.collectionId);
+      if (collection.platform !== platform.id) {
+        throw new ValidationError("这个合集不属于当前平台", { field: "collectionId" });
+      }
+      patch.collectionId = collection.id;
+    }
+  }
+  if (body.coverPath !== undefined) {
+    patch.coverPath = typeof body.coverPath === "string" && body.coverPath.trim()
+      ? body.coverPath.trim()
+      : null;
+  }
+  if (body.mediaPath !== undefined) {
+    patch.mediaPath = typeof body.mediaPath === "string" && body.mediaPath.trim()
+      ? body.mediaPath.trim()
+      : null;
+  }
+
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database.update(mediaCopies).set(patch).where(eq(mediaCopies.id, copyId)).run();
+    writeAudit(database, {
+      actor,
+      action: "media.copy.update",
+      targetType: "media_copy",
+      targetId: copyId,
+      detail: { platform: current.platform },
+      createdAt: now.toISOString(),
+    });
+  });
+
+  return getCopyOwned(db, actor.sub, copyId);
+}
+
+export interface MarkPublishedInput {
+  externalUrl: string | null;
+}
+
+/** 人工发布后回来登记链接。只对「等你点发布」或已备好的文案生效。 */
+export function markCopyPublished(
+  db: AppDatabase,
+  actor: ActorContext,
+  copyId: string,
+  body: unknown,
+  now: Date = new Date(),
+): CopyView {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const current = getCopyOwned(db, actor.sub, copyId);
+  if (current.status !== "manual" && current.status !== "draft" && current.status !== "failed") {
+    throw new DomainError("INVALID_TRANSITION", "这条文案不在可登记发布的状态", {
+      status: current.status,
+    });
+  }
+
+  let externalUrl: string | null = null;
+  if (body.externalUrl !== undefined && body.externalUrl !== null && body.externalUrl !== "") {
+    if (typeof body.externalUrl !== "string") {
+      throw new ValidationError("链接格式不对", { field: "externalUrl" });
+    }
+    const parsed = sanitizePublicUrl(body.externalUrl);
+    if (!parsed.ok) throw new ValidationError(parsed.reason, { field: "externalUrl" });
+    externalUrl = parsed.url;
+  }
+
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(mediaCopies)
+      .set({
+        status: "published",
+        externalUrl,
+        error: null,
+        publishedAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .where(eq(mediaCopies.id, copyId))
+      .run();
+
+    const episode = database
+      .select({ episodeId: mediaCopies.episodeId })
+      .from(mediaCopies)
+      .where(eq(mediaCopies.id, copyId))
+      .get();
+    if (episode) refreshEpisodeStatus(database, episode.episodeId, nowIso);
+
+    writeAudit(database, {
+      actor,
+      action: "media.copy.mark_published",
+      targetType: "media_copy",
+      targetId: copyId,
+      detail: { platform: current.platform, externalUrl },
+      createdAt: nowIso,
+    });
+  });
+
+  return getCopyOwned(db, actor.sub, copyId);
+}
+
+/** 按各平台文案状态回推一期状态。 */
+export function refreshEpisodeStatus(
+  db: AppDatabase,
+  episodeId: string,
+  nowIso: string,
+): void {
+  const copies = db
+    .select({ status: mediaCopies.status })
+    .from(mediaCopies)
+    .where(eq(mediaCopies.episodeId, episodeId))
+    .all();
+  if (copies.length === 0) return;
+
+  const published = copies.filter((item) => item.status === "published").length;
+  const failed = copies.filter((item) => item.status === "failed").length;
+  const status =
+    published === copies.length
+      ? "published"
+      : published > 0
+        ? "partial"
+        : failed === copies.length
+          ? "failed"
+          : "ready";
+
+  db.update(mediaEpisodes)
+    .set({ status, updatedAt: nowIso })
+    .where(eq(mediaEpisodes.id, episodeId))
+    .run();
+}

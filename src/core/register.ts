@@ -3,16 +3,22 @@ import { clearModulesForTests, registerModule } from "@/core/modules/registry";
 import { adminManifest } from "@/modules/admin/manifest";
 import { assetManifest } from "@/modules/asset/manifest";
 import { contentManifest } from "@/modules/content/manifest";
+import { deliveryManifest } from "@/modules/delivery/manifest";
 import { demandManifest } from "@/modules/demand/manifest";
 import { graphManifest } from "@/modules/graph/manifest";
+import { mediaManifest } from "@/modules/media/manifest";
+import { studioManifest } from "@/modules/studio/manifest";
 
-/** 阶段 3 的四个模块，加上阶段 5 之后的需求主题。顺序不是运行时依赖。 */
+/** 阶段 3 的四个模块，加上阶段 5 之后的需求、生成、交付与自媒体运营。顺序不是运行时依赖。 */
 export const PLATFORM_MODULES = [
   contentManifest,
   assetManifest,
   graphManifest,
   adminManifest,
   demandManifest,
+  studioManifest,
+  deliveryManifest,
+  mediaManifest,
 ] as const;
 
 let registered = false;

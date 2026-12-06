@@ -8,13 +8,13 @@ import { describe, expect, it } from "vitest";
  *
  * 人工评审会漏：新增一个 route.ts 忘记加 `requirePermission` 时，
  * 接口就是全开的。这里直接扫源码，要求每个导出的 HTTP 方法体内
- * 出现守卫调用，否则测试失败。白名单只有两个公共入口。
+ * 出现守卫调用，否则测试失败。公共入口只有健康检查、登录跳转与交付链接。
  */
 
 const API_ROOT = path.resolve("src/app/api");
 
 /** 公共路由：无需登录即可访问，其他一律必须有守卫。 */
-const PUBLIC_ROUTES = ["health/route.ts", "logto/"];
+const PUBLIC_ROUTES = ["health/route.ts", "logto/", "commerce/delivery/"];
 
 /**
  * 纯跳转路由：只 308 到新地址，不读写数据，因此不需要权限守卫（ADR-023）。
@@ -113,14 +113,16 @@ describe("route guard：每个 API 方法都必须有权限守卫", () => {
     }
   });
 
-  it("公共白名单只包含 health 与 logto", () => {
+  it("公共白名单只包含 health、logto 与交付链接", () => {
     const publicFiles = routes
       .map((route) => relative(route.file))
       .filter((rel) => isPublic(rel));
 
     for (const file of publicFiles) {
       expect(
-        file === "health/route.ts" || file.startsWith("logto/"),
+        file === "health/route.ts" ||
+          file.startsWith("logto/") ||
+          file.startsWith("commerce/delivery/"),
         `白名单里出现了不该放行的路由：${file}`,
       ).toBe(true);
     }

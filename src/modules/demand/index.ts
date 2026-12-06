@@ -7,6 +7,14 @@ export {
 } from "./logic/demand-service";
 export { collectDemandTopics } from "./logic/collect";
 export {
+  readAutoReviewSettings,
+  revokeAutoApproval,
+  runDemandAutoReview,
+  saveAutoReviewSettings,
+  type AutoReviewResult,
+  type AutoReviewSettingsView,
+} from "./logic/auto-review";
+export {
   demandCollectTriggerLabel,
   parseDemandCollectHour,
 } from "./logic/demand-schedule";

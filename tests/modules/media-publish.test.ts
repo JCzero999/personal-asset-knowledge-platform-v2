@@ -1,0 +1,144 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  createEpisode,
+  listCopies,
+  prepareCopies,
+  updateCopy,
+  publishEpisode,
+  saveMediaSettings,
+  type MediaBridge,
+  type PublishJob,
+  type PublishResult,
+} from "../../src/modules/media";
+import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
+
+const actor = {
+  sub: "owner-1",
+  userId: "u1",
+  permissions: ["settings:write", "system:read"],
+};
+
+class FakeBridge implements MediaBridge {
+  calls: PublishJob[] = [];
+  fail = false;
+
+  async publish(job: PublishJob): Promise<PublishResult> {
+    this.calls.push(job);
+    if (this.fail) throw new Error("桥接挂了");
+    return { ok: true, externalUrl: `https://example.com/${job.platform}/${job.jobId}` };
+  }
+}
+
+async function seedEpisode(handle: DatabaseHandle, title: string): Promise<string> {
+  const episode = await createEpisode(handle.db, actor, {
+    sourceKind: "free",
+    title,
+    topicText: "简历怎么改",
+    bodyMarkdown: "# 简历怎么改\n\n先改最近一段经历。",
+  });
+  prepareCopies(handle.db, actor, episode.id);
+  return episode.id;
+}
+
+describe("自媒体发布", () => {
+  let handle: DatabaseHandle;
+
+  beforeAll(() => {
+    handle = openDatabase({ file: ":memory:" });
+  });
+
+  afterAll(() => {
+    handle.close();
+  });
+
+  it("manual 模式只准备，不调桥接", async () => {
+    const episodeId = await seedEpisode(handle, "手动模式");
+    const bridge = new FakeBridge();
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "manual",
+      bridge,
+    });
+    expect(outcome.mode).toBe("manual");
+    expect(bridge.calls).toHaveLength(0);
+    expect(listCopies(handle.db, episodeId).every((item) => item.status === "manual")).toBe(true);
+  });
+
+  it("auto 模式交给桥接，成功后各自记链接", async () => {
+    const episodeId = await seedEpisode(handle, "自动模式");
+    const bridge = new FakeBridge();
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "auto",
+      bridge,
+    });
+    expect(outcome.published).toBe(2);
+    expect(bridge.calls).toHaveLength(2);
+    const copies = listCopies(handle.db, episodeId);
+    expect(copies.every((item) => item.status === "published")).toBe(true);
+    expect(copies.every((item) => Boolean(item.externalUrl))).toBe(true);
+  });
+
+  it("桥接失败只记 failed，不伪造成功", async () => {
+    const episodeId = await seedEpisode(handle, "失败模式");
+    const bridge = new FakeBridge();
+    bridge.fail = true;
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "auto",
+      bridge,
+    });
+    expect(outcome.failed).toBe(2);
+    expect(listCopies(handle.db, episodeId).every((item) => item.status === "failed")).toBe(true);
+  });
+
+  it("auto 但没配桥接时退回 manual，并说明原因", async () => {
+    const episodeId = await seedEpisode(handle, "没桥接");
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "auto",
+      bridge: null,
+    });
+    expect(outcome.mode).toBe("manual");
+    expect(outcome.reason ?? "").toContain("本机桥接");
+  });
+
+  it("正文加标签不超过平台上限", async () => {
+    const episodeId = await seedEpisode(handle, "正文上限");
+    const copy = listCopies(handle.db, episodeId).find(
+      (item) => item.platform === "xiaohongshu",
+    )!;
+    updateCopy(handle.db, actor, copy.id, {
+      body: "简".repeat(990),
+      tags: ["简历", "应届生", "求职", "转行", "修改"],
+    });
+    const bridge = new FakeBridge();
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "auto",
+      bridge,
+      now: new Date("2027-02-01T09:00:00Z"),
+    });
+    expect(outcome.published).toBe(2);
+    const job = bridge.calls.find((item) => item.platform === "xiaohongshu")!;
+    const suffix = job.tags.length > 0 ? "\n\n" + job.tags.map((tag) => "#" + tag).join(" ") : "";
+    expect(job.body.length + suffix.length).toBeLessThanOrEqual(1000);
+  });
+
+  it("每日上限到了就跳过，不连发", async () => {
+    saveMediaSettings(handle.db, actor, { publishMode: "auto", dailyLimit: 1 });
+    const first = await seedEpisode(handle, "上限一");
+    const second = await seedEpisode(handle, "上限二");
+    const bridge = new FakeBridge();
+    const firstOutcome = await publishEpisode(handle.db, actor, first, {
+      mode: "auto",
+      bridge,
+      now: new Date("2027-01-01T09:00:00Z"),
+    });
+    expect(firstOutcome.published).toBe(2);
+
+    const secondOutcome = await publishEpisode(handle.db, actor, second, {
+      mode: "auto",
+      bridge,
+      now: new Date("2027-01-01T10:00:00Z"),
+    });
+    expect(secondOutcome.skipped).toBe(2);
+    expect(secondOutcome.reason ?? "").toContain("每日上限");
+  });
+});

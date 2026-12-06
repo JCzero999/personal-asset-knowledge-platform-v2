@@ -36,6 +36,7 @@ import { ObjectFilters } from "./object-filters";
 import { PreviewProvider } from "./preview-provider";
 import { LifecycleActions } from "./lifecycle-actions";
 import type { LifecycleQueueStatus } from "@/lib/lifecycle-score";
+import type { OpsStatusView, TodayOperations } from "@/modules/media";
 import { RecordList } from "./record-list";
 import { WorkspaceGalaxy } from "./workspace-galaxy";
 
@@ -98,6 +99,8 @@ function Overview({
   needsReviewCount,
   now,
   vocabulary,
+  mediaToday,
+  opsStatus,
 }: {
   session: Session;
   counts: WorkspaceCounts;
@@ -105,6 +108,8 @@ function Overview({
   needsReviewCount: number;
   now: Date;
   vocabulary: VocabularySnapshot;
+  mediaToday: TodayOperations | null;
+  opsStatus: OpsStatusView | null;
 }) {
   const total = counts.total;
   const percentOf = (count: number) => (total === 0 ? 0 : Math.round((count / total) * 100));
@@ -266,6 +271,54 @@ function Overview({
           </div>
         </aside>
       </div>
+
+      {mediaToday ? (
+        <section className="panel operations-panel" aria-labelledby="operations-heading">
+          <div className="panel-heading">
+            <div>
+              <h2 id="operations-heading">今日运营</h2>
+              <p>今天发了什么、有多少人看、有没有新线索。点进去看各平台明细。</p>
+            </div>
+            <Link className="text-button" href="/admin/media">
+              进入自媒体运营
+            </Link>
+          </div>
+          <div className="operations-stats">
+            <div>
+              <strong>{mediaToday.publishedToday}</strong>
+              <span>今日发布</span>
+            </div>
+            <div>
+              <strong>{mediaToday.views}</strong>
+              <span>今日阅读</span>
+            </div>
+            <div>
+              <strong>{mediaToday.likes + mediaToday.comments + mediaToday.shares}</strong>
+              <span>今日互动</span>
+            </div>
+            <div>
+              <strong>{mediaToday.pendingLeads}</strong>
+              <span>待处理线索</span>
+            </div>
+          </div>
+          <p className="operations-health">
+            <span className={`health-dot${opsStatus?.bridge.up ? " is-up" : ""}`} aria-hidden="true" />
+            <span>本机桥接{opsStatus?.bridge.up ? "在线" : "离线"}</span>
+            <span className="health-sep">·</span>
+            <span>
+              {opsStatus?.updatedAt
+                ? `上一轮 ${opsStatus.updatedAt.slice(11, 16)}`
+                : "运营循环还没跑过"}
+            </span>
+            {opsStatus && opsStatus.lastErrorCount > 0 ? (
+              <>
+                <span className="health-sep">·</span>
+                <span className="health-warn">本轮 {opsStatus.lastErrorCount} 个错误</span>
+              </>
+            ) : null}
+          </p>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -320,6 +373,8 @@ export function WorkspaceView({
   selectedRefs,
   vocabulary,
   lifecycleQueue = null,
+  mediaToday = null,
+  opsStatus = null,
 }: {
   session: Session;
   signOutHref?: string | null;
@@ -343,6 +398,10 @@ export function WorkspaceView({
   vocabulary: VocabularySnapshot;
   /** 本人评分队列的只读快照。空队列不在按钮旁加字。 */
   lifecycleQueue?: LifecycleQueueStatus | null;
+  /** 今日运营摘要；没有 system:read 时为 null，工作台不显示这张卡。 */
+  mediaToday?: TodayOperations | null;
+  /** 本机桥接 / 运营循环心跳；还没跑过时为 null。 */
+  opsStatus?: OpsStatusView | null;
 }) {
   const now = new Date();
   const { categories } = vocabulary;
@@ -620,6 +679,8 @@ export function WorkspaceView({
                 needsReviewCount={needsReviewCount}
                 now={now}
                 vocabulary={vocabulary}
+                mediaToday={mediaToday}
+                opsStatus={opsStatus}
               />
             )}
           </div>

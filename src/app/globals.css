@@ -6808,6 +6808,12 @@ a.object-main:hover small {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.check-row {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
 .llm-presets {
   display: grid;
   gap: var(--sp-2);
@@ -14922,4 +14928,107 @@ a.import-extract-item-name:hover {
   .galaxy-rail-item,
   .galaxy-rail-go,
   .flow-next-card { transition-duration: 0.01ms; }
+}
+
+/* 自媒体运营：一期一块，平台文案在下面用表格。 */
+.media-episodes {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.media-episode {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  padding: var(--sp-4);
+}
+
+.media-episode-head {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--sp-4);
+  justify-content: space-between;
+}
+
+.media-episode-head h3 {
+  font-size: 1rem;
+  margin: 0 0 4px;
+}
+
+.media-episode-head p {
+  color: var(--text-2);
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.media-copy-media {
+  display: grid;
+  gap: 8px;
+  min-width: 280px;
+  width: 100%;
+}
+
+/* 工作台的今日运营卡：不占概览五格，单独一行。 */
+.operations-panel {
+  margin-top: var(--sp-5);
+}
+
+.operations-stats {
+  display: grid;
+  gap: var(--sp-3);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.operations-stats > div {
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  padding: 12px var(--sp-4);
+}
+
+.operations-stats strong {
+  display: block;
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.operations-stats span {
+  color: var(--text-2);
+  font-size: 0.8rem;
+}
+
+/* 心跳行：桥接和运营循环活着没有，一眼能看到。 */
+.operations-health {
+  align-items: center;
+  color: var(--text-2);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  gap: 6px;
+  margin: var(--sp-3) 0 0;
+}
+
+.health-dot {
+  background: var(--danger-fg);
+  border-radius: 50%;
+  flex: none;
+  height: 7px;
+  width: 7px;
+}
+
+.health-dot.is-up {
+  background: var(--ok-fg);
+}
+
+.health-sep {
+  color: var(--line-strong);
+}
+
+.health-warn {
+  color: var(--warn-fg);
+}
+
+@media (max-width: 800px) {
+  .operations-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

@@ -332,6 +332,26 @@ export function AdminDirectory({
       href: "/admin/demand-topics",
       active: active === "/admin/demand-topics",
     });
+    system.push({
+      label: "生成知识包",
+      href: "/admin/generated-packs",
+      active: active === "/admin/generated-packs" || active.startsWith("/admin/generated-packs/"),
+    });
+    system.push({
+      label: "收入看板",
+      href: "/admin/revenue",
+      active: active === "/admin/revenue",
+    });
+    system.push({
+      label: "交付与经营",
+      href: "/admin/delivery",
+      active: active === "/admin/delivery",
+    });
+    system.push({
+      label: "自媒体运营",
+      href: "/admin/media",
+      active: active === "/admin/media",
+    });
   }
   if (hasPermission(session, "audit:read")) {
     system.push({ label: "审计日志", href: "/admin/audit", active: active === "/admin/audit" });
@@ -357,7 +377,7 @@ export function AdminDirectory({
       />
       <AccountGroup session={session} active={active} />
       {system.length > 0 ? <DirGroup label="运维" items={system} /> : null}
-      <p className="dir-note">改内容仍回工作台。需求主题在「运维」里审核，不会进知识库。</p>
+      <p className="dir-note">改内容仍回工作台。需求、生成与收入在「运维」里，生成物不会自动进知识库。</p>
     </aside>
   );
 }

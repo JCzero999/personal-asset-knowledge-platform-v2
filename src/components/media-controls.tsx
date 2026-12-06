@@ -1,0 +1,718 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+import { callJson } from "@/lib/api-fetch";
+import { localDateKey } from "@/lib/commerce";
+import {
+  MEDIA_LEAD_CHANNEL_LABEL,
+  MEDIA_LEAD_CHANNELS,
+  MEDIA_PUBLISH_MODE_LABEL,
+  type MediaLeadChannel,
+} from "@/lib/media";
+import type {
+  AutoReviewSettingsView,
+  CollectionView,
+  CopyView,
+  MediaSettingsView,
+} from "@/modules/media";
+
+/**
+ * 自媒体运营的客户端控件。
+ *
+ * 只调本项目的 JSON 接口；不直接碰浏览器、不碰平台账号。
+ */
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function MediaSettingsForm({
+  settings,
+  autoReview,
+}: {
+  settings: MediaSettingsView;
+  autoReview: AutoReviewSettingsView;
+}) {
+  const router = useRouter();
+  const [publishMode, setPublishMode] = useState(settings.publishMode);
+  const [dailyLimit, setDailyLimit] = useState(String(settings.dailyLimit));
+  const [autoEnabled, setAutoEnabled] = useState(autoReview.enabled);
+  const [channels, setChannels] = useState<string[]>(autoReview.channels);
+  const [keywordText, setKeywordText] = useState(autoReview.keywords.join("，"));
+  const [autoLimit, setAutoLimit] = useState(String(autoReview.dailyLimit));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  function toggleChannel(channel: string) {
+    setChannels((current) =>
+      current.includes(channel)
+        ? current.filter((item) => item !== channel)
+        : [...current, channel],
+    );
+  }
+
+  async function submit() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const mediaCall = await callJson<MediaSettingsView>("/api/admin/media/settings", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          publishMode,
+          dailyLimit: Number(dailyLimit),
+        }),
+      });
+      if (!mediaCall.ok) {
+        setError(mediaCall.message);
+        return;
+      }
+
+      const keywords = keywordText
+        .split(/[，,\n]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const autoCall = await callJson<AutoReviewSettingsView>(
+        "/api/admin/demand-topics/auto-review",
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            enabled: autoEnabled,
+            channels,
+            keywords,
+            dailyLimit: Number(autoLimit),
+          }),
+        },
+      );
+      if (!autoCall.ok) {
+        setError(autoCall.message);
+        return;
+      }
+      setMessage("已保存。自动发布只影响之后到期的期。");
+      router.refresh();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="panel"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="panel-heading">
+        <div>
+          <h2>运营规则</h2>
+          <p>
+            默认「平台准备，你点发布」。打开自动发布后，到期的一期交给本机桥接；
+            桥接没起就退回等你点，不会伪造成功。
+          </p>
+        </div>
+      </div>
+      <div className="llm-fields">
+        <label className="field">
+          <span className="field-label">发布模式</span>
+          <select
+            className="text-input"
+            value={publishMode}
+            onChange={(event) =>
+              setPublishMode(event.target.value as MediaSettingsView["publishMode"])
+            }
+          >
+            <option value="manual">{MEDIA_PUBLISH_MODE_LABEL.manual}</option>
+            <option value="auto">{MEDIA_PUBLISH_MODE_LABEL.auto}</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">每平台每天最多</span>
+          <input
+            className="text-input"
+            inputMode="numeric"
+            value={dailyLimit}
+            onChange={(event) => setDailyLimit(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">需求自动通过</span>
+          <select
+            className="text-input"
+            value={autoEnabled ? "on" : "off"}
+            onChange={(event) => setAutoEnabled(event.target.value === "on")}
+          >
+            <option value="off">关闭，仍要人点通过</option>
+            <option value="on">开启，规则命中就通过</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">自动通过每天最多</span>
+          <input
+            className="text-input"
+            inputMode="numeric"
+            value={autoLimit}
+            onChange={(event) => setAutoLimit(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">关键词（逗号分隔，留空表示不限）</span>
+          <input
+            className="text-input"
+            value={keywordText}
+            placeholder="简历，Excel，小红书"
+            onChange={(event) => setKeywordText(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="llm-fields">
+        <span className="field-label">自动通过的来源</span>
+        {(["manual", "douyin", "x"] as const).map((channel) => (
+          <label className="check-row" key={channel}>
+            <input
+              type="checkbox"
+              checked={channels.includes(channel)}
+              onChange={() => toggleChannel(channel)}
+            />
+            <span>{{ manual: "自己写的", douyin: "抖音", x: "X" }[channel]}</span>
+          </label>
+        ))}
+      </div>
+      <div className="llm-actions">
+        <button className="primary-button" type="submit" disabled={busy}>
+          {busy ? "保存中…" : "保存规则"}
+        </button>
+        {error ? <p className="form-error">{error}</p> : null}
+        {message ? <p className="form-hint">{message}</p> : null}
+      </div>
+    </form>
+  );
+}
+
+export function MediaEpisodeForm({
+  packs,
+  assets,
+}: {
+  packs: { id: string; title: string }[];
+  assets: { id: string; title: string }[];
+}) {
+  const router = useRouter();
+  const [sourceKind, setSourceKind] = useState<"pack" | "asset" | "free">(
+    packs.length > 0 ? "pack" : assets.length > 0 ? "asset" : "free",
+  );
+  const [sourceId, setSourceId] = useState(
+    packs[0]?.id ?? assets[0]?.id ?? "",
+  );
+  const [title, setTitle] = useState("");
+  const [topicText, setTopicText] = useState("");
+  const [bodyMarkdown, setBodyMarkdown] = useState("");
+  const [publishAt, setPublishAt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submit() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<{ id: string }>("/api/admin/media/episodes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sourceKind,
+        sourceId: sourceKind === "free" ? undefined : sourceId,
+        title: title.trim() || undefined,
+        topicText: topicText.trim() || undefined,
+        bodyMarkdown: bodyMarkdown.trim() || undefined,
+        publishAt: publishAt ? new Date(publishAt).toISOString() : undefined,
+      }),
+    });
+    setBusy(false);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage("已起一期。下一步点「生成文案」。");
+    setTitle("");
+    setTopicText("");
+    setBodyMarkdown("");
+    router.refresh();
+  }
+
+  return (
+    <form
+      className="panel"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="panel-heading">
+        <div>
+          <h2>起一期</h2>
+          <p>从生成知识包、外库资产或手写正文开始。只引用来源，不改资产本身。</p>
+        </div>
+      </div>
+      <div className="llm-fields">
+        <label className="field">
+          <span className="field-label">来源</span>
+          <select
+            className="text-input"
+            value={sourceKind}
+            onChange={(event) => {
+              const next = event.target.value as "pack" | "asset" | "free";
+              setSourceKind(next);
+              setSourceId(
+                next === "pack" ? (packs[0]?.id ?? "") : next === "asset" ? (assets[0]?.id ?? "") : "",
+              );
+            }}
+          >
+            <option value="pack">生成知识包</option>
+            <option value="asset">外库资产</option>
+            <option value="free">手写一条</option>
+          </select>
+        </label>
+        {sourceKind === "pack" ? (
+          <label className="field">
+            <span className="field-label">选一份包</span>
+            <select
+              className="text-input"
+              value={sourceId}
+              onChange={(event) => setSourceId(event.target.value)}
+            >
+              {packs.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {sourceKind === "asset" ? (
+          <label className="field">
+            <span className="field-label">选一条资产</span>
+            <select
+              className="text-input"
+              value={sourceId}
+              onChange={(event) => setSourceId(event.target.value)}
+            >
+              {assets.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <label className="field">
+          <span className="field-label">计划发布时间（选填）</span>
+          <input
+            className="text-input"
+            type="datetime-local"
+            value={publishAt}
+            onChange={(event) => setPublishAt(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">标题（留空用来源标题）</span>
+          <input
+            className="text-input"
+            value={title}
+            maxLength={120}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">题目（留空用来源题目）</span>
+          <input
+            className="text-input"
+            value={topicText}
+            maxLength={200}
+            onChange={(event) => setTopicText(event.target.value)}
+          />
+        </label>
+      </div>
+      <label className="field">
+        <span className="field-label">正文（留空用来源正文）</span>
+        <textarea
+          className="text-input"
+          rows={6}
+          value={bodyMarkdown}
+          onChange={(event) => setBodyMarkdown(event.target.value)}
+          placeholder="支持 Markdown。发布到小红书时会自动去掉 Markdown 记号。"
+        />
+      </label>
+      <div className="llm-actions">
+        <button className="primary-button" type="submit" disabled={busy}>
+          {busy ? "创建中…" : "起一期"}
+        </button>
+        {error ? <p className="form-error">{error}</p> : null}
+        {message ? <p className="form-hint">{message}</p> : null}
+      </div>
+    </form>
+  );
+}
+
+export function MediaEpisodeActions({
+  episodeId,
+  copyCount,
+}: {
+  episodeId: string;
+  copyCount: number;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function run(kind: "prepare" | "publish") {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    const call = await callJson<Record<string, unknown>>(
+      `/api/admin/media/episodes/${encodeURIComponent(episodeId)}/${kind}`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    );
+    setBusy(false);
+    if (!call.ok) {
+      setMessage(call.message);
+      return;
+    }
+    if (kind === "prepare") {
+      setMessage("文案已生成。先改一改，再点发布。");
+    } else {
+      const mode = String(call.data.mode ?? "");
+      setMessage(
+        mode === "manual"
+          ? "已退回等你点发布：打开各平台后台，照着文案发，回来登记链接。"
+          : `发布完成：成功 ${String(call.data.published ?? 0)}，等你点 ${String(call.data.manual ?? 0)}，失败 ${String(call.data.failed ?? 0)}。`,
+      );
+    }
+    router.refresh();
+  }
+
+  return (
+    <div className="llm-actions">
+      <button
+        className="primary-button"
+        type="button"
+        disabled={busy}
+        onClick={() => void run("prepare")}
+      >
+        {copyCount > 0 ? "重新生成文案" : "生成文案"}
+      </button>
+      <button
+        className="text-button"
+        type="button"
+        disabled={busy}
+        onClick={() => void run("publish")}
+      >
+        发布
+      </button>
+      {message ? <p className="form-hint">{message}</p> : null}
+    </div>
+  );
+}
+
+export function MediaCopyActions({
+  copy,
+  collections,
+}: {
+  copy: CopyView;
+  collections: CollectionView[];
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [imageText, setImageText] = useState(copy.images.join("\n"));
+  const [collectionId, setCollectionId] = useState(copy.collectionId ?? "");
+  const platformCollections = collections.filter((item) => item.platform === copy.platform);
+
+  async function saveMedia() {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    const images = imageText
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const call = await callJson<CopyView>(
+      `/api/admin/media/copies/${encodeURIComponent(copy.id)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ images, collectionId: collectionId || null }),
+      },
+    );
+    setBusy(false);
+    if (!call.ok) {
+      setMessage(call.message);
+      return;
+    }
+    setEditing(false);
+    setMessage("图片与合集已保存。");
+    router.refresh();
+  }
+
+  async function markPublished() {
+    if (busy) return;
+    const url = window.prompt("发布后的公开链接（可以留空）", copy.externalUrl ?? "");
+    if (url === null) return;
+    setBusy(true);
+    setMessage(null);
+    const call = await callJson<CopyView>(
+      `/api/admin/media/copies/${encodeURIComponent(copy.id)}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ externalUrl: url.trim() || null }),
+      },
+    );
+    setBusy(false);
+    if (!call.ok) {
+      setMessage(call.message);
+      return;
+    }
+    setMessage("已登记发布。");
+    router.refresh();
+  }
+
+  async function recordToday() {
+    if (busy) return;
+    const views = window.prompt("今天这条的阅读/播放数", "0");
+    if (views === null) return;
+    const likes = window.prompt("点赞数", "0");
+    if (likes === null) return;
+    const comments = window.prompt("评论数", "0");
+    if (comments === null) return;
+    setBusy(true);
+    setMessage(null);
+    const call = await callJson<Record<string, unknown>>("/api/admin/media/metrics", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        copyId: copy.id,
+        collectedAt: localDateKey(new Date()),
+        views: Number(views),
+        likes: Number(likes),
+        comments: Number(comments),
+      }),
+    });
+    setBusy(false);
+    if (!call.ok) {
+      setMessage(call.message);
+      return;
+    }
+    setMessage("今天的数据已记。");
+    router.refresh();
+  }
+
+  return (
+    <div className="llm-actions">
+      {copy.status !== "published" ? (
+        <button className="text-button" type="button" disabled={busy} onClick={() => setEditing((v) => !v)}>
+          图片 / 合集
+        </button>
+      ) : null}
+      {copy.status !== "published" ? (
+        <button className="text-button" type="button" disabled={busy} onClick={() => void markPublished()}>
+          登记已发布
+        </button>
+      ) : null}
+      {copy.status === "published" ? (
+        <button className="text-button" type="button" disabled={busy} onClick={() => void recordToday()}>
+          记今天数据
+        </button>
+      ) : null}
+      {editing ? (
+        <div className="media-copy-media">
+          <label className="form-hint" htmlFor={`images-${copy.id}`}>
+            图片路径，每行一张，按发布顺序
+          </label>
+          <textarea
+            id={`images-${copy.id}`}
+            className="textarea"
+            rows={4}
+            value={imageText}
+            onChange={(event) => setImageText(event.target.value)}
+            placeholder="data/ops/media-assets/cover.png"
+          />
+          <select
+            className="select"
+            value={collectionId}
+            onChange={(event) => setCollectionId(event.target.value)}
+            aria-label="合集"
+          >
+            <option value="">不加入合集</option>
+            {platformCollections.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+          <div className="llm-actions">
+            <button className="text-button" type="button" disabled={busy} onClick={() => void saveMedia()}>
+              保存
+            </button>
+            <button className="text-button" type="button" disabled={busy} onClick={() => setEditing(false)}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {message ? <p className="form-hint">{message}</p> : null}
+    </div>
+  );
+}
+
+export function MediaLeadForm() {
+  const router = useRouter();
+  const [channel, setChannel] = useState<MediaLeadChannel>("xiaohongshu");
+  const [questionText, setQuestionText] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submit() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<{ id: string }>("/api/admin/media/leads", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channel,
+        questionText: questionText.trim(),
+        sourceUrl: sourceUrl.trim() || undefined,
+      }),
+    });
+    setBusy(false);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage("已放进线索箱。下一步转成需求，再走审核。");
+    setQuestionText("");
+    setSourceUrl("");
+    router.refresh();
+  }
+
+  return (
+    <form
+      className="panel"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="panel-heading">
+        <div>
+          <h2>记一条线索</h2>
+          <p>只写问题本身，不要写评论者的名字、账号或头像。</p>
+        </div>
+      </div>
+      <div className="llm-fields">
+        <label className="field">
+          <span className="field-label">来自</span>
+          <select
+            className="text-input"
+            value={channel}
+            onChange={(event) => setChannel(event.target.value as MediaLeadChannel)}
+          >
+            {MEDIA_LEAD_CHANNELS.map((item) => (
+              <option key={item} value={item}>
+                {MEDIA_LEAD_CHANNEL_LABEL[item]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">问题题目</span>
+          <input
+            className="text-input"
+            value={questionText}
+            maxLength={200}
+            placeholder="比如：简历第一轮就被刷，怎么改？"
+            onChange={(event) => setQuestionText(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">公开链接（选填，不能带账号）</span>
+          <input
+            className="text-input"
+            value={sourceUrl}
+            onChange={(event) => setSourceUrl(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="llm-actions">
+        <button className="primary-button" type="submit" disabled={busy}>
+          {busy ? "记录中…" : "放进线索箱"}
+        </button>
+        {error ? <p className="form-error">{error}</p> : null}
+        {message ? <p className="form-hint">{message}</p> : null}
+      </div>
+    </form>
+  );
+}
+
+export function MediaLeadActions({ leadId }: { leadId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function run(action: "convert" | "ignore") {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    const call = await callJson<Record<string, unknown>>(
+      `/api/admin/media/leads/${encodeURIComponent(leadId)}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action }),
+      },
+    );
+    setBusy(false);
+    if (!call.ok) {
+      setMessage(call.message);
+      return;
+    }
+    if (action === "convert") {
+      const approved = Number(
+        (call.data.autoReview as { approved?: number } | undefined)?.approved ?? 0,
+      );
+      setMessage(
+        approved > 0
+          ? "已转成需求，并按规则自动通过。可以去生成知识包了。"
+          : "已转成需求，现在在待审核队列里。",
+      );
+    } else {
+      setMessage("已忽略。");
+    }
+    router.refresh();
+  }
+
+  return (
+    <div className="llm-actions">
+      <button className="text-button" type="button" disabled={busy} onClick={() => void run("convert")}>
+        转成需求
+      </button>
+      <button className="text-button" type="button" disabled={busy} onClick={() => void run("ignore")}>
+        忽略
+      </button>
+      {message ? <p className="form-hint">{message}</p> : null}
+    </div>
+  );
+}

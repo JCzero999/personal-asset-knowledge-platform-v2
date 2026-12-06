@@ -141,6 +141,55 @@
       "when": 1795230000000,
       "tag": "0019_demand_topics",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1795316400000,
+      "tag": "0020_generated_packs",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1795402800000,
+      "tag": "0021_commerce_listings",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1795489200000,
+      "tag": "0022_revenue_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1795575600000,
+      "tag": "0023_operating_costs",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1795662000000,
+      "tag": "0024_pack_asset_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1795748400000,
+      "tag": "0025_media_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1795834800000,
+      "tag": "0026_media_copy_images",
+      "breakpoints": true
     }
   ]
 }

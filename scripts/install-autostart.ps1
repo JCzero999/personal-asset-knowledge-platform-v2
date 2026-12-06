@@ -18,9 +18,9 @@ if ($Remove) {
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($link)
 $shortcut.TargetPath = "powershell.exe"
-$shortcut.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\autostart.ps1`""
+$shortcut.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\autostart.ps1`" -App"
 $shortcut.WorkingDirectory = $root
 $shortcut.WindowStyle = 7
-$shortcut.Description = "拉起 Logto / RAGFlow / LightRAG"
+$shortcut.Description = "拉起 Logto / RAGFlow / LightRAG / 桥接 / 运营循环 / 应用"
 $shortcut.Save()
 Write-Host "已创建：$link"

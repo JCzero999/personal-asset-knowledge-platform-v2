@@ -26,6 +26,9 @@ import {
 import { readLifecycleQueueStatus } from "@/server/services/lifecycle-service";
 import { listVocabulary } from "@/server/services/vocabulary-service";
 import { requireSession, resolveAuthMode } from "@/server/session";
+import { hasPermission } from "@/server/authz";
+import { defaultOpsStatusFile, readOpsStatus, todayOperations } from "@/modules/media";
+import { localDateKey } from "@/lib/commerce";
 import type { LifecycleQueueStatus } from "@/lib/lifecycle-score";
 
 export const runtime = "nodejs";
@@ -91,6 +94,13 @@ export default async function WorkspacePage({
 
   const objects = filterByLifecycle(listed, lifecycle);
 
+  const mediaToday = hasPermission(session, "system:read")
+    ? todayOperations(db, session.sub, localDateKey(now))
+    : null;
+  const opsStatus = hasPermission(session, "system:read")
+    ? readOpsStatus(defaultOpsStatusFile())
+    : null;
+
   // 侧栏 / 概览 / 系统页共用同一套口径：未删除、未归档、当前 owner，按 SQL 全量计数。
   const counts: WorkspaceCounts = {
     ...countsFromSummary(baseSummary),
@@ -135,6 +145,8 @@ export default async function WorkspacePage({
       selectedRefs={selectedRefs}
       vocabulary={vocabulary}
       lifecycleQueue={lifecycleQueue}
+      mediaToday={mediaToday}
+      opsStatus={opsStatus}
       signOutHref={resolveAuthMode() === "logto" ? "/api/logto/sign-out" : null}
     />
   );
