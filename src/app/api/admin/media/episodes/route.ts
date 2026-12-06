@@ -58,7 +58,7 @@ export async function POST(request: Request) {
       return created({ ...episode, prepare: null });
     }
 
-    const prepared = prepareCopies(getDb(), toActor(session!), episode.id, {
+    const prepared = await prepareCopies(getDb(), toActor(session!), episode.id, {
       platforms,
     });
     return created({

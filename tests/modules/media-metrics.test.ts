@@ -26,7 +26,7 @@ async function createCopy(handle: DatabaseHandle, title: string, published: bool
     topicText: "简历怎么改",
     bodyMarkdown: `# ${title}\n\n先改最近一段经历。`,
   });
-  const result = prepareCopies(handle.db, actor, episode.id, { platforms: ["xiaohongshu"] });
+  const result = await prepareCopies(handle.db, actor, episode.id, { platforms: ["xiaohongshu"] });
   const copy = result.copies[0];
   if (published) {
     markCopyPublished(handle.db, actor, copy.id, {

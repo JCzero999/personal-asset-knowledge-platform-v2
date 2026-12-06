@@ -1,6 +1,6 @@
 import { and, eq, inArray, lte, or, isNull } from "drizzle-orm";
 
-import { DomainError, ValidationError } from "@/domain/errors";
+import { ValidationError } from "@/domain/errors";
 import type { MediaPlatformId, MediaPublishMode } from "@/lib/media";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
@@ -155,10 +155,11 @@ export async function publishEpisode(
 ): Promise<PublishOutcome> {
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
-  const episode = getEpisode(db, actor.sub, episodeId);
+  // 先校验这一期归当前使用者；没有文案时 prepareCopies 还会再取一次。
+  getEpisode(db, actor.sub, episodeId);
   let copies = listCopies(db, episodeId);
   if (copies.length === 0) {
-    prepareCopies(db, actor, episodeId, { now });
+    await prepareCopies(db, actor, episodeId, { now });
     copies = listCopies(db, episodeId);
   }
 

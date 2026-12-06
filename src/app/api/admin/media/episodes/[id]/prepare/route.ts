@@ -29,7 +29,7 @@ export async function POST(
         : null;
     const platforms = readPreparePlatforms(record?.platforms);
     const { id } = await params;
-    return ok(prepareCopies(getDb(), toActor(session!), id, { platforms }));
+    return ok(await prepareCopies(getDb(), toActor(session!), id, { platforms }));
   } catch (error) {
     return fromError(error);
   }

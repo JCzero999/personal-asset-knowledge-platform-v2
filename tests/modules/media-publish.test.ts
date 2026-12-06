@@ -20,6 +20,10 @@ const actor = {
   permissions: ["settings:write", "system:read"],
 };
 
+const deps = {
+  wechatArticle: async (input: { bodyMarkdown: string }) => input.bodyMarkdown,
+};
+
 class FakeBridge implements MediaBridge {
   calls: PublishJob[] = [];
   fail = false;
@@ -38,7 +42,7 @@ async function seedEpisode(handle: DatabaseHandle, title: string): Promise<strin
     topicText: "简历怎么改",
     bodyMarkdown: "# 简历怎么改\n\n先改最近一段经历。",
   });
-  prepareCopies(handle.db, actor, episode.id);
+  await prepareCopies(handle.db, actor, episode.id, { deps });
   return episode.id;
 }
 
@@ -132,7 +136,7 @@ describe("自媒体发布", () => {
         bodyMarkdown: "# 简历怎么改\n\n先改最近一段经历。",
         publishAt: "2027-03-01T08:00:00.000Z",
       });
-      prepareCopies(fresh.db, actor, episode.id);
+      await prepareCopies(fresh.db, actor, episode.id, { deps });
       expect(listCopies(fresh.db, episode.id).every((item) => item.status === "queued")).toBe(
         true,
       );

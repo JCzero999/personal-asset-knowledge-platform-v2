@@ -116,7 +116,8 @@
 - **图片列表不是一个元素。** `waitForSelector("css=.weui-desktop-img-picker__item", { state: "visible" })` 会因为匹配到 24 个而报 `ElementResolutionError`；改用 `waitForFunction(() => document.querySelectorAll(...).length > 0)`。
 - **不要自动点「发表」。** 个人订阅号没有发布 API，本阶段只填到按钮前并返回 `manual`。发表后由人在 `/admin/media` 点「登记已发布」填 URL；`externalUrl: null` 是正常状态，不是失败。
 - **手交控制后空间会变成 `agentDelegatedToUser`。** 下一次发布要先 `takeOverTaskSpace(spaceId)` 才能继续；如果上一次的编辑页还写着标题或正文，直接拒绝覆盖并再 `handOff()`，避免冲掉未发表的草稿。公众号页面填写、小红书发布和 `media:login` 都要走同一套空间解析，否则公众号填过一次后小红书 / 登录会直接报「无法恢复空间」。
-- **Markdown 任务列表**：`- [ ]` 直接转 HTML 会把方括号原样带进公众号正文；`markdownToHtml` 现在把未勾选 / 已勾选渲染成 `□` / `☑`。
+- **Markdown 任务列表与空 span**：`- [ ]` 直接转 HTML 会把方括号原样带进公众号正文。公众号编辑器会保留有文字的内联 `span`（步骤徽标、橙色圆点都能留住），但会删掉没有文字的空 `span`；勾选框不要画成空盒子，直接输出 `□` / `■` 字符。正文样式全部写成内联 style，class 会被过滤。现在统一走 `markdownToWechatHtml`。
+- **改稿复用原编辑页**：公众号后台每新建一次文章就多一个草稿。重填同一篇时回到原来的 `appmsg_edit` 标签页，聚焦两个 `ProseMirror` 后分别 `Control+A` + `Backspace` 清空标题和正文，再 `keyboard.paste({ text, html })`；不要重新点「文章」新建，否则会留下多篇同名草稿。
 
 ## 统一分发：起期接口要重新读期状态（P0-2，2026-12-06）
 

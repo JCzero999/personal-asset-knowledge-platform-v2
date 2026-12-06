@@ -17,6 +17,10 @@ import { getCollectionOwned } from "./collection-service";
 import { getEpisode } from "./episode-service";
 import { isRecord, readBodyMarkdown, readTitle } from "./fields";
 import { activePlatforms, type MediaPlatform } from "./platforms";
+import {
+  generateWechatArticle,
+  type WechatArticleInput,
+} from "./wechat-article";
 
 /**
  * 一期内容 → 各平台文案。
@@ -147,12 +151,9 @@ function buildCopy(
   episode: { title: string; topicText: string; bodyMarkdown: string },
   platform: MediaPlatform,
   nowIso: string,
+  body: string,
 ): typeof mediaCopies.$inferInsert {
   const title = truncateTitle(episode.title, platform.titleMax);
-  const body =
-    platform.id === "wechat_mp"
-      ? episode.bodyMarkdown
-      : markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
   return {
     id: ulid(),
     episodeId: "",
@@ -235,18 +236,57 @@ function resolveTargets(
   return inherited.length > 0 ? inherited : active;
 }
 
+export interface PrepareDeps {
+  /**
+   * 替身公众号正文生成器。测试用它避免真实模型请求；
+   * 不传时调用 `generateWechatArticle`，没配模型或失败会退回原稿。
+   */
+  wechatArticle?: (input: WechatArticleInput) => Promise<string>;
+}
+
 export interface PrepareOptions {
   /** 目标平台；不传时沿用已有文案的平台，没有文案时用全部已接入图文平台。 */
   platforms?: MediaPlatformId[];
   now?: Date;
+  deps?: PrepareDeps;
 }
 
-export function prepareCopies(
+async function bodyForPlatform(
+  db: AppDatabase,
+  episode: { title: string; topicText: string; bodyMarkdown: string },
+  platform: MediaPlatform,
+  deps: PrepareDeps | undefined,
+): Promise<string> {
+  if (platform.id !== "wechat_mp") {
+    return markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
+  }
+
+  const input: WechatArticleInput = {
+    title: episode.title,
+    topicText: episode.topicText,
+    bodyMarkdown: episode.bodyMarkdown,
+  };
+  if (deps?.wechatArticle) {
+    const generated = await deps.wechatArticle(input);
+    return generated.trim() || episode.bodyMarkdown;
+  }
+  const generated = await generateWechatArticle(db, input);
+  return generated.body.trim() || episode.bodyMarkdown;
+}
+
+/**
+ * 按平台生成或刷新文案。
+ *
+ * 公众号正文会先等一次模型改写（`wechat-article.ts`），其余平台仍是确定性规则。
+ * 只有需要新建或本来就是 `draft` 的平台才会等模型；已改过、已排期、已发布的
+ * 文案不重新生成，也不会因为模型慢而拖住这些平台。
+ */
+export async function prepareCopies(
   db: AppDatabase,
   actor: ActorContext,
   episodeId: string,
   options: PrepareOptions = {},
-): PrepareResult {
+): Promise<PrepareResult> {
   const episode = getEpisode(db, actor.sub, episodeId);
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
@@ -259,13 +299,30 @@ export function prepareCopies(
   /** 已排期的期，新文案直接进「排队中」；没有排期就先备着。 */
   const queuedStatus: MediaCopyStatus = episode.publishAt ? "queued" : "draft";
 
+  const existingRows = db
+    .select()
+    .from(mediaCopies)
+    .where(eq(mediaCopies.episodeId, episodeId))
+    .all();
+  const existingByPlatform = new Map(existingRows.map((row) => [row.platform, row]));
+
+  // 先算好要生成的正文，再进事务；模型调用可能几十秒，不能占着写锁。
+  const freshByPlatform = new Map<string, typeof mediaCopies.$inferInsert>();
+  for (const platform of platforms) {
+    const existing = existingByPlatform.get(platform.id);
+    if (existing && existing.status !== "draft") continue;
+    const body = await bodyForPlatform(db, episode, platform, options.deps);
+    freshByPlatform.set(platform.id, buildCopy(episode, platform, nowIso, body));
+  }
+
   let created = 0;
   let refreshed = 0;
 
   db.transaction((tx) => {
     const database = tx as unknown as AppDatabase;
     for (const platform of platforms) {
-      const fresh = buildCopy(episode, platform, nowIso);
+      const fresh = freshByPlatform.get(platform.id);
+      if (!fresh) continue;
       const existing = database
         .select()
         .from(mediaCopies)

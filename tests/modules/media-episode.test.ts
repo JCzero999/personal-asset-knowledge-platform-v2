@@ -20,6 +20,10 @@ const actor = {
   permissions: ["settings:write", "system:read"],
 };
 
+const deps = {
+  wechatArticle: async (input: { bodyMarkdown: string }) => input.bodyMarkdown,
+};
+
 const markdown = [
   "# 简历第一轮就被刷，怎么改",
   "",
@@ -89,7 +93,7 @@ describe("自媒体运营：期与平台文案", () => {
       sourceKind: "pack",
       sourceId: "pack_media_1",
     });
-    const result = prepareCopies(handle.db, actor, episode.id);
+    const result = await prepareCopies(handle.db, actor, episode.id, { deps });
     expect(result.copies.map((item) => item.platform).sort()).toEqual([
       "wechat_mp",
       "xiaohongshu",
@@ -105,19 +109,42 @@ describe("自媒体运营：期与平台文案", () => {
     expect(episodeAfter.status).toBe("ready");
   });
 
+  it("公众号文案走真人语气生成器，小红书仍按规则截断", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "free",
+      title: "两个平台一起生成",
+      topicText: "简历怎么改",
+      bodyMarkdown: "# 两个平台一起生成\n\n先改最近一段经历。",
+    });
+    let called = false;
+    const result = await prepareCopies(handle.db, actor, episode.id, {
+      deps: {
+        wechatArticle: async (input) => {
+          called = true;
+          return `## 改写后的正文\n\n${input.bodyMarkdown}`;
+        },
+      },
+    });
+    expect(called).toBe(true);
+    const mp = result.copies.find((item) => item.platform === "wechat_mp")!;
+    expect(mp.body).toContain("## 改写后的正文");
+    const xhs = result.copies.find((item) => item.platform === "xiaohongshu")!;
+    expect(xhs.body).not.toContain("##");
+  });
+
   it("一次只生成目标平台的文案，重新生成沿用已有平台", async () => {
     const episode = await createEpisode(handle.db, actor, {
       sourceKind: "pack",
       sourceId: "pack_media_1",
     });
-    const first = prepareCopies(handle.db, actor, episode.id, {
+    const first = await prepareCopies(handle.db, actor, episode.id, {
       platforms: ["xiaohongshu"],
     });
     expect(first.platforms).toEqual(["xiaohongshu"]);
     expect(first.copies.map((item) => item.platform)).toEqual(["xiaohongshu"]);
 
     // 不传 platforms 时沿用这一期已有的平台，不会偷偷把公众号也建出来。
-    const again = prepareCopies(handle.db, actor, episode.id);
+    const again = await prepareCopies(handle.db, actor, episode.id);
     expect(again.copies.map((item) => item.platform)).toEqual(["xiaohongshu"]);
   });
 
@@ -126,12 +153,12 @@ describe("自媒体运营：期与平台文案", () => {
       sourceKind: "pack",
       sourceId: "pack_media_1",
     });
-    expect(() =>
+    await expect(
       prepareCopies(handle.db, actor, episode.id, { platforms: ["douyin"] }),
-    ).toThrow(ValidationError);
-    expect(() =>
+    ).rejects.toThrow(ValidationError);
+    await expect(
       prepareCopies(handle.db, actor, episode.id, { platforms: [] }),
-    ).toThrow(/至少选择一个目标平台/);
+    ).rejects.toThrow(/至少选择一个目标平台/);
   });
 
   it("排期后文案进排队，期变已排期", async () => {
@@ -142,7 +169,7 @@ describe("自媒体运营：期与平台文案", () => {
       bodyMarkdown: "# 简历怎么改\n\n先改最近一段经历。",
       publishAt: "2027-01-01T09:00:00.000Z",
     });
-    const result = prepareCopies(handle.db, actor, episode.id);
+    const result = await prepareCopies(handle.db, actor, episode.id, { deps });
     expect(result.copies.length).toBe(2);
     expect(result.copies.every((item) => item.status === "queued")).toBe(true);
     expect(getEpisode(handle.db, actor.sub, episode.id).status).toBe("scheduled");
@@ -153,7 +180,7 @@ describe("自媒体运营：期与平台文案", () => {
       sourceKind: "pack",
       sourceId: "pack_media_1",
     });
-    prepareCopies(handle.db, actor, episode.id);
+    await prepareCopies(handle.db, actor, episode.id, { deps });
     const copies = listCopies(handle.db, episode.id);
     const xhs = copies.find((item) => item.platform === "xiaohongshu")!;
 
@@ -183,7 +210,7 @@ describe("自媒体运营：期与平台文案", () => {
       sourceKind: "pack",
       sourceId: "pack_media_1",
     });
-    prepareCopies(handle.db, actor, episode.id);
+    await prepareCopies(handle.db, actor, episode.id, { deps });
     const xhs = listCopies(handle.db, episode.id).find(
       (item) => item.platform === "xiaohongshu",
     )!;

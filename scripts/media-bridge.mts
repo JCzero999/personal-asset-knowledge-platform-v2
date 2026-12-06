@@ -22,6 +22,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { markdownToWechatHtml } from "../src/modules/media/logic/wechat-html";
+
 try {
   process.loadEnvFile(".env.local");
 } catch {
@@ -267,65 +269,6 @@ async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
 
 /* ---------------- 公众号官方接口 ---------------- */
 
-function markdownToHtml(markdown: string): string {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const out: string[] = [];
-  let inList = false;
-
-  const inline = (text: string) =>
-    text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-      .replace(/`([^`]+)`/g, "<code>$1</code>");
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (/^###\s+/.test(trimmed)) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
-      out.push(`<h3>${inline(trimmed.replace(/^###\s+/, ""))}</h3>`);
-    } else if (/^##\s+/.test(trimmed)) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
-      out.push(`<h2>${inline(trimmed.replace(/^##\s+/, ""))}</h2>`);
-    } else if (/^#\s+/.test(trimmed)) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
-      out.push(`<h1>${inline(trimmed.replace(/^#\s+/, ""))}</h1>`);
-    } else if (/^[-*+]\s+/.test(trimmed)) {
-      if (!inList) {
-        out.push("<ul>");
-        inList = true;
-      }
-      const item = trimmed.replace(/^[-*+]\s+/, "");
-      const box = /^\[([ xX])\]\s*/.exec(item);
-      const label = box ? (box[1].toLowerCase() === "x" ? "☑ " : "□ ") : "";
-      out.push(`<li>${label}${inline(item.replace(/^\[[ xX]\]\s*/, ""))}</li>`);
-    } else if (trimmed === "" || trimmed === "---") {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
-    } else {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
-      out.push(`<p>${inline(trimmed)}</p>`);
-    }
-  }
-  if (inList) out.push("</ul>");
-  return out.join("\n");
-}
-
 async function wechatApi<T>(path: string): Promise<T> {
   const response = await fetch(`https://api.weixin.qq.com${path}`, {
     signal: AbortSignal.timeout(30_000),
@@ -357,7 +300,7 @@ const WECHAT_PAGE_SCRIPT = (job: PublishJob) => {
   const cover = absolute(job.coverPath);
   const coverName = cover ? cover.split("/").pop() ?? "" : "";
   const bodyText = stripLeadingTitleHeading(job.body, job.title);
-  const bodyHtml = markdownToHtml(bodyText);
+  const bodyHtml = markdownToWechatHtml(bodyText);
   return `
 const job = ${JSON.stringify({ title: job.title, bodyText, bodyHtml, cover, coverName })};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
@@ -561,7 +504,7 @@ async function publishWechatMpApi(job: PublishJob): Promise<PublishResult> {
             title: job.title,
             author,
             digest: job.body.replace(/\s+/g, " ").slice(0, 120),
-            content: markdownToHtml(job.body),
+            content: markdownToWechatHtml(job.body),
             thumb_media_id: upload.media_id,
             need_open_comment: 0,
             only_fans_can_comment: 0,
