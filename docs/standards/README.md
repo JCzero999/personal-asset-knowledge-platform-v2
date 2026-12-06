@@ -4,6 +4,8 @@
 
 这不是功能文档，也不替代 `goal.md`、`plan.md`、`docs/20_FOLLOWUP_BLUEPRINT.md`、ADR 或 `src/modules/*/policy.md`。卡只做两件事：把散在现有文档里的规则集中到一处，把必须由主人给的口径标出来。
 
+任务怎么写、证据怎么交、状态怎么判：见 [TASK_CONTRACT.md](TASK_CONTRACT.md)（缺口 B）。
+
 ## 编号与文件
 
 | 编号 | 文件 | 判断 |
@@ -54,9 +56,10 @@
 ## 与诊断缺口的关系
 
 - 本目录补的是 `docs/23_WORK_SYSTEM_DIAGNOSIS.md` 的缺口 A（判断标准卡）。
-- 缺口 B（任务级契约与证据验收）的模板还没单独落地；S3 先把证据与未做声明写成可检查条件，不代替缺口 B 的 item / dispatch 模板。
+- 缺口 B（任务级契约与证据验收）已落地为 [TASK_CONTRACT.md](TASK_CONTRACT.md)：item / dispatch spec 模板、worker_done 四类证据格式与状态判定。S3 判“是否完成”，TASK_CONTRACT 规定“任务怎么写、证据怎么交”。
 - 缺口 C（月度系统复盘）会在 `docs/reviews/` 落地；本目录只规定“复核节奏”，不提前建复盘文档。
 
 ## 变更记录
 
 - 2026-12-07：建立目录，新增 S1–S4，状态均为草稿。
+- 2026-12-07：新增 `TASK_CONTRACT.md`（缺口 B），补任务契约模板与四类证据格式。
