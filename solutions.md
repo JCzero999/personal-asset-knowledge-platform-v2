@@ -111,13 +111,21 @@
 
 - **ego-browser 的 `console.log` 写到 stderr，不在 stdout。** 桥接原来只解析 stdout，导致小红书 / 公众号脚本明明打印了 `MEDIA_RESULT:`，桥接仍报「ego lite 没有返回结果」。现在 `parseEgoResult` 合并 stdout + stderr 再找最后一条。用 `ego-browser nodejs -e "console.log(...)" > out 2> err` 可以验证。
 - **标题和正文都是 ProseMirror，不是普通 input。** 页面里还有一个隐藏的 `textarea#title`（`visibility: hidden`，只做同步），直接填它没用。可见的是两个 `div.ProseMirror`：第 0 个是标题（`data-placeholder="请在这里输入标题"`），第 1 个是正文。标题用 `page.click` 聚焦后 `keyboard.insertText(title)`；正文用 `keyboard.paste({ text, html })` 才能保留标题、列表和段落。
+- **正文用 `keyboard.paste` 时，`text` 必须是干净纯文本。** 公众号编辑器会从剪贴板的 `text/plain` 里识别 Markdown；传原始 Markdown 会弹出「检测到 Markdown 语法 / 替换格式」，点它正文会被清空。现在 `text` 走 `markdownToWechatPlainText`，`html` 走 `markdownToWechatHtml`。
 - **封面入口要用真实鼠标点。** `page.click(".js_cover_btn_area")` 会被父层拦截；`evaluate(() => el.click())` 只打开一个空下拉或没反应。正确做法是 `el.scrollIntoView({block:"center"})` 拿到 `getBoundingClientRect()`，再 `page.mouse.click(centerX, centerY)`。之后点「从图片库选择」。
 - **封面选择链路**：图片库 → 选缩略图（`.weui-desktop-img-picker__item`，选中后类名带 `selected`）→「下一步」→「编辑封面」弹窗点「确认」→ 等 `.js_cover_preview_new` 宽度 > 50 才算完成。上传新图用图片库里的最后一个 `input[type=file]`（`>> nth=-1`），传完等同名 `.weui-desktop-img-picker__img-title` 出现再选第一张。
 - **图片列表不是一个元素。** `waitForSelector("css=.weui-desktop-img-picker__item", { state: "visible" })` 会因为匹配到 24 个而报 `ElementResolutionError`；改用 `waitForFunction(() => document.querySelectorAll(...).length > 0)`。
 - **不要自动点「发表」。** 个人订阅号没有发布 API，本阶段只填到按钮前并返回 `manual`。发表后由人在 `/admin/media` 点「登记已发布」填 URL；`externalUrl: null` 是正常状态，不是失败。
 - **手交控制后空间会变成 `agentDelegatedToUser`。** 下一次发布要先 `takeOverTaskSpace(spaceId)` 才能继续；如果上一次的编辑页还写着标题或正文，直接拒绝覆盖并再 `handOff()`，避免冲掉未发表的草稿。公众号页面填写、小红书发布和 `media:login` 都要走同一套空间解析，否则公众号填过一次后小红书 / 登录会直接报「无法恢复空间」。
-- **Markdown 任务列表与空 span**：`- [ ]` 直接转 HTML 会把方括号原样带进公众号正文。公众号编辑器会保留有文字的内联 `span`（步骤徽标、橙色圆点都能留住），但会删掉没有文字的空 `span`；勾选框不要画成空盒子，直接输出 `□` / `■` 字符。正文样式全部写成内联 style，class 会被过滤。现在统一走 `markdownToWechatHtml`。
-- **改稿复用原编辑页**：公众号后台每新建一次文章就多一个草稿。重填同一篇时回到原来的 `appmsg_edit` 标签页，聚焦两个 `ProseMirror` 后分别 `Control+A` + `Backspace` 清空标题和正文，再 `keyboard.paste({ text, html })`；不要重新点「文章」新建，否则会留下多篇同名草稿。
+- **Markdown 任务列表与空 span**：`- [ ]` 直接转 HTML 会把方括号原样带进公众号正文。公众号编辑器会保留有文字的内联 `span`，但会删掉没有文字的空 `span`；勾选框不要画成空盒子。2026-12-07 起列表和自查项一律按普通段落输出，`□` / `■` / `▪` 都不留。正文样式全部写成内联 style，class 会被过滤。现在统一走 `markdownToWechatHtml`。
+- **改稿复用原编辑页**：公众号后台每新建一次文章就多一个草稿。重填同一篇时回到原来的 `appmsg_edit` 标签页，聚焦两个 `ProseMirror` 后分别 `Control+A` + `Backspace` 清空标题和正文，再 `keyboard.paste({ text: 纯文本, html })`；不要重新点「文章」新建，否则会留下多篇同名草稿。
+
+## 公众号正文 Markdown 残留与「一按就没了」（P0-1，2026-12-07）
+
+- **现象**：p6 正文里能看到 `##` / `**` / `- [ ]`，使用者点编辑器里的「替换格式」后正文清空，只剩「从这里开始写正文」。
+- **根因**：ego 的 `keyboard.paste({ text, html })` 会把 `text` 作为剪贴板纯文本。传原始 Markdown 时，公众号编辑器检测到后显示 `.md-chip-wrap`（「检测到 Markdown 语法 / 替换格式」），点它会重写 / 清空 ProseMirror 正文。
+- **方案**：新增 `markdownToWechatPlainText`，剪贴板的 `text` 改传去掉标题号、加粗号、列表号、复选框和方块字符的纯文本；粘贴后检查正文无残留、`.md-chip-wrap` 不可见，不合格直接返回失败。
+- **验证**：p6 复填后正文 820 字与预期逐字一致，2 个小标题、0 个 h3、0 个方框、0 个引用框；点进正文敲字再退格，内容仍在，「发表」按钮仍可点。
 
 ## 统一分发：起期接口要重新读期状态（P0-2，2026-12-06）
 

@@ -5,7 +5,11 @@ import {
   inspectWechatArticle,
   sanitizeWechatArticle,
 } from "../../src/modules/media/logic/wechat-article";
-import { markdownToWechatHtml } from "../../src/modules/media/logic/wechat-html";
+import {
+  hasWechatMarkdownResidue,
+  markdownToWechatHtml,
+  markdownToWechatPlainText,
+} from "../../src/modules/media/logic/wechat-html";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
 
 const source = [
@@ -32,28 +36,19 @@ function validArticle(): string {
   return [
     "## 先确定投哪一个岗位",
     "",
-    "打开招聘软件，先只挑一个岗位。把岗位名称、职责和前 5 条要求抄进同一个文档。",
+    `打开招聘软件，先只挑一个岗位。把岗位名称、职责和前 5 条要求抄进同一个文档。${filler.repeat(2)}`,
     "",
-    `**第 1 步**的关键不是改简历，是先把目标钉死。${filler.repeat(2)}`,
+    `第 1 步，锁定目标岗位。先把目标钉死，再动简历。${filler.repeat(3)}`,
     "",
-    "### 第 1 步｜锁定目标岗位",
-    "",
-    `抄岗位名称和前 5 条要求。${filler.repeat(2)}`,
-    "",
-    "### 第 2 步｜拆成关键词",
-    "",
-    `把要求拆成 8-15 个关键词。${filler.repeat(2)}`,
+    `第 2 步，拆成关键词。把要求拆成 8-15 个关键词，逐条对应到经历。${filler.repeat(3)}`,
     "",
     "## 投之前再看一眼",
     "",
-    "- [ ] 顶部有目标岗位名称",
-    "- [ ] 每条经历含至少 1 个数字结果",
-    "",
-    filler.repeat(4),
+    `投之前核对：顶部有目标岗位名称；每条经历含至少 1 个数字结果；关键词都能找到对应。${filler.repeat(4)}`,
   ].join("\n");
 }
 
-describe("公众号文案：真人文风与排版", () => {
+describe("公众号文案：真人文风、少标题、无方框", () => {
   let db: DatabaseHandle;
 
   beforeAll(() => {
@@ -64,20 +59,21 @@ describe("公众号文案：真人文风与排版", () => {
     db.close();
   });
 
-  it("清掉重复标题、代码围栏和破折号", () => {
+  it("清掉重复标题、代码围栏、破折号和方块字符", () => {
     const clean = sanitizeWechatArticle(
-      "```markdown\n# 应届生转行简历初筛通过法\n\n先说一句——再往下看。\n```",
+      "```markdown\n# 应届生转行简历初筛通过法\n\n先说一句——再往下看。□ ■ ▪\n```",
       "应届生转行简历初筛通过法",
     );
     expect(clean).not.toContain("```");
     expect(clean).not.toContain("# 应届生转行简历初筛通过法");
     expect(clean).not.toContain("——");
+    expect(clean).not.toMatch(/[□■▪]/);
     expect(clean).toContain("再往下看");
   });
 
   it("缺步骤、缺自查项和套话都会被指出来", () => {
     const issues = inspectWechatArticle(
-      "## 先说结论\n\n不是改格式，而是改经历。\n\n### 第 1 步｜锁定岗位\n\n先选岗位。",
+      "## 先说结论\n\n不是改格式，而是改经历。\n\n第 1 步，选岗位。",
       source,
     );
     expect(issues.join("\n")).toMatch(/步骤/);
@@ -85,7 +81,27 @@ describe("公众号文案：真人文风与排版", () => {
     expect(issues.join("\n")).toMatch(/不是…而是/);
   });
 
-  it("步骤和自查项都在时通过检查", () => {
+  it("小标题过多、复选框和方块也会被指出来", () => {
+    const issues = inspectWechatArticle(
+      [
+        "## 一",
+        "## 二",
+        "## 三",
+        "### 第 1 步｜锁定岗位",
+        "- [ ] 顶部有目标岗位名称",
+        "□ 每条经历含至少 1 个数字结果",
+        "第 1 步，先选岗位。第 2 步，拆关键词。8-15 个。自查：核对。",
+      ].join("\n"),
+      source,
+    );
+    const text = issues.join("\n");
+    expect(text).toMatch(/小标题/);
+    expect(text).toMatch(/###/);
+    expect(text).toMatch(/复选框/);
+    expect(text).toMatch(/方框/);
+  });
+
+  it("步骤和自查项都在、标题不超过两个时通过检查", () => {
     expect(inspectWechatArticle(validArticle(), source)).toEqual([]);
   });
 
@@ -113,7 +129,7 @@ describe("公众号文案：真人文风与排版", () => {
       },
     );
     expect(ok.source).toBe("llm");
-    expect(ok.body).toContain("### 第 2 步｜拆成关键词");
+    expect(ok.body).toContain("第 2 步，拆成关键词");
 
     const failed = await generateWechatArticle(
       db.db,
@@ -137,7 +153,7 @@ describe("公众号文案：真人文风与排版", () => {
     expect(failed.body).toBe(source);
   });
 
-  it("排版：步骤徽标、引用框、勾选框和分隔线都在，原记号不残留", () => {
+  it("排版：最多两个小标题，三级标题并进段首，列表和勾选项不留方块", () => {
     const html = markdownToWechatHtml(
       [
         "## 适合谁",
@@ -154,12 +170,42 @@ describe("公众号文案：真人文风与排版", () => {
         "最后一句。",
       ].join("\n"),
     );
-    expect(html).toContain("border-left:5px solid #d9480f");
-    expect(html).toContain("第 3 步");
-    expect(html).toContain("<blockquote");
-    expect(html).toContain("■");
-    expect(html).toContain("· · ·");
+    expect(html).toContain("border-left:4px solid #d9480f");
+    expect(html).toContain("第 3 步，找证据对应");
+    expect(html).not.toContain("<blockquote");
+    expect(html).not.toContain("□");
+    expect(html).not.toContain("■");
+    expect(html).not.toContain("▪");
     expect(html).not.toContain("- [ ]");
     expect(html).not.toContain("###");
+    expect(html).not.toContain("· · ·");
+    expect((html.match(/<h2/g) ?? []).length).toBeLessThanOrEqual(2);
+  });
+
+  it("多出来的二级标题降成段首粗体，不再单独成标题", () => {
+    const html = markdownToWechatHtml(
+      ["## 一", "", "第一段。", "", "## 二", "", "第二段。", "", "## 三", "", "第三段。"].join("\n"),
+    );
+    expect((html.match(/<h2/g) ?? []).length).toBe(2);
+    expect(html).toContain("<strong style=\"color:#2b2724;font-weight:700;\">三。</strong>");
+  });
+
+  it("纯文本回退不含 Markdown 记号或方块，残留检查能识别原文", () => {
+    const plain = markdownToWechatPlainText(
+      [
+        "## 发布前自查",
+        "",
+        "### 第 3 步｜找证据对应",
+        "",
+        "- [ ] 顶部有目标岗位名称",
+        "- **每条经历**含至少 1 个数字结果",
+        "□ ■ ▪",
+      ].join("\n"),
+    );
+    expect(plain).not.toMatch(/#{1,6}\s|\*\*|\[[ xX]\]/);
+    expect(plain).not.toMatch(/[□■▪]/);
+    expect(plain).toContain("第 3 步｜找证据对应");
+    expect(hasWechatMarkdownResidue(plain)).toBe(false);
+    expect(hasWechatMarkdownResidue("## 标题\n- [ ] 项")).toBe(true);
   });
 });

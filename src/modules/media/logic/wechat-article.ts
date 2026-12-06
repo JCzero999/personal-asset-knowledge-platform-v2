@@ -55,11 +55,11 @@ const SYSTEM_PROMPT = [
   "7. 结尾停在最后一个具体做法或提醒上，不喊口号，不祝福。",
   "",
   "排版（只输出 Markdown，不要 HTML，不要代码块围栏）：",
-  "- 用 ## 分 4-6 个大段，标题短、具体、不用问句；不要用 # 一级标题。",
-  "- 每个操作步骤用 ### 开头，格式必须是「### 第 N 步｜动作」，动作沿用草稿里的原词。",
-  "- 关键提醒最多用 2 次 > 引用块。",
-  "- 并列内容用 - 列表；自查项保留 - [ ] 复选框，一条都不能少。",
-  "- 需要换气时单独一行写 ---。",
+  "- 全篇最多 2 个 ## 小标题，能不用就不用。不要用 # 一级标题，也不要用 ###。",
+  "- 不要为了分节而分节：默认用自然段承接，让句子自己往下走；只有真正需要点一下的地方才给一个 ##。",
+  "- 步骤不要单独起标题，也不要写成清单。用「第 1 步，……」直接放在段落开头，后面接具体做法。",
+  "- 不要用 - 列表、- [ ] 复选框、> 引用块、--- 分隔线，也不要用 □ ■ ▪ 这类符号。",
+  "- 自查项写成一段话，用「；」分隔，例如「投之前核对：……；……；……」。",
   "- 全文 900-1600 字。",
   "",
   "只输出文章正文，不解释你做了什么。",
@@ -113,6 +113,7 @@ export function sanitizeWechatArticle(raw: string, title: string): string {
     .replace(/\s*——\s*/g, "，")
     .replace(/\s+--\s+/g, "，")
     .replace(/—/g, "，")
+    .replace(/[□■▪☐☑]/g, "")
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -151,16 +152,43 @@ export function inspectWechatArticle(output: string, source: string): string[] {
     issues.push("出现了破折号");
   }
 
+  const headingLines = countMatch(body, /^#{2,6}\s+/gm);
+  if (headingLines > 2) {
+    issues.push(`小标题 ${headingLines} 个，超过 2 个`);
+  }
+  if (/^###\s+/m.test(body)) {
+    issues.push("还用了 ### 三级小标题");
+  }
+  if (/\[[ xX]\]/.test(body)) {
+    issues.push("还保留了复选框记号");
+  }
+  if (/[□■▪☐☑]/.test(body)) {
+    issues.push("还保留了方框或方块符号");
+  }
+
   const sourceSteps = countMatch(source, /^###\s*第\s*\d+\s*步/gm);
-  const outputSteps = countMatch(body, /^###\s*第\s*\d+\s*步/gm);
+  const outputSteps = countMatch(body, /第\s*[0-9一二三四五六七八九十]+\s*步/g);
   if (sourceSteps > 0 && outputSteps < sourceSteps) {
-    issues.push(`原稿有 ${sourceSteps} 个步骤，改写后只剩 ${outputSteps} 个`);
+    issues.push(`原稿有 ${sourceSteps} 个步骤，改写后只提到 ${outputSteps} 个`);
   }
 
   const sourceChecks = countMatch(source, /^\s*[-*+]\s*\[[ xX]\]/gm);
-  const outputChecks = countMatch(body, /^\s*[-*+]\s*\[[ xX]\]/gm);
-  if (sourceChecks > 0 && outputChecks < sourceChecks) {
-    issues.push(`原稿有 ${sourceChecks} 条自查项，改写后只剩 ${outputChecks} 条`);
+  if (sourceChecks > 0 && !/自查|核对|检查|打勾|过一遍|逐项/.test(body)) {
+    issues.push(`原稿有 ${sourceChecks} 条自查项，改写后没有自查段落`);
+  }
+
+  // 只核对步骤与自查行里的数字。引言里的概述数字有时和步骤正文不一致，
+  // 改写按步骤正文走即可，不用它把一篇本来合格的稿子判死。
+  const factLines = source
+    .split("\n")
+    .filter((line) => /^\s*(###|[-*+]\s)/.test(line))
+    .join("\n");
+  const sourceNumbers = [
+    ...new Set((factLines.match(/\d+/g) ?? []).filter((item) => item.length >= 2)),
+  ];
+  const missingNumbers = sourceNumbers.filter((item) => !body.includes(item));
+  if (missingNumbers.length > 0) {
+    issues.push(`改写后缺了原稿的数字：${missingNumbers.slice(0, 6).join("、")}`);
   }
 
   return issues;

@@ -22,7 +22,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { markdownToWechatHtml } from "../src/modules/media/logic/wechat-html";
+import {
+  markdownToWechatHtml,
+  markdownToWechatPlainText,
+} from "../src/modules/media/logic/wechat-html";
 
 try {
   process.loadEnvFile(".env.local");
@@ -301,8 +304,11 @@ const WECHAT_PAGE_SCRIPT = (job: PublishJob) => {
   const coverName = cover ? cover.split("/").pop() ?? "" : "";
   const bodyText = stripLeadingTitleHeading(job.body, job.title);
   const bodyHtml = markdownToWechatHtml(bodyText);
+  // 剪贴板里绝不放原始 Markdown：公众号编辑器会据此弹出「检测到 Markdown 语法」，
+  // 使用者一点「替换格式」正文就被清空。纯文本回退也必须是干净的文字。
+  const bodyPlain = markdownToWechatPlainText(bodyText);
   return `
-const job = ${JSON.stringify({ title: job.title, bodyText, bodyHtml, cover, coverName })};
+const job = ${JSON.stringify({ title: job.title, bodyPlain, bodyHtml, cover, coverName })};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 try {
@@ -372,7 +378,7 @@ try {
   await editor.waitForTimeout(500);
 
   await editor.click("css=div.ProseMirror >> nth=1", { label: "聚焦正文" });
-  await editor.keyboard.paste({ text: job.bodyText, html: job.bodyHtml });
+  await editor.keyboard.paste({ text: job.bodyPlain, html: job.bodyHtml });
   await editor.waitForTimeout(1200);
 
   let coverDone = false;
@@ -419,20 +425,26 @@ try {
     const title = editors[0] ? (editors[0].innerText || "").trim() : "";
     const body = editors[1] ? (editors[1].innerText || "").trim() : "";
     const cover = document.querySelector(".js_cover_preview_new");
+    const chip = document.querySelector(".md-chip-wrap");
     return {
       titleLength: title.length,
       bodyLength: body.length,
       cover: Boolean(cover && cover.getBoundingClientRect().width > 50),
+      markdownResidue: /(^|\\n)\\s*#{1,6}\\s|\\*\\*|(^|\\n)\\s*[-*+]\\s+\\[[ xX]\\]|[□■▪☐☑]/.test(body),
+      markdownChip: Boolean(chip && getComputedStyle(chip).display !== "none"),
+      headings: editors[1] ? (editors[1].innerHTML.match(/<h2/g) || []).length : 0,
     };
   });
 
   await task.handOff();
   if (filled.titleLength < 1 || filled.bodyLength < 10) {
     emit({ ok: false, manual: true, message: "标题或正文没填上（标题 " + filled.titleLength + " 字，正文 " + filled.bodyLength + " 字），请手动补一下。" });
+  } else if (filled.markdownResidue || filled.markdownChip) {
+    emit({ ok: false, manual: true, message: "正文里还有 Markdown 残留或编辑器弹出了「检测到 Markdown 语法」，先别点替换格式，请手动检查这一篇。" });
   } else if (!coverDone || !filled.cover) {
     emit({ ok: true, manual: true, externalUrl: null, message: "标题和正文已填好，封面没设置成功；请手动选封面后点发表。" });
   } else {
-    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文 / 封面，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
+    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文 / 封面（小标题 " + filled.headings + " 个，正文无 Markdown 残留），停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
   }
 } catch (error) {
   if (task) await task.handOff().catch(() => {});
