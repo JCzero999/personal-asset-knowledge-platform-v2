@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import {
   markdownToWechatHtml,
   markdownToWechatPlainText,
+  splitWechatImageBlocks,
 } from "../src/modules/media/logic/wechat-html";
 
 try {
@@ -331,12 +332,33 @@ const WECHAT_PAGE_SCRIPT = (job: PublishJob) => {
   const cover = absolute(job.coverPath);
   const coverName = cover ? cover.split("/").pop() ?? "" : "";
   const bodyText = stripLeadingTitleHeading(job.body, job.title);
-  const bodyHtml = markdownToWechatHtml(bodyText);
   // 剪贴板里绝不放原始 Markdown：公众号编辑器会据此弹出「检测到 Markdown 语法」，
   // 使用者一点「替换格式」正文就被清空。纯文本回退也必须是干净的文字。
-  const bodyPlain = markdownToWechatPlainText(bodyText);
+  // 图片按占位拆开：文本段粘贴，图片段走编辑器自身「图片 → 本地上传」，
+  // 插图会落在当前光标处，所以按正文顺序逐段处理。
+  const bodyBlocks = splitWechatImageBlocks(bodyText).map((block) => {
+    if (block.kind === "text") {
+      return {
+        kind: "text" as const,
+        plain: markdownToWechatPlainText(block.markdown),
+        html: markdownToWechatHtml(block.markdown),
+      };
+    }
+    const token = /^\{\{(\w+)\}\}$/.exec(block.src)?.[1];
+    let path: string | null = null;
+    if (token) {
+      const index = token === "flow" ? 0 : token === "data" ? 1 : token === "quote" ? 2 : -1;
+      if (index >= 0) path = absolute(job.images[index] ?? null);
+    } else if (!/^https?:\/\//.test(block.src)) {
+      path = absolute(block.src);
+    }
+    return { kind: "image" as const, alt: block.alt, path };
+  });
+  const expectedImages = bodyBlocks.filter(
+    (block) => block.kind === "image" && block.path,
+  ).length;
   return `
-const job = ${JSON.stringify({ title: job.title, bodyPlain, bodyHtml, cover, coverName })};
+const job = ${JSON.stringify({ title: job.title, blocks: bodyBlocks, cover, coverName, expectedImages })};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 try {
@@ -405,9 +427,167 @@ try {
   await editor.keyboard.insertText(job.title);
   await editor.waitForTimeout(500);
 
-  await editor.click("css=div.ProseMirror >> nth=1", { label: "聚焦正文" });
-  await editor.keyboard.paste({ text: job.bodyPlain, html: job.bodyHtml });
-  await editor.waitForTimeout(1200);
+  // 每个文本段单独粘贴、每张图走编辑器自己的「图片 → 本地上传」，
+  // 插图落在光标处，所以严格按正文顺序处理；不在正文里留占位文字。
+  const focusBodyEnd = async () => {
+    await editor.click("css=div.ProseMirror >> nth=1", { label: "聚焦正文" });
+    await editor.keyboard.press("Control+End");
+  };
+  const countBodyImages = async () =>
+    editor.evaluate(() => {
+      const body = document.querySelectorAll("div.ProseMirror")[1];
+      if (!body) return 0;
+      return [...body.querySelectorAll("img")].filter(
+        (img) => !/ProseMirror-separator/.test(String(img.className)),
+      ).length;
+    });
+
+  const insertBodyImage = async (block) => {
+    if (!block.path) {
+      await task.handOff();
+      emit({
+        ok: false,
+        manual: true,
+        message:
+          "正文里的「" + block.alt + "」没有对应的本地图片，请先给公众号文案补图再发。",
+      });
+      process.exit(0);
+    }
+    await focusBodyEnd();
+
+    const menuVisible = await editor.evaluate(() => {
+      const item = document.querySelector(".tpl_dropdown_menu_item.js_img_from_local");
+      if (!item) return false;
+      const rect = item.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    if (!menuVisible) {
+      await editor.click("css=.jsInsertIcon.img", { label: "打开图片菜单" });
+      await editor.waitForTimeout(400);
+    }
+    // 点「本地上传」打开的是图片库弹窗，不是系统文件选择框；
+    // 直接给弹窗里的隐藏 input 塞文件，避免被 <label> 拦截。
+    await editor.click("css=.js_img_from_local", { label: "本地上传图片" });
+    await editor.waitForSelector(
+      "css=.weui-desktop-dialog_img-picker input[type=file]",
+      { state: "attached", timeout: 20000 },
+    );
+
+    const fileName = block.path.split("/").pop() || "";
+    const baseName = fileName.replace(/\\.[a-zA-Z0-9]+$/, "");
+    const pickUploaded = async () =>
+      editor.evaluate((name) => {
+        const items = [
+          ...document.querySelectorAll(
+            ".weui-desktop-dialog_img-picker .weui-desktop-img-picker__item",
+          ),
+        ];
+        const item = items.find((entry) => {
+          const label = entry.querySelector(".weui-desktop-img-picker__img-title");
+          return (label ? label.textContent || "" : "").trim().includes(name);
+        });
+        if (!item) return false;
+        if (!/selected/.test(String(item.className))) item.click();
+        return true;
+      }, baseName);
+
+    // 图片库可能已经有同名图，先选旧的；没有才上传，避免重复占空间。
+    if (!(await pickUploaded())) {
+      await editor.setInputFiles(
+        "css=.weui-desktop-dialog_img-picker input[type=file]",
+        block.path,
+      );
+      await editor.waitForFunction(
+        (name) => {
+          const items = [
+            ...document.querySelectorAll(
+              ".weui-desktop-dialog_img-picker .weui-desktop-img-picker__item",
+            ),
+          ];
+          return items.some((entry) => {
+            const label = entry.querySelector(".weui-desktop-img-picker__img-title");
+            return (label ? label.textContent || "" : "").trim().includes(name);
+          });
+        },
+        baseName,
+        { timeout: 60000 },
+      );
+      await pickUploaded();
+    }
+
+    await editor.waitForFunction(() => {
+      const buttons = [
+        ...document.querySelectorAll(
+          ".weui-desktop-dialog_img-picker button.weui-desktop-btn_primary",
+        ),
+      ];
+      return buttons.some((el) => {
+        const rect = el.getBoundingClientRect();
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          getComputedStyle(el).visibility !== "hidden" &&
+          !/disabled/.test(String(el.className))
+        );
+      });
+    }, undefined, { timeout: 20000 });
+
+    // 弹窗里有两个「确定」：一个隐藏的模板按钮和一个可见按钮。
+    // 选择器点不中可见的那个，直接取可见按钮中心点一下。
+    const confirmPoint = await editor.evaluate(() => {
+      const buttons = [
+        ...document.querySelectorAll(
+          ".weui-desktop-dialog_img-picker button.weui-desktop-btn_primary",
+        ),
+      ];
+      const button = buttons.find((el) => {
+        const rect = el.getBoundingClientRect();
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          getComputedStyle(el).visibility !== "hidden" &&
+          !/disabled/.test(String(el.className))
+        );
+      });
+      if (!button) return null;
+      button.scrollIntoView({ block: "center" });
+      const rect = button.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    });
+    if (!confirmPoint) {
+      throw new Error("图片选择框没有可点的确定按钮");
+    }
+    const before = await countBodyImages();
+    await editor.mouse.click(confirmPoint.x, confirmPoint.y, {
+      label: "确定插入图片",
+    });
+    await editor.waitForFunction(
+      (count) => {
+        const dialog = document.querySelector(".weui-desktop-dialog_img-picker");
+        const open = Boolean(dialog && dialog.getBoundingClientRect().width > 0);
+        const body = document.querySelectorAll("div.ProseMirror")[1];
+        const images = body
+          ? [...body.querySelectorAll("img")].filter(
+              (img) => !/ProseMirror-separator/.test(String(img.className)),
+            ).length
+          : 0;
+        return !open && images > count;
+      },
+      before,
+      { timeout: 30000 },
+    );
+    await editor.waitForTimeout(500);
+  };
+
+  for (const block of job.blocks) {
+    if (block.kind === "text") {
+      await focusBodyEnd();
+      await editor.keyboard.paste({ text: block.plain, html: block.html });
+      await editor.waitForTimeout(900);
+    } else {
+      await insertBodyImage(block);
+    }
+  }
 
   let coverDone = false;
   if (job.cover && job.coverName) {
@@ -454,6 +634,10 @@ try {
     const body = editors[1] ? (editors[1].innerText || "").trim() : "";
     const cover = document.querySelector(".js_cover_preview_new");
     const chip = document.querySelector(".md-chip-wrap");
+    const publish = [...document.querySelectorAll("button")].find(
+      (el) => (el.innerText || "").trim() === "发表",
+    );
+    const publishRect = publish ? publish.getBoundingClientRect() : null;
     return {
       titleLength: title.length,
       bodyLength: body.length,
@@ -461,6 +645,19 @@ try {
       markdownResidue: /(^|\\n)\\s*#{1,6}\\s|\\*\\*|(^|\\n)\\s*[-*+]\\s+\\[[ xX]\\]|[□■▪☐☑]/.test(body),
       markdownChip: Boolean(chip && getComputedStyle(chip).display !== "none"),
       headings: editors[1] ? (editors[1].innerHTML.match(/<h2/g) || []).length : 0,
+      bodyImages: editors[1]
+        ? [...editors[1].querySelectorAll("img")].filter(
+            (img) => !/ProseMirror-separator/.test(String(img.className)),
+          ).length
+        : 0,
+      publishButton: Boolean(
+        publish &&
+          publishRect &&
+          publishRect.width > 0 &&
+          publishRect.height > 0 &&
+          !publish.disabled &&
+          !/disabled/.test(String(publish.className)),
+      ),
     };
   });
 
@@ -469,10 +666,14 @@ try {
     emit({ ok: false, manual: true, message: "标题或正文没填上（标题 " + filled.titleLength + " 字，正文 " + filled.bodyLength + " 字），请手动补一下。" });
   } else if (filled.markdownResidue || filled.markdownChip) {
     emit({ ok: false, manual: true, message: "正文里还有 Markdown 残留或编辑器弹出了「检测到 Markdown 语法」，先别点替换格式，请手动检查这一篇。" });
+  } else if (filled.bodyImages < job.expectedImages) {
+    emit({ ok: false, manual: true, message: "正文图只插入了 " + filled.bodyImages + " / " + job.expectedImages + " 张，请手动补齐再发。" });
   } else if (!coverDone || !filled.cover) {
-    emit({ ok: true, manual: true, externalUrl: null, message: "标题和正文已填好，封面没设置成功；请手动选封面后点发表。" });
+    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文和 " + filled.bodyImages + " 张图已填好，封面没设置成功；请手动选封面后点发表。" });
+  } else if (!filled.publishButton) {
+    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文和 " + filled.bodyImages + " 张图已填好，封面已设置，但没找到可点的「发表」按钮，请手动检查页面。" });
   } else {
-    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文 / 封面（小标题 " + filled.headings + " 个，正文无 Markdown 残留），停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
+    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文（" + filled.bodyImages + " 张图，小标题 " + filled.headings + " 个，正文无 Markdown 残留）/ 封面，发表按钮可点，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
   }
 } catch (error) {
   if (task) await task.handOff().catch(() => {});

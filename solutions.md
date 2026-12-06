@@ -127,6 +127,15 @@
 - **方案**：新增 `markdownToWechatPlainText`，剪贴板的 `text` 改传去掉标题号、加粗号、列表号、复选框和方块字符的纯文本；粘贴后检查正文无残留、`.md-chip-wrap` 不可见，不合格直接返回失败。
 - **验证**：p6 复填后正文 820 字与预期逐字一致，2 个小标题、0 个 h3、0 个方框、0 个引用框；点进正文敲字再退格，内容仍在，「发表」按钮仍可点。
 
+## 公众号正文插图：图片库弹窗与本地上传（P0-1，2026-12-07）
+
+- **点「图片 → 本地上传」打开的是图片库弹窗，不是系统文件选择框。** 点 `.jsInsertIcon.img` 后如果 `.js_img_from_local` 已可见就直接点；随后等 `.weui-desktop-dialog_img-picker input[type=file]` 出现，用 `setInputFiles` 往这个隐藏 input 塞文件。不要点 `.single_upload_btn_container`，它会被 `<label>` 拦截。
+- **弹窗里有两个「确定」。** 一个隐藏的模板按钮（0×0、`visibility:hidden`）和一个可见按钮；用类选择器点容易点不中，对话框一直不关。先等可见按钮出现且不带 `disabled`，再取它的 `getBoundingClientRect()` 中心，用 `page.mouse.click(x, y)`。
+- **选图状态和插图结果是两件事。** 上传后要等标题匹配的 `.weui-desktop-img-picker__item` 出现并选中；点确定后不要只等对话框消失，还要数正文 `img`（排除 `ProseMirror-separator`）是否比之前多 1。
+- **正文按块拆，图片插在光标处。** 用 `splitWechatImageBlocks` 把正文拆成文本段和图片段，文本段粘贴后 `Control+End` 回到正文末尾，再上传图片；这样插图顺序与正文一致，不在正文里留 `{{flow}}` 之类占位词。
+- **复用 p6 时先清空正文。** 聚焦正文 `Control+A` + `Backspace` 会连旧测试图一起删掉；清空后 `innerText` 可能只剩 8 个字的占位提示，长度不是 0，别把它误判成没清干净。
+- **缺图不要插破图。** 占位找不到本地文件时停在 `manual`，说明缺哪张；不要上传占位词或跳过继续。
+
 ## 统一分发：起期接口要重新读期状态（P0-2，2026-12-06）
 
 - `createEpisode` 返回的是插入时的快照；如果路由随后调用 `prepareCopies`，期状态可能已经从 `draft` 变成 `scheduled`。直接把旧对象拼进响应，页面会显示「草稿」，所以起期接口在 prepare 之后要 `getEpisode` 再返回。

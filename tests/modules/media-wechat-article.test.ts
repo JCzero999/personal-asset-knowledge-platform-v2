@@ -6,9 +6,12 @@ import {
   sanitizeWechatArticle,
 } from "../../src/modules/media/logic/wechat-article";
 import {
+  ensureWechatImageDirectives,
+  hasWechatImageDirective,
   hasWechatMarkdownResidue,
   markdownToWechatHtml,
   markdownToWechatPlainText,
+  splitWechatImageBlocks,
 } from "../../src/modules/media/logic/wechat-html";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
 
@@ -130,6 +133,9 @@ describe("公众号文案：真人文风、少标题、无方框", () => {
     );
     expect(ok.source).toBe("llm");
     expect(ok.body).toContain("第 2 步，拆成关键词");
+    // 模型稿没配图时，生成侧补上流程图和配图占位。
+    expect(ok.body).toContain("![6 步流程图：从岗位到成稿]({{flow}})");
+    expect(ok.body).toContain("![关键数据或提醒卡]({{data}})");
 
     const failed = await generateWechatArticle(
       db.db,
@@ -150,7 +156,7 @@ describe("公众号文案：真人文风、少标题、无方框", () => {
       },
     );
     expect(failed.source).toBe("fallback");
-    expect(failed.body).toBe(source);
+    expect(failed.body).toBe(ensureWechatImageDirectives(source));
   });
 
   it("排版：最多两个小标题，三级标题并进段首，列表和勾选项不留方块", () => {
@@ -207,5 +213,76 @@ describe("公众号文案：真人文风、少标题、无方框", () => {
     expect(plain).toContain("第 3 步｜找证据对应");
     expect(hasWechatMarkdownResidue(plain)).toBe(false);
     expect(hasWechatMarkdownResidue("## 标题\n- [ ] 项")).toBe(true);
+  });
+
+  it("图片占位把正文拆成文本段和图片段，顺序不变", () => {
+    const blocks = splitWechatImageBlocks(
+      [
+        "开头段落。",
+        "",
+        "![6 步流程图]({{flow}})",
+        "",
+        "中间段落。",
+        "",
+        "![关键数据]({{data}})",
+        "",
+        "结尾段落。",
+      ].join("\n"),
+    );
+    expect(blocks.map((block) => block.kind)).toEqual([
+      "text",
+      "image",
+      "text",
+      "image",
+      "text",
+    ]);
+    const images = blocks.filter((block) => block.kind === "image");
+    expect(images).toEqual([
+      { kind: "image", alt: "6 步流程图", src: "{{flow}}" },
+      { kind: "image", alt: "关键数据", src: "{{data}}" },
+    ]);
+  });
+
+  it("缺图时补一张流程图和一张配图：流程图在前，配图在自查前", () => {
+    const withImages = ensureWechatImageDirectives(source);
+    expect(hasWechatImageDirective(withImages)).toBe(true);
+    expect(withImages).toContain("![6 步流程图：从岗位到成稿]({{flow}})");
+    expect(withImages).toContain("![关键数据或提醒卡]({{data}})");
+    expect(withImages.indexOf("{{flow}}")).toBeLessThan(
+      withImages.indexOf("### 第 1 步"),
+    );
+    expect(withImages.indexOf("{{data}}")).toBeLessThan(
+      withImages.indexOf("## 发布前自查"),
+    );
+
+    // 已经有两张图的正文不再重复添加。
+    expect(ensureWechatImageDirectives(withImages)).toBe(withImages);
+
+    // 图片指令和上一段之间只有一个换行时，也按「已有图」处理，不重复补。
+    const tight = ensureWechatImageDirectives(
+      ["开头段落。", "![流程图]({{flow}})", "", "中间。", "![配图]({{data}})"].join("\n"),
+    );
+    expect((tight.match(/\{\{flow\}\}/g) ?? []).length).toBe(1);
+    expect((tight.match(/\{\{data\}\}/g) ?? []).length).toBe(1);
+  });
+
+  it("渲染已有外链图片，占位图不在 HTML 里留破图", () => {
+    const remote = markdownToWechatHtml(
+      "开头。\n\n![示意](https://example.com/a.png)\n\n结尾。",
+    );
+    expect(remote).toContain('<img src="https://example.com/a.png"');
+    expect(remote).toContain('alt="示意"');
+
+    const placeholder = markdownToWechatHtml(
+      "开头。\n\n![流程图]({{flow}})\n\n结尾。",
+    );
+    expect(placeholder).not.toContain("<img");
+    expect(placeholder).not.toContain("{{flow}}");
+    expect(placeholder).toContain("开头。");
+    expect(placeholder).toContain("结尾。");
+
+    const plain = markdownToWechatPlainText("开头。\n\n![流程图]({{flow}})\n\n结尾。");
+    expect(plain).not.toContain("![");
+    expect(plain).not.toContain("{{flow}}");
   });
 });

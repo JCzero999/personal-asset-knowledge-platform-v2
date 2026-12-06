@@ -13,12 +13,16 @@
  * - 同时导出纯文本版本，给剪贴板的 text/plain 回退用。公众号编辑器看到
  *   剪贴板纯文本里有 `##` / `**` / `- [ ]` 会弹出「检测到 Markdown 语法」，
  *   使用者点「替换格式」会把正文清空，所以纯文本也必须是干净的。
+ * - 正文支持 `![说明]({{flow}})` 这类图片占位：流程图和配图由发布侧上传，
+ *   文本段落与图片段落分开处理，图片在编辑器里是真实上传的 mmbiz 图片。
  */
 
 const ACCENT = "#d9480f";
 const ACCENT_DARK = "#b23c0b";
 const INK = "#33302e";
 const MUTED = "#5f574f";
+
+const IMAGE_DIRECTIVE_LINE = /^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$/;
 
 const P_STYLE = `margin:0 0 18px;font-size:16px;line-height:1.9;color:${INK};letter-spacing:0.3px;`;
 const LEAD_STYLE = `margin:0 0 22px;font-size:17px;line-height:1.9;color:#4a4440;letter-spacing:0.3px;`;
@@ -129,6 +133,21 @@ export function markdownToWechatHtml(markdown: string): string {
       continue;
     }
 
+    const image = IMAGE_DIRECTIVE_LINE.exec(trimmed);
+    if (image) {
+      flushLeadAsParagraph();
+      const alt = image[1].trim();
+      const src = image[2].trim();
+      // 本地路径和 {{flow}} / {{data}} 占位由桥接上传后插入；
+      // 这里只给官方接口 / 已有外链渲染 <img>，不留破图。
+      if (/^https?:\/\//.test(src)) {
+        out.push(
+          `<p style="margin:26px 0;text-align:center;"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" style="max-width:100%;height:auto;border-radius:10px;display:block;margin:0 auto;" /></p>`,
+        );
+      }
+      continue;
+    }
+
     const heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
     if (heading) {
       const level = heading[1].length;
@@ -167,6 +186,104 @@ export function markdownToWechatHtml(markdown: string): string {
   return out.join("\n");
 }
 
+export interface WechatTextBlock {
+  kind: "text";
+  markdown: string;
+}
+
+export interface WechatImageBlock {
+  kind: "image";
+  alt: string;
+  src: string;
+}
+
+export type WechatBodyBlock = WechatTextBlock | WechatImageBlock;
+
+/** 按图片占位把正文拆成文本段与图片段，桥接按顺序粘贴 / 上传。 */
+export function splitWechatImageBlocks(markdown: string): WechatBodyBlock[] {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const blocks: WechatBodyBlock[] = [];
+  let buffer: string[] = [];
+  const flush = () => {
+    const text = buffer.join("\n").trim();
+    if (text) blocks.push({ kind: "text", markdown: text });
+    buffer = [];
+  };
+  for (const line of lines) {
+    const match = IMAGE_DIRECTIVE_LINE.exec(line.trim());
+    if (match) {
+      flush();
+      blocks.push({ kind: "image", alt: (match[1] || "配图").trim(), src: match[2].trim() });
+    } else {
+      buffer.push(line);
+    }
+  }
+  flush();
+  return blocks;
+}
+
+/** 正文是否已经有图片占位。 */
+export function hasWechatImageDirective(markdown: string): boolean {
+  return markdown
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .some((line) => IMAGE_DIRECTIVE_LINE.test(line));
+}
+
+/**
+ * 保证每篇公众号正文至少有一张流程图和一张配图。
+ *
+ * 图由发布侧按占位上传，这里只补 `{{flow}}` / `{{data}}` 占位：
+ * - 没有流程图的，插在开头第一段之后；
+ * - 全文不足两张图的，插在自查段之前。
+ * 已有图片的文章原样返回，不重复加。
+ */
+export function ensureWechatImageDirectives(markdown: string): string {
+  const normalized = markdown.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return normalized;
+
+  const paragraphs = normalized.split(/\n{2,}/);
+  // 按行数图片，不要求图片指令单独占一个自然段：模型偶尔会把图和
+  // 上一段贴在一起，按段匹配会误判成「没有图」再补一张。
+  const countDirectives = (text: string) =>
+    text
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .filter((line) => IMAGE_DIRECTIVE_LINE.test(line.trim())).length;
+  const hasFlow = normalized.split("\n").some((line) => {
+    const match = IMAGE_DIRECTIVE_LINE.exec(line.trim());
+    return Boolean(match && (match[2].trim() === "{{flow}}" || /流程/.test(match[1])));
+  });
+
+  if (!hasFlow) {
+    let insertAt = 1;
+    for (let index = 0; index < paragraphs.length; index += 1) {
+      const text = paragraphs[index].trim();
+      if (
+        text &&
+        !/^#{1,6}\s/.test(text) &&
+        !IMAGE_DIRECTIVE_LINE.test(text) &&
+        !/^[-*+]\s/.test(text)
+      ) {
+        insertAt = index + 1;
+        break;
+      }
+    }
+    paragraphs.splice(insertAt, 0, "![6 步流程图：从岗位到成稿]({{flow}})");
+  }
+
+  if (countDirectives(paragraphs.join("\n\n")) < 2) {
+    const headingIndex = paragraphs.findIndex((paragraph) =>
+      /^#{1,6}\s.*(自查|核对|检查)/.test(paragraph.trim()),
+    );
+    const insertAt =
+      headingIndex > 0 ? headingIndex : Math.max(1, paragraphs.length - 1);
+    paragraphs.splice(insertAt, 0, "![关键数据或提醒卡]({{data}})");
+  }
+
+  return paragraphs.join("\n\n");
+}
+
 /**
  * Markdown → 干净的纯文本，供剪贴板的 text/plain 回退使用。
  *
@@ -177,6 +294,7 @@ export function markdownToWechatPlainText(markdown: string): string {
   return markdown
     .replace(/\r\n/g, "\n")
     .replace(/^```[a-zA-Z]*\s*$/gm, "")
+    .replace(/^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$/gm, "")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^>\s?/gm, "")
     .replace(/^\s*[-*+]\s+\[[ xX]\]\s*/gm, "")

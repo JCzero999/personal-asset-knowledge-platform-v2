@@ -14,6 +14,7 @@ import {
   resolveLlmConfigWithSource,
   type LlmConfig,
 } from "@/server/services/llm-settings-service";
+import { ensureWechatImageDirectives } from "./wechat-html";
 
 export interface WechatArticleInput {
   title: string;
@@ -60,6 +61,7 @@ const SYSTEM_PROMPT = [
   "- 步骤不要单独起标题，也不要写成清单。用「第 1 步，……」直接放在段落开头，后面接具体做法。",
   "- 不要用 - 列表、- [ ] 复选框、> 引用块、--- 分隔线，也不要用 □ ■ ▪ 这类符号。",
   "- 自查项写成一段话，用「；」分隔，例如「投之前核对：……；……；……」。",
+  "- 每篇至少 2 张图：1 张 6 步流程图放在开头步骤介绍之后，1 张关键数据或提醒卡放在自查之前。图片单独一行写 ![图里讲什么]({{flow}}) 和 ![图里讲什么]({{data}})，不要编造别的图片地址。",
   "- 全文 900-1600 字。",
   "",
   "只输出文章正文，不解释你做了什么。",
@@ -195,7 +197,7 @@ export function inspectWechatArticle(output: string, source: string): string[] {
 }
 
 function fallback(source: string, note: string): WechatArticleResult {
-  return { body: source, source: "fallback", note };
+  return { body: ensureWechatImageDirectives(source), source: "fallback", note };
 }
 
 async function callModel(
@@ -273,12 +275,16 @@ export async function generateWechatArticle(
     const first = await callModel(config, input, source, fetchImpl);
     const clean = sanitizeWechatArticle(first, input.title);
     const issues = inspectWechatArticle(clean, source);
-    if (issues.length === 0) return { body: clean, source: "llm", note: null };
+    if (issues.length === 0) {
+      return { body: ensureWechatImageDirectives(clean), source: "llm", note: null };
+    }
 
     const repaired = await callModel(config, input, source, fetchImpl, issues);
     const cleanAgain = sanitizeWechatArticle(repaired, input.title);
     const stillWrong = inspectWechatArticle(cleanAgain, source);
-    if (stillWrong.length === 0) return { body: cleanAgain, source: "llm", note: null };
+    if (stillWrong.length === 0) {
+      return { body: ensureWechatImageDirectives(cleanAgain), source: "llm", note: null };
+    }
 
     return fallback(source, `模型改写没通过检查：${stillWrong.join("；")}`);
   } catch (error) {
