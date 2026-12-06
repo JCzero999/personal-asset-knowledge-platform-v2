@@ -41,6 +41,7 @@ docs/screenshots/  docs/mockups/  docs/reference/   截图和视觉参照，留�
 | `docs/20_FOLLOWUP_BLUEPRINT.md` | active | 阶段 5 之后的唯一后续依据。本地工具不得加蓝图里没有的功能。 | 核对语音里说定的完整计划。 | 后续工作 |
 | `docs/21_MONETIZATION_PLAYBOOK.md` | active | 卖法指引，只指导人怎么上架和复盘，不改系统功能。 | 上架文案、投放节奏、10 天复盘口径。 | 后续工作（ADR-061） |
 | `docs/22_TODO.md` | active | 当前未完成事项的唯一清单；只记待办，不记历史。 | 接手时按 P0 → P1 → P2 做，先看「需要使用者参与」那张表。 | 后续工作 |
+| `docs/23_WORK_SYSTEM_DIAGNOSIS.md` | active | 抗折旧工作系统的七要素诊断，只做现状对照与缺口，不开发。 | 看现状、缺口与最先补的三件事。 | 后续工作（诊断） |
 | `docs/REGRESSION_CHECKLIST.md` | active | 已有功能的回归清单。 | 改完后核对旧功能没被弄坏。 | 阶段 0 起 |
 | `docs/archive/01_PHASE1_DESIGN.md` | deprecated | 早期设计草案，已被后来的实现和 ADR 取代。 | 历史材料，只供回看。 | 阶段 0 之前的旧材料 |
 | `docs/archive/14_REFERENCE_RESEARCH.md` | deprecated | 一次性开源调研，不是当前规格。 | 历史材料，只供回看。 | 阶段 0 之前的旧材料 |
