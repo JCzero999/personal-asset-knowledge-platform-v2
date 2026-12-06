@@ -27,7 +27,7 @@ import { readLifecycleQueueStatus } from "@/server/services/lifecycle-service";
 import { listVocabulary } from "@/server/services/vocabulary-service";
 import { requireSession, resolveAuthMode } from "@/server/session";
 import { hasPermission } from "@/server/authz";
-import { defaultOpsStatusFile, readOpsStatus, todayOperations } from "@/modules/media";
+import { defaultOpsStatusFile, metricReminder, readOpsStatus, todayOperations } from "@/modules/media";
 import { localDateKey } from "@/lib/commerce";
 import type { LifecycleQueueStatus } from "@/lib/lifecycle-score";
 
@@ -97,6 +97,9 @@ export default async function WorkspacePage({
   const mediaToday = hasPermission(session, "system:read")
     ? todayOperations(db, session.sub, localDateKey(now))
     : null;
+  const mediaReminder = hasPermission(session, "system:read")
+    ? metricReminder(db, session.sub, localDateKey(now))
+    : null;
   const opsStatus = hasPermission(session, "system:read")
     ? readOpsStatus(defaultOpsStatusFile())
     : null;
@@ -146,6 +149,7 @@ export default async function WorkspacePage({
       vocabulary={vocabulary}
       lifecycleQueue={lifecycleQueue}
       mediaToday={mediaToday}
+      mediaPendingMetrics={mediaReminder?.pendingCount ?? null}
       opsStatus={opsStatus}
       signOutHref={resolveAuthMode() === "logto" ? "/api/logto/sign-out" : null}
     />

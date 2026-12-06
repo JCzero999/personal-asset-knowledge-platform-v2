@@ -7,6 +7,7 @@ import {
   MediaEpisodeForm,
   MediaLeadActions,
   MediaLeadForm,
+  MediaMetricForm,
   MediaSettingsForm,
 } from "@/components/media-controls";
 import { Icon } from "@/components/icon";
@@ -23,7 +24,9 @@ import {
   defaultOpsStatusFile,
   listCollections,
   listEpisodeSources,
+  listMetricsWindow,
   mediaOverview,
+  metricReminder,
   readOpsStatus,
 } from "@/modules/media";
 import { hasPermission } from "@/server/authz";
@@ -58,6 +61,19 @@ export default async function MediaPage() {
   const canWrite = hasPermission(session, "settings:write");
   const vocabulary = listVocabulary(db);
   const ops = readOpsStatus(defaultOpsStatusFile());
+  const today = overview.today.date;
+  const reminder = metricReminder(db, session.sub, today);
+  const metricsWindow = listMetricsWindow(db, session.sub, { today, days: 7 });
+  const metricTotals = metricsWindow.reduce(
+    (total, row) => ({
+      views: total.views + row.views,
+      likes: total.likes + row.likes,
+      comments: total.comments + row.comments,
+      shares: total.shares + row.shares,
+      followersDelta: total.followersDelta + row.followersDelta,
+    }),
+    { views: 0, likes: 0, comments: 0, shares: 0, followersDelta: 0 },
+  );
   const targetPlatforms = overview.platforms
     .filter((platform) => platform.state === "active" && platform.contentKind === "image-text")
     .map((platform) => ({ id: platform.id, name: platform.name }));
@@ -113,6 +129,18 @@ export default async function MediaPage() {
           </div>
         ))}
       </section>
+
+      {reminder.pendingCount > 0 ? (
+        <p className="operations-health" aria-label="每日数据提醒">
+          <span className="health-warn">
+            今天还有 {reminder.pendingCount} 条已发布作品没登记数据
+          </span>
+          <span className="health-sep">·</span>
+          <a className="text-button" href="#media-data">
+            现在去登记
+          </a>
+        </p>
+      ) : null}
 
       <p className="operations-health" aria-label="本机循环状态">
         <span className={`health-dot${ops?.bridge.up ? " is-up" : ""}`} aria-hidden="true" />
@@ -250,6 +278,68 @@ export default async function MediaPage() {
           </div>
         )}
       </section>
+
+      <div id="media-data">
+        {canWrite ? <MediaMetricForm works={reminder.works} defaultDate={today} /> : null}
+        <section className="panel admin-table-panel" aria-label="近 7 天作品数据">
+          <div className="panel-heading">
+            <div>
+              <h2>作品数据 · 近 7 天</h2>
+              <p>
+                共 {metricsWindow.length} 条记录。阅读 {metricTotals.views}、点赞{" "}
+                {metricTotals.likes}、评论 {metricTotals.comments}、分享 {metricTotals.shares}、
+                涨粉 {metricTotals.followersDelta}。
+                {reminder.pendingCount > 0
+                  ? ` 今天还有 ${reminder.pendingCount} 条已发布作品没登记。`
+                  : reminder.publishedCount > 0
+                    ? " 今天的已发布作品都登记过了。"
+                    : " 发布第一条作品后，这里开始累计。"}
+              </p>
+            </div>
+          </div>
+          {metricsWindow.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-copy">
+                <strong>近 7 天还没有数据</strong>
+                <p>发布后在平台页面看数字，回到上面手动登记。平台不抓页面。</p>
+              </div>
+            </div>
+          ) : (
+            <div className="admin-table-scroll">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th scope="col">日期</th>
+                    <th scope="col">作品</th>
+                    <th scope="col">平台</th>
+                    <th scope="col">阅读</th>
+                    <th scope="col">点赞</th>
+                    <th scope="col">评论</th>
+                    <th scope="col">分享</th>
+                    <th scope="col">涨粉</th>
+                    <th scope="col">备注</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metricsWindow.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.collectedAt}</td>
+                      <td>{row.copyTitle}</td>
+                      <td>{MEDIA_PLATFORM_LABEL[row.platform]}</td>
+                      <td>{row.views}</td>
+                      <td>{row.likes}</td>
+                      <td>{row.comments}</td>
+                      <td>{row.shares}</td>
+                      <td>{row.followersDelta}</td>
+                      <td>{row.note ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
 
       {canWrite ? <MediaLeadForm /> : null}
 

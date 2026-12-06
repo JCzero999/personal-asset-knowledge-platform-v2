@@ -100,6 +100,7 @@ function Overview({
   now,
   vocabulary,
   mediaToday,
+  mediaPendingMetrics,
   opsStatus,
 }: {
   session: Session;
@@ -109,6 +110,7 @@ function Overview({
   now: Date;
   vocabulary: VocabularySnapshot;
   mediaToday: TodayOperations | null;
+  mediaPendingMetrics: number | null;
   opsStatus: OpsStatusView | null;
 }) {
   const total = counts.total;
@@ -301,6 +303,17 @@ function Overview({
               <span>待处理线索</span>
             </div>
           </div>
+          {mediaPendingMetrics && mediaPendingMetrics > 0 ? (
+            <p className="operations-health">
+              <span className="health-warn">
+                今天还有 {mediaPendingMetrics} 条作品没登记数据
+              </span>
+              <span className="health-sep">·</span>
+              <Link className="text-button" href="/admin/media#media-data">
+                去登记
+              </Link>
+            </p>
+          ) : null}
           <p className="operations-health">
             <span className={`health-dot${opsStatus?.bridge.up ? " is-up" : ""}`} aria-hidden="true" />
             <span>本机桥接{opsStatus?.bridge.up ? "在线" : "离线"}</span>
@@ -374,6 +387,7 @@ export function WorkspaceView({
   vocabulary,
   lifecycleQueue = null,
   mediaToday = null,
+  mediaPendingMetrics = null,
   opsStatus = null,
 }: {
   session: Session;
@@ -400,6 +414,8 @@ export function WorkspaceView({
   lifecycleQueue?: LifecycleQueueStatus | null;
   /** 今日运营摘要；没有 system:read 时为 null，工作台不显示这张卡。 */
   mediaToday?: TodayOperations | null;
+  /** 今天还没登记数据的已发布作品数；不展示时为空。 */
+  mediaPendingMetrics?: number | null;
   /** 本机桥接 / 运营循环心跳；还没跑过时为 null。 */
   opsStatus?: OpsStatusView | null;
 }) {
@@ -680,6 +696,7 @@ export function WorkspaceView({
                 now={now}
                 vocabulary={vocabulary}
                 mediaToday={mediaToday}
+                mediaPendingMetrics={mediaPendingMetrics}
                 opsStatus={opsStatus}
               />
             )}

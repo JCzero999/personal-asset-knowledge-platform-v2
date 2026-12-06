@@ -8,6 +8,7 @@ import { localDateKey } from "@/lib/commerce";
 import {
   MEDIA_LEAD_CHANNEL_LABEL,
   MEDIA_LEAD_CHANNELS,
+  MEDIA_PLATFORM_LABEL,
   MEDIA_PUBLISH_MODE_LABEL,
   type MediaLeadChannel,
 } from "@/lib/media";
@@ -16,6 +17,7 @@ import type {
   CollectionView,
   CopyView,
   MediaSettingsView,
+  PublishedWorkStatus,
 } from "@/modules/media";
 
 /**
@@ -652,6 +654,177 @@ export function MediaCopyActions({
       ) : null}
       {message ? <p className="form-hint">{message}</p> : null}
     </div>
+  );
+}
+
+export function MediaMetricForm({
+  works,
+  defaultDate,
+}: {
+  works: PublishedWorkStatus[];
+  defaultDate: string;
+}) {
+  const router = useRouter();
+  const [copyId, setCopyId] = useState(works[0]?.copyId ?? "");
+  const [collectedAt, setCollectedAt] = useState(defaultDate);
+  const [views, setViews] = useState("0");
+  const [likes, setLikes] = useState("0");
+  const [comments, setComments] = useState("0");
+  const [shares, setShares] = useState("0");
+  const [followersDelta, setFollowersDelta] = useState("0");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  if (works.length === 0) {
+    return (
+      <p className="form-hint">
+        还没有已发布的作品。等平台那条文案标成「已发布」后，再回来登记阅读与互动。
+      </p>
+    );
+  }
+
+  async function submit() {
+    if (busy || !copyId) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<Record<string, unknown>>("/api/admin/media/metrics", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        copyId,
+        collectedAt,
+        views: Number(views || 0),
+        likes: Number(likes || 0),
+        comments: Number(comments || 0),
+        shares: Number(shares || 0),
+        followersDelta: Number(followersDelta || 0),
+        note: note.trim() || undefined,
+      }),
+    });
+    setBusy(false);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage("已记下。同一条作品同一天再记一次会覆盖当天数值。");
+    router.refresh();
+  }
+
+  return (
+    <form
+      className="panel"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="panel-heading">
+        <div>
+          <h2>登记作品数据</h2>
+          <p>手动填平台页面上看到的数字，平台本身不抓页面。日期默认今天，同一天重复登记会覆盖。</p>
+        </div>
+      </div>
+      <div className="llm-fields">
+        <label className="field">
+          <span className="field-label">作品</span>
+          <select
+            className="text-input"
+            value={copyId}
+            onChange={(event) => setCopyId(event.target.value)}
+          >
+            {works.map((work) => (
+              <option key={work.copyId} value={work.copyId}>
+                {MEDIA_PLATFORM_LABEL[work.platform]} · {work.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">日期</span>
+          <input
+            className="text-input"
+            type="date"
+            max={defaultDate}
+            value={collectedAt}
+            onChange={(event) => setCollectedAt(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">阅读 / 播放</span>
+          <input
+            className="text-input"
+            type="number"
+            min={0}
+            step={1}
+            value={views}
+            onChange={(event) => setViews(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">点赞</span>
+          <input
+            className="text-input"
+            type="number"
+            min={0}
+            step={1}
+            value={likes}
+            onChange={(event) => setLikes(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">评论</span>
+          <input
+            className="text-input"
+            type="number"
+            min={0}
+            step={1}
+            value={comments}
+            onChange={(event) => setComments(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">分享</span>
+          <input
+            className="text-input"
+            type="number"
+            min={0}
+            step={1}
+            value={shares}
+            onChange={(event) => setShares(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">涨粉</span>
+          <input
+            className="text-input"
+            type="number"
+            min={0}
+            step={1}
+            value={followersDelta}
+            onChange={(event) => setFollowersDelta(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">备注（选填）</span>
+          <input
+            className="text-input"
+            maxLength={200}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="llm-actions">
+        <button className="primary-button" type="submit" disabled={busy}>
+          {busy ? "登记中…" : "记下这条数据"}
+        </button>
+        {error ? <p className="form-error">{error}</p> : null}
+        {message ? <p className="form-hint">{message}</p> : null}
+      </div>
+    </form>
   );
 }
 

@@ -154,6 +154,157 @@ export function listRecentMetrics(
   return rows.map((row) => toView(row.metric, row.platform));
 }
 
+export interface MetricWindowRow {
+  id: string;
+  copyId: string;
+  episodeId: string;
+  platform: MediaPlatformId;
+  collectedAt: string;
+  copyTitle: string;
+  episodeTitle: string;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  followersDelta: number;
+  note: string | null;
+}
+
+/** 日期键加减天数；只用 UTC 解析，避免本地时区把日期挪一天。 */
+export function shiftDateKey(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * 近 N 天（含今天）的数据快照，按日期倒序。
+ *
+ * 只读，供 `/admin/media` 的「近 7 天」表用；不做页面抓取。
+ */
+export function listMetricsWindow(
+  db: AppDatabase,
+  ownerSub: string,
+  options: { today: string; days?: number },
+): MetricWindowRow[] {
+  const days = Math.max(1, Math.min(options.days ?? 7, 31));
+  const since = shiftDateKey(options.today, -(days - 1));
+  const rows = db
+    .select({
+      metric: mediaMetrics,
+      platform: mediaCopies.platform,
+      copyTitle: mediaCopies.title,
+      episodeId: mediaEpisodes.id,
+      episodeTitle: mediaEpisodes.title,
+    })
+    .from(mediaMetrics)
+    .innerJoin(mediaCopies, eq(mediaCopies.id, mediaMetrics.copyId))
+    .innerJoin(mediaEpisodes, eq(mediaEpisodes.id, mediaCopies.episodeId))
+    .where(
+      and(
+        eq(mediaEpisodes.ownerSub, ownerSub),
+        gte(mediaMetrics.collectedAt, since),
+        lte(mediaMetrics.collectedAt, options.today),
+      ),
+    )
+    .orderBy(desc(mediaMetrics.collectedAt), desc(mediaMetrics.id))
+    .all();
+
+  return rows.map((row) => ({
+    id: row.metric.id,
+    copyId: row.metric.copyId,
+    episodeId: row.episodeId,
+    platform: row.platform as MediaPlatformId,
+    collectedAt: row.metric.collectedAt,
+    copyTitle: row.copyTitle,
+    episodeTitle: row.episodeTitle,
+    views: row.metric.views,
+    likes: row.metric.likes,
+    comments: row.metric.comments,
+    shares: row.metric.shares,
+    followersDelta: row.metric.followersDelta,
+    note: row.metric.note,
+  }));
+}
+
+export interface PublishedWorkStatus {
+  copyId: string;
+  title: string;
+  platform: MediaPlatformId;
+  episodeTitle: string;
+  externalUrl: string | null;
+  publishedAt: string | null;
+  recordedToday: boolean;
+}
+
+/** 每日提醒：已发布作品里，今天还没登记数据的有几条。 */
+export interface MetricReminder {
+  date: string;
+  publishedCount: number;
+  recordedTodayCount: number;
+  pendingCount: number;
+  works: PublishedWorkStatus[];
+}
+
+/**
+ * 每日手动登记的待办清单。
+ *
+ * 只算 `published` 的平台文案；同一天已登记的作品不再提醒。
+ * 平台不抓页面，这份清单只来自库里已有的事实。
+ */
+export function metricReminder(
+  db: AppDatabase,
+  ownerSub: string,
+  today: string,
+): MetricReminder {
+  const rows = db
+    .select({
+      copyId: mediaCopies.id,
+      title: mediaCopies.title,
+      platform: mediaCopies.platform,
+      externalUrl: mediaCopies.externalUrl,
+      publishedAt: mediaCopies.publishedAt,
+      episodeTitle: mediaEpisodes.title,
+      metricId: mediaMetrics.id,
+    })
+    .from(mediaCopies)
+    .innerJoin(mediaEpisodes, eq(mediaEpisodes.id, mediaCopies.episodeId))
+    .leftJoin(
+      mediaMetrics,
+      and(
+        eq(mediaMetrics.copyId, mediaCopies.id),
+        eq(mediaMetrics.collectedAt, today),
+      ),
+    )
+    .where(
+      and(
+        eq(mediaEpisodes.ownerSub, ownerSub),
+        eq(mediaCopies.status, "published"),
+      ),
+    )
+    .orderBy(desc(mediaCopies.publishedAt), desc(mediaCopies.id))
+    .all();
+
+  const works: PublishedWorkStatus[] = rows.map((row) => ({
+    copyId: row.copyId,
+    title: row.title,
+    platform: row.platform as MediaPlatformId,
+    episodeTitle: row.episodeTitle,
+    externalUrl: row.externalUrl,
+    publishedAt: row.publishedAt,
+    recordedToday: Boolean(row.metricId),
+  }));
+  const recordedTodayCount = works.filter((work) => work.recordedToday).length;
+
+  return {
+    date: today,
+    publishedCount: works.length,
+    recordedTodayCount,
+    pendingCount: works.length - recordedTodayCount,
+    works,
+  };
+}
+
 export interface TodayOperations {
   date: string;
   publishedToday: number;
