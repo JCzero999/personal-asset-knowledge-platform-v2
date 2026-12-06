@@ -1,32 +1,136 @@
-请先按顺序读完这四份，再动手：
+# 交接提示词 · 个人资产与知识平台 V2（自媒体闭环）
 
-1. `AGENTS.md`：执行约束（先分流、单 Agent 四角色、乐高原则、文档纪律）。
-2. `plan.md` 的「后续工作」一节：已经做到哪、不要重做阶段 0–5。
-3. `docs/20_FOLLOWUP_BLUEPRINT.md`：后续开发的唯一依据，不要加蓝图里没有的功能。
-4. `docs/22_TODO.md`：当前还没做的事，按 P0 → P1 → P2 做；需要使用者参与的事在那张表的最上面。
+你是接手这个仓库的开发助手。仓库在 `D:\projects\Personal Asset & Knowledge PlatformV2`，分支 `master`，最新提交 `7d2df15`，已推送到 `origin/master`。下面的内容足够你独立开工；需要细节时再读仓库里的文件。
 
-## 现状（2026-12-06）
+## 0. 开工前按顺序读
 
-- 资产工作台、检索、图谱、打分、归档、导出都在，首页入口不动。
-- 已完成并接入真实链路：需求主题与规则自动通过（留痕 / 可撤回）、生成知识包、闲鱼上架与交付、收入看板、交付与经营模块。
-- 自媒体运营模块 `media` 已落地：`/admin/media` 管期、各平台文案、轮播图、合集、数据、线索与发布开关；工作台有只读「今日运营」卡。
-- 小红书已真实发出第一篇图文，链接 `https://www.xiaohongshu.com/explore/6b153693000000001b028a05`。
-- 本机桥接 `scripts/media-bridge.mts`（`127.0.0.1:9400`，Bearer token）+ 运营循环 `scripts/ops-loop.mts`（每 10 分钟）；两者由 `scripts/autostart.ps1` 开机拉起，心跳写 `data/ops/status.json`，工作台与 `/admin/media` 可见。
-- 待办、依赖与验收标准全在 `docs/22_TODO.md`。**下一步从 P0-1（公众号发布）开始。**
+1. `AGENTS.md` —— 执行约束：先分流（轻量 / 标准）、单 Agent 虚拟蜂群四角色、乐高原则、文档纪律、卡点格式。
+2. `plan.md` 的「后续工作」一节 —— 已经做到哪；**不要重做阶段 0–5，也不要开始阶段 6**。
+3. `docs/20_FOLLOWUP_BLUEPRINT.md` —— 阶段 5 之后唯一的计划依据，**不要加蓝图里没有的功能**。
+4. `docs/22_TODO.md` —— 当前未完成事项，按 P0 → P1 → P2 做；最上面是「需要使用者参与」的事。
+5. `docs/modules/media.md`、`docs/modules/delivery.md`、`docs/modules/demand.md` —— 三个新增模块的边界。
+6. `skills/ai-native-philosophy/SKILL.md` —— 与 `AGENTS.md` 冲突时，以它为准。
 
-## 不能碰
+读完跑一次 `npm run typecheck`，确认基线是干净的。
 
-- 不改现有首页入口；不换掉现在的上传、解析、检索、图谱、打分、归档、导出。
-- 不改个人资产的六维 / 五维评分，不把未审核题目或生成草稿自动送去打分、自动写进知识库。
-- 不删数据、不删文件来「整理」，不执行 `docker compose down -v`。
-- 不把密钥、token、Cookie 写进仓库或文档；平台不存账号密码。
-- 不用非官方接口或个人账号采集抖音、快手、小红书、B 站、X；发布侧只允许通过本机桥接 + ego lite 专用 Space 使用现有个人账号。
+## 1. 项目是什么
+
+一个人用的「个人资产 + 知识 + 变现」平台，目标是一个月赚到 1000 元，并且整条链路尽量不依赖人每天操作。业务闭环：
+
+```text
+① 抓需求 / 内容（需求主题）
+        ↓
+② 资产工作台（上传、解析、检索、图谱、六维/五维打分、归档、导出）
+        ↓
+   ┌────┴────┐
+   ↓         ↓
+③ 交付      ④ 自媒体运营
+（闲鱼）    （小红书 / 公众号 / 抖音 / 视频号）
+   ↑         ↓
+   └── 线索 / 需求回流到 ①
+```
+
+③ 和 ④ 是 ② 之后的并列分支，不是先后步骤；④ 的评论 / 私信可以回流成 ① 的需求，也可以转化成 ③ 的成交。
+
+## 2. 技术栈与运行
+
+- Next.js 16.4.3 App Router、React 19、TypeScript、better-sqlite3 + drizzle ORM。
+- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0026`。
+- 登录：Logto（`.env.local` 里 `AUTH_MODE=logto`）；管理员靠 `ADMIN_SUBS` 白名单。
+- 页面：工作台 `/workspace`，系统管理 `/admin`，自媒体 `/admin/media`，需求主题 `/admin/demand-topics`，收入 `/admin/revenue`，生成知识包 `/admin/generated-packs`，交付与经营 `/admin/delivery`。
+- 模块：`content | asset | graph | admin | demand | studio | delivery | media`，注册在 `src/core/register.ts`。
+- 端口：应用 3000、Logto 3001、RAGFlow 9380、LightRAG 9621（embedding 9381）、自媒体桥接 9400、本机闲鱼工具 9000。
+
+常用命令：
+
+```bash
+npm run dev            # 开发服务器
+npm run typecheck      # tsc --noEmit
+npm run lint           # eslint
+npm run test           # vitest 全量
+npm run build          # next build
+npm run media:check    # 桥接配置自检
+npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 公众号登录页
+```
+
+本机跑单测用 `node node_modules/vitest/vitest.mjs run <file>`；这台机器上 `npx` 会跑到上级目录找包。
+
+## 3. 当前状态（2026-12-06，提交 7d2df15）
+
+已完成并验证：
+
+- 阶段 0–5 全部落地；需求主题、规则自动通过（留痕 / 可撤回）、生成知识包、闲鱼上架与交付、收入看板、销售反馈、交付与经营模块都已上线。
+- 自媒体模块 `media`：期（episode）→ 各平台文案（copy）→ 轮播图 / 合集 → 发布（手动或自动）→ URL → 数据 → 线索 → 需求主题。
+- 小红书已真实发出第一篇图文：`https://www.xiaohongshu.com/explore/6b153693000000001b028a05`，7 张图，合集「简历与求职」。
+- 本机桥接 `scripts/media-bridge.mts`（`127.0.0.1:9400`，Bearer token）负责小红书页面填写与发布；公众号有官方 API 分支（缺凭据就退回手动）。
+- 运营循环 `scripts/ops-loop.mts` 每 10 分钟一轮：订单同步、需求采集、自媒体 tick、每日排名快照，并探一次桥接写心跳。
+- `scripts/autostart.ps1` 开机拉起桥接与运营循环，`install-autostart.ps1` 创建的启动快捷方式带 `-App`，应用也一起起。
+- 心跳写在 `data/ops/status.json`（`bridge.up`、`tick_count`、`loop_started_at`），工作台「今日运营」卡与 `/admin/media` 顶部可见。
+- 当前测试：96 个文件 / 1194 条通过，5 条跳过；`npm run build`、`typecheck`、`lint`（0 error）均通过。
+
+## 4. 下一步做什么
+
+严格按 `docs/22_TODO.md`，顺序是：
+
+- **P0-1 公众号图文发布**：个人订阅号一般没有发布 API 权限，需要在你已登录的 `mp.weixin.qq.com` 编辑器里填写标题 / 正文 / 封面，先做到「填完只剩点发表」，再评估能不能自动点。真实发一篇并回填 URL 才算完成。
+- **P0-2 统一分发**：一条资产 / 一期，一次生成目标平台文案并排队发布。
+- **P0-3 作品数据采集 v1**：先做手动录入 + 每日提醒；**不要**用个人账号抓页面。
+- **P0-4 评论收件箱 v1**：先做粘贴导入 → 线索 → 需求主题；是否允许读取自己作品下的评论，等使用者拍板。
+- **P0-5 掉线主动提醒**：心跳已有，缺主动通知渠道。
+- P1 / P2 见 `docs/22_TODO.md`：抖音、视频号、公众号留言、失败重试、自动回复草稿、评论聚类、视频素材、跨平台复盘。
+
+## 5. 铁律（违反就不要做）
+
+- 不删除数据、不删除文件来「整理」，不执行 `docker compose down -v`。
+- 不把密钥、token、Cookie、`.env.local` 写进仓库或文档；平台数据库不存账号密码。
+- 不用非官方接口或个人账号采集抖音、快手、小红书、B 站、X；**发布侧**允许通过本机桥接 + ego lite 专用 Space 使用现有个人账号。
+- 不改现有首页入口；不换掉现有的上传、解析、检索、图谱、打分、归档、导出。
+- 不改个人资产的六维 / 五维评分；不把未审核题目或生成草稿自动送去打分、自动写进知识库。
 - 不接入小暴通；不把 AI 成本或其他开支混进收入看板。
-- 阶段 5 之后的工作不是阶段 6，进度只写 `plan.md` 的「后续工作」。
+- 不自行增加蓝图和 `docs/22_TODO.md` 之外的功能、平台或多账号矩阵。
+- 阶段 5 之后的工作不是阶段 6；进度只写 `plan.md` 的「后续工作」。
 
-## 做完一件的标准
+## 6. 架构与改动规则
 
-1. 代码在模块目录内，跨模块只走 `src/shared/contracts/`。
-2. `npm run typecheck`、`npm run lint`、`npm run build`、全量 Vitest 全绿。
+- 乐高原则：业务必须是自包含可删除目录；模块之间禁止直接 import 内部实现，只能通过 `src/shared/contracts/*` 或事件总线。
+- 新表 / 新列必须写迁移：`drizzle/00NN_*.sql`，并同步 `drizzle/meta/_journal.json`；多条语句之间必须有 `--> statement-breakpoint`。
+- 每个模块有自己的 `README.md` 与 `policy.md`；页面入口在模块的 `manifest.ts` 里登记。
+- 服务端只读聚合放模块 `logic/`，页面只拿渲染需要的字段。
+- 外部依赖（RAGFlow / LightRAG / Logto / 桥接 / 闲鱼工具）不可用时必须有明确降级：记 `skipped` / `failed`，不报 500，不伪造成功。
+
+## 7. 每做一件活的标准
+
+1. 改动在模块目录内，跨模块只走 contracts。
+2. `npm run typecheck`、`npm run lint`、`npm run build`、`npm run test` 全绿。
 3. 更新 `plan.md`（后续工作）、`docs/05_CHANGELOG.md`、受影响的 `docs/modules/*.md`；踩过的坑写 `solutions.md`；完成项从 `docs/22_TODO.md` 划掉。
-4. 不提交 `.env.local`、数据库、下载的压缩包与临时脚本。
+4. 不提交 `.env.local`、数据库、下载的压缩包、临时脚本。
+
+## 8. 已知坑（都踩过，别再踩）
+
+- 小红书发布页默认是「上传视频」tab；要点可见的「上传图文」（页面里有三份重复节点），之后文件输入才收 `.jpg/.jpeg/.png/.webp`。
+- 小红书图片是追加不是替换；换图前先删旧图。发布按钮在 closed shadow DOM 里，用 `xhs-publish-btn._onPublish()`，先看 `submit-disabled`。
+- 小红书正文 1000 字是**连标签一起算**的，工单里先算 `body + 标签`。
+- 公众号官方 `freepublish/submit` 只返回 `publish_id`，不立刻给文章 URL；IP 白名单没配会报 `40164`，看起来像密钥错。
+- `next build` 在 16.4.3 上可能因安全公告停下，重试同一命令即可；升级工作树在 `D:/projects/pakp-security-upgrade`（分支 `security-upgrade`，提交 `b62e48c`，未合并）。
+- 运营循环的 pid 文件是 `data/ops/loop.pid`；判活要用进程号，不要只看文件存在。
+- ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
+
+## 9. 卡住时
+
+- 同一个点改 3 次仍不满意、两个方案互掐、规则越加越乱：停手，先输出升维报告（问题到底在哪一层、哪些做法可以不要、最终改法），不要继续抠细节。
+- 需要使用者做的事（扫码、点发表、给凭据、拍板口径）：单独列出来，用【卡点】格式写清楚，不要自己猜。
+- 卡点格式：
+
+```text
+【卡点】
+问题：...
+已尝试：...
+根因假设：...
+建议：换思路 / 需要用户信息 / 升维
+```
+
+## 10. 你第一次回复要做的
+
+1. 用一句话确认你读完了 `AGENTS.md`、`plan.md` 后续工作、蓝图、`docs/22_TODO.md`。
+2. 标注这次任务是【轻量】还是【标准/复杂】。
+3. 给出你对 P0-1（公众号发布）的第一步动作和验证方式，然后开始做；不要重复问已经写在文档里的问题。
