@@ -15,7 +15,9 @@
 - 手动登记作品数据：选已发布作品与日期（默认今天，不能填未来），填阅读 / 播放、点赞、评论、分享、涨粉和备注；同一条作品同一天再记会覆盖当天值。
 - 查看近 7 天记录与合计；已发布作品今天还没登记时，`/admin/media` 顶部与工作台「今日运营」卡会提示还差几条，并跳到登记区。
 - 收评论 / 私信线索，只留题目文字；转成需求主题后走 demand 的审核。
-- 发布设置与需求自动审核设置都在这里改。
+- 粘贴导入评论：一行一条，最多 100 条；入库前去掉账号、邮箱、@ 与链接，重复行跳过并计数；可勾选导入后直接转成待审核需求主题。
+- 只读读取自己作品下的评论（默认关闭）：运营循环每天最多一次，把自己已发布且有公开链接的小红书作品交给本机桥接，在 `media-publish` Space 里只滚动读取可见评论文字。每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒；失败退避 30 分钟。评论只进线索箱，不自动转需求。
+- 发布设置、只读评论开关与需求自动审核设置都在这里改。
 - 本机循环心跳：`scripts/ops-loop.mts` 每轮写 `data/ops/status.json`（桥接是否在线、轮次、本轮错误数）；工作台卡片和 `/admin/media` 顶部会显示。
 
 ## 边界
@@ -26,16 +28,17 @@
 - 小红书用 ego lite 的 `media-publish` TaskSpace；公众号有 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时走官方 API，没有时由桥接在已登录的 `mp.weixin.qq.com` 编辑器里填好标题、正文、封面，停在「发表」按钮前，返回 `manual`，不点发表、不写假 URL。正文 HTML 只用内联样式，最多 2 个色条小标题，不放 `□` / `■` / `▪` 或引用底色框。粘贴时剪贴板的 `text/plain` 也必须是去掉 Markdown 记号的纯文本：公众号编辑器看到 `##` / `**` / `- [ ]` 会弹「检测到 Markdown 语法」，使用者点「替换格式」会把正文清空。真实发表后由人在文案行点「登记已发布」回填链接。见 ADR-070、ADR-072、ADR-073。
 - 抖音、视频号在注册表里标 `planned`，本轮不发布。
 - 阅读与互动只进 `media_metrics`，不写收入看板。
-- 作品数据只来自人工登记（后续可由桥接导入）；不打开平台页面抓取，不保存平台登录态。
-- 线索不保存评论者名字、账号、头像；不直接进知识库。
+- 作品数据只来自人工登记；不用桥接抓页面统计阅读 / 点赞。只读评论是单独的窄例外，见下一条。
+- 只读评论是「采集侧不绑个人账号」的窄例外（ADR-074）：默认关闭；只读自己已发布作品；不回复、不点赞、不关注、不发私信；只接受小红书笔记链接；每次 5 条作品 / 50 条评论，作品间至少 2.5 秒，失败退避 30 分钟；桥接或登录不可用记 `skipped`，不报 500。
+- 线索不保存评论者名字、账号、头像；不直接进知识库。只读采集的一轮记录也只存计数与原因，不存评论原文或桥接原始响应。
 - 生成内容仍带「生成内容」标记，不自动打分。
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`。迁移见 `drizzle/0025_media_operations.sql` 与 `drizzle/0026_media_copy_images.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql` 与 `drizzle/0027_media_comment_inbox.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。

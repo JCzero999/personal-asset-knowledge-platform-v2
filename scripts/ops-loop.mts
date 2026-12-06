@@ -1,11 +1,12 @@
 /**
  * 本机运营循环（ADR-067 / ADR-068 / ADR-069）。
  *
- * 每 10 分钟一轮，只做四件事：
+ * 每 10 分钟一轮，只做五件事：
  * 1. 调用 delivery 模块的 syncOrders，把本机闲鱼工具里的成交订单记成收入；
  * 2. 到点采集需求（抖音热点词 / X 搜索，缺密钥就跳过）；
  * 3. 跑自媒体运营：需求规则自动通过、到期的期交给本机桥接发布；
- * 4. 每天第一次运行时，抓一次关键搜索词下自己商品的排名，写进 data/ops/snapshots.jsonl。
+ * 4. 每天第一次运行时，只读读取自己已发布小红书作品下的评论，写进线索箱；
+ * 5. 每天第一次运行时，抓一次关键搜索词下自己商品的排名，写进 data/ops/snapshots.jsonl。
  *
  * 业务规则都在模块里，这个文件只负责「什么时候跑」。
  * 跑法：node node_modules/tsx/dist/cli.mjs scripts/ops-loop.mts
@@ -14,7 +15,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "
 
 import { syncOrders } from "../src/modules/delivery/logic/order-sync";
 import { runDemandCollectTick } from "../src/modules/demand";
-import { runMediaTick } from "../src/modules/media";
+import { runMediaTick, collectOwnComments } from "../src/modules/media";
 import { openDatabase } from "../src/server/db/client";
 
 try {
@@ -211,6 +212,25 @@ async function tick(): Promise<void> {
       console.log(stamp(), "运营循环失败：", error);
     }
 
+    let comments: unknown = null;
+    try {
+      const result = await collectOwnComments(handle.db, actor);
+      comments = {
+        status: result.status,
+        worksScanned: result.worksScanned,
+        commentsFound: result.commentsFound,
+        leadsCreated: result.leadsCreated,
+        duplicates: result.duplicates,
+        reason: result.reason,
+      };
+      if (result.status === "ok" && result.leadsCreated > 0) {
+        console.log(stamp(), "评论入线索：", result.leadsCreated, "条");
+      }
+    } catch (error) {
+      // collectOwnComments 自己会把桥接失败记成 failed；这里只兜底未预期错误。
+      console.log(stamp(), "评论读取失败：", error);
+    }
+
     try {
       await snapshot();
     } catch (error) {
@@ -223,6 +243,7 @@ async function tick(): Promise<void> {
       last_sync: synced,
       demand,
       media,
+      comments,
       bridge,
       tick_count: tickCount,
       loop_started_at: startedAt,

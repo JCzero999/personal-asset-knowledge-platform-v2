@@ -31,6 +31,9 @@ import {
  */
 
 const LIST_LIMIT = 100;
+/** 一次粘贴导入最多接受的条数，防止误贴整页 HTML。 */
+const IMPORT_LINE_LIMIT = 100;
+const IMPORT_TEXT_LIMIT = 20_000;
 
 export interface LeadView {
   id: string;
@@ -41,6 +44,18 @@ export interface LeadView {
   status: MediaLeadStatus;
   demandTopicId: string | null;
   createdAt: string;
+}
+
+export interface LeadImportResult {
+  created: LeadView[];
+  duplicates: number;
+  rejected: { line: number; reason: string }[];
+}
+
+/** 单条导入：重复返回 duplicate；格式错误抛 ValidationError，由调用方按行汇总。 */
+export interface LeadImportAttempt {
+  lead: LeadView | null;
+  duplicate: boolean;
 }
 
 function toView(row: typeof mediaLeads.$inferSelect): LeadView {
@@ -112,6 +127,142 @@ export function addLead(
   });
 
   return getLead(db, actor.sub, id);
+}
+
+/**
+ * 导入一条已经拿到的题目文字。
+ *
+ * 与 `addLead` 的区别：重复不抛 409，返回 duplicate；调用方批量导入或
+ * 评论采集时自己汇总，避免一条重复把整批打断。
+ */
+export function importLeadText(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: {
+    channel: MediaLeadChannel;
+    questionText: unknown;
+    sourceUrl: string | null;
+    collectedAt: string;
+  },
+  now: Date = new Date(),
+): LeadImportAttempt {
+  const questionText = readQuestionText(input.questionText);
+  const fingerprint = fingerprintLead(input.channel, questionText);
+  const nowIso = now.toISOString();
+
+  const duplicate = db
+    .select({ id: mediaLeads.id })
+    .from(mediaLeads)
+    .where(and(eq(mediaLeads.ownerSub, actor.sub), eq(mediaLeads.fingerprint, fingerprint)))
+    .get();
+  if (duplicate) return { lead: null, duplicate: true };
+
+  const id = ulid();
+  const row: typeof mediaLeads.$inferInsert = {
+    id,
+    ownerSub: actor.sub,
+    channel: input.channel,
+    questionText,
+    fingerprint,
+    sourceUrl: input.sourceUrl,
+    collectedAt: input.collectedAt,
+    status: "pending",
+    demandTopicId: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  db.insert(mediaLeads).values(row).run();
+  return {
+    lead: {
+      id,
+      channel: row.channel as MediaLeadChannel,
+      questionText: row.questionText,
+      sourceUrl: row.sourceUrl ?? null,
+      collectedAt: row.collectedAt,
+      status: row.status as MediaLeadStatus,
+      demandTopicId: null,
+      createdAt: row.createdAt,
+    },
+    duplicate: false,
+  };
+}
+
+/**
+ * 粘贴 / 批量导入（P0-4）。
+ *
+ * 一行一条评论；空行丢掉。每行先去掉账号、邮箱、链接再入库。
+ * 重复的跳过并计数，格式不对的只记行号和原因，不把整批打回。
+ * 审计只记条数，不记评论原文。
+ */
+export function importLeads(
+  db: AppDatabase,
+  actor: ActorContext,
+  body: unknown,
+  now: Date = new Date(),
+): LeadImportResult {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const channel = readLeadChannel(body.channel);
+  if (typeof body.text !== "string") {
+    throw new ValidationError("请把评论粘贴进来，一行一条", { field: "text" });
+  }
+  const text = body.text.trim();
+  if (!text) throw new ValidationError("粘贴内容不能为空", { field: "text" });
+  if (text.length > IMPORT_TEXT_LIMIT) {
+    throw new ValidationError("一次最多粘贴 20000 字，请分批导入", { field: "text" });
+  }
+  const sourceUrl = readOptionalPublicUrl(body.sourceUrl);
+  const collectedAt =
+    body.collectedAt === undefined
+      ? now.toISOString().slice(0, 10)
+      : readDateKey(body.collectedAt, "collectedAt");
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length > IMPORT_LINE_LIMIT) {
+    throw new ValidationError("一次最多导入 100 条，请分批粘贴", { field: "text" });
+  }
+
+  const created: LeadView[] = [];
+  const rejected: { line: number; reason: string }[] = [];
+  let duplicates = 0;
+
+  lines.forEach((line, index) => {
+    try {
+      const attempt = importLeadText(
+        db,
+        actor,
+        { channel, questionText: line, sourceUrl, collectedAt },
+        now,
+      );
+      if (attempt.duplicate) duplicates += 1;
+      else if (attempt.lead) created.push(attempt.lead);
+    } catch (error) {
+      rejected.push({
+        line: index + 1,
+        reason: error instanceof ValidationError ? error.message : "这行没法识别",
+      });
+    }
+  });
+
+  if (created.length > 0) {
+    writeAudit(db, {
+      actor,
+      action: "media.lead.import",
+      targetType: "media_lead",
+      targetId: actor.sub,
+      detail: {
+        channel,
+        created: created.length,
+        duplicates,
+        rejected: rejected.length,
+      },
+      createdAt: now.toISOString(),
+    });
+  }
+
+  return { created, duplicates, rejected };
 }
 
 export function listLeads(

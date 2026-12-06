@@ -1,3 +1,13 @@
+## 2026-12-07（P0-4：评论收件箱 v1）
+
+- `/admin/media` 的线索表单改为多行粘贴导入：一行一条，最多 100 条；入库前去掉账号、邮箱、@ 与链接，重复行跳过并计数；可勾选「导入后直接转成需求主题」，转出的仍是待审核，不直接进知识库。新增 `POST /api/admin/media/leads/import`。
+- 新增 `media_settings.comments_enabled`（默认 0）与 `media_comment_syncs` 表（迁移 `0027_media_comment_inbox.sql`）：每轮只记状态、作品数、评论数、新增线索数、重复数与原因，不存评论原文或评论者身份。
+- 新增只读评论采集：只把当前账号已发布且有公开链接的小红书作品交给本机桥接；每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒，失败退避 30 分钟；当天已成功或已跳过时自动循环不再跑。桥接没起、登录失效、页面打不开记 `skipped`，桥接失败记 `failed`，接口不报 500。
+- 桥接新增 `POST /comments/collect`，只接受 `xiaohongshu.com` 的 `/explore/`、`/discovery/item/` 链接；在 `media-publish` Space 里只滚动读取，不回复、不点赞、不关注、不发私信，不存 Cookie。
+- 新增 `POST /api/admin/media/comments/collect`、`GET /api/admin/media/comments`；`/admin/media` 显示上一轮状态与「立即读一次」按钮，开关没开时按钮不可用。
+- 新增 `tests/modules/media-comments.test.ts` 9 条：粘贴去身份 / 去重、转需求、坏行计数、开关关闭不读账号、桥接缺失记 skipped、桥接连不上记 skipped、只读自己作品与来源链接、当天不重复、强制重读计重复、失败退避与密钥脱敏。迁移计数与技能列表测试同步到 0027 / `media.comments`。
+- 验证：typecheck、lint（0 error）、build、全量 Vitest（99 个文件 / 1224 通过 / 5 跳过）通过。真实评论读取需要 ego lite 登录态，尚未实测。见 ADR-074。
+
 ## 2026-12-07（公众号一期再改：去方框、去 Markdown 残留、少小标题）
 
 - `wechat-html.ts` 收敛排版：全篇最多 2 个色条小标题；多出来的二级标题和所有三级标题并进下一段，改写成段首粗体。列表、自查项、引用块、分隔线都不再画圆点、方框或底色，`□` / `■` / `▪` 一个不留。

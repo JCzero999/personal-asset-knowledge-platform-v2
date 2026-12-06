@@ -15,6 +15,7 @@ import {
 import type {
   AutoReviewSettingsView,
   CollectionView,
+  CommentSyncView,
   CopyView,
   MediaSettingsView,
   PublishedWorkStatus,
@@ -40,6 +41,7 @@ export function MediaSettingsForm({
   const router = useRouter();
   const [publishMode, setPublishMode] = useState(settings.publishMode);
   const [dailyLimit, setDailyLimit] = useState(String(settings.dailyLimit));
+  const [commentsEnabled, setCommentsEnabled] = useState(settings.commentsEnabled);
   const [autoEnabled, setAutoEnabled] = useState(autoReview.enabled);
   const [channels, setChannels] = useState<string[]>(autoReview.channels);
   const [keywordText, setKeywordText] = useState(autoReview.keywords.join("，"));
@@ -68,6 +70,7 @@ export function MediaSettingsForm({
         body: JSON.stringify({
           publishMode,
           dailyLimit: Number(dailyLimit),
+          commentsEnabled,
         }),
       });
       if (!mediaCall.ok) {
@@ -96,7 +99,7 @@ export function MediaSettingsForm({
         setError(autoCall.message);
         return;
       }
-      setMessage("已保存。自动发布只影响之后到期的期。");
+      setMessage("已保存。自动发布只影响之后到期的期；只读评论开关下一轮生效。");
       router.refresh();
     } catch (cause) {
       setError(errorText(cause));
@@ -144,6 +147,17 @@ export function MediaSettingsForm({
             value={dailyLimit}
             onChange={(event) => setDailyLimit(event.target.value)}
           />
+        </label>
+        <label className="field">
+          <span className="field-label">只读读取作品评论</span>
+          <select
+            className="text-input"
+            value={commentsEnabled ? "on" : "off"}
+            onChange={(event) => setCommentsEnabled(event.target.value === "on")}
+          >
+            <option value="off">关闭，只用手动粘贴</option>
+            <option value="on">开启，每天读一次自己作品下的评论</option>
+          </select>
         </label>
         <label className="field">
           <span className="field-label">需求自动通过</span>
@@ -831,8 +845,9 @@ export function MediaMetricForm({
 export function MediaLeadForm() {
   const router = useRouter();
   const [channel, setChannel] = useState<MediaLeadChannel>("xiaohongshu");
-  const [questionText, setQuestionText] = useState("");
+  const [text, setText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
+  const [convert, setConvert] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -842,13 +857,19 @@ export function MediaLeadForm() {
     setBusy(true);
     setError(null);
     setMessage(null);
-    const call = await callJson<{ id: string }>("/api/admin/media/leads", {
+    const call = await callJson<{
+      created: number;
+      duplicates: number;
+      rejected: { line: number; reason: string }[];
+      converted: number;
+    }>("/api/admin/media/leads/import", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         channel,
-        questionText: questionText.trim(),
+        text,
         sourceUrl: sourceUrl.trim() || undefined,
+        convert,
       }),
     });
     setBusy(false);
@@ -856,8 +877,21 @@ export function MediaLeadForm() {
       setError(call.message);
       return;
     }
-    setMessage("已放进线索箱。下一步转成需求，再走审核。");
-    setQuestionText("");
+    const { created, duplicates, rejected, converted } = call.data;
+    const rejectedText =
+      rejected.length > 0
+        ? `；${rejected.length} 行没通过（第 ${rejected
+            .slice(0, 3)
+            .map((item) => item.line)
+            .join("、")} 行）`
+        : "";
+    setMessage(
+      `导入 ${created} 条，重复跳过 ${duplicates} 条${rejectedText}。` +
+        (convert
+          ? `已转成 ${converted} 条待审核需求。`
+          : "下一步在线索箱里转成需求。"),
+    );
+    setText("");
     setSourceUrl("");
     router.refresh();
   }
@@ -872,8 +906,11 @@ export function MediaLeadForm() {
     >
       <div className="panel-heading">
         <div>
-          <h2>记一条线索</h2>
-          <p>只写问题本身，不要写评论者的名字、账号或头像。</p>
+          <h2>粘贴导入评论</h2>
+          <p>
+            一行一条。账号、邮箱、@ 和链接会在入库前去掉；重复的自动跳过。
+            不保存评论者的名字、账号或头像。
+          </p>
         </div>
       </div>
       <div className="llm-fields">
@@ -892,16 +929,6 @@ export function MediaLeadForm() {
           </select>
         </label>
         <label className="field">
-          <span className="field-label">问题题目</span>
-          <input
-            className="text-input"
-            value={questionText}
-            maxLength={200}
-            placeholder="比如：简历第一轮就被刷，怎么改？"
-            onChange={(event) => setQuestionText(event.target.value)}
-          />
-        </label>
-        <label className="field">
           <span className="field-label">公开链接（选填，不能带账号）</span>
           <input
             className="text-input"
@@ -910,14 +937,124 @@ export function MediaLeadForm() {
           />
         </label>
       </div>
+      <label className="field">
+        <span className="field-label">评论内容（一行一条，最多 100 条）</span>
+        <textarea
+          className="text-input"
+          rows={5}
+          value={text}
+          placeholder={"简历第一轮就被刷，怎么改？\n没有经验能投什么岗位？"}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={convert}
+          onChange={(event) => setConvert(event.target.checked)}
+        />
+        <span>导入后直接转成需求主题（仍是待审核）</span>
+      </label>
       <div className="llm-actions">
-        <button className="primary-button" type="submit" disabled={busy}>
-          {busy ? "记录中…" : "放进线索箱"}
+        <button className="primary-button" type="submit" disabled={busy || !text.trim()}>
+          {busy ? "导入中…" : "导入线索"}
         </button>
         {error ? <p className="form-error">{error}</p> : null}
         {message ? <p className="form-hint">{message}</p> : null}
       </div>
     </form>
+  );
+}
+
+export function MediaCommentSyncPanel({
+  enabled,
+  latest,
+}: {
+  enabled: boolean;
+  latest: CommentSyncView | null;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function collect() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<{
+      status: "ok" | "skipped" | "failed";
+      worksScanned: number;
+      commentsFound: number;
+      leadsCreated: number;
+      duplicates: number;
+      reason: string | null;
+      message: string | null;
+    }>("/api/admin/media/comments/collect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ force: true }),
+    });
+    setBusy(false);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    const result = call.data;
+    if (result.status === "ok") {
+      setMessage(
+        `读了 ${result.worksScanned} 条作品、${result.commentsFound} 条评论，新进线索 ${result.leadsCreated} 条，重复 ${result.duplicates} 条。`,
+      );
+    } else {
+      setMessage(
+        `${result.status === "skipped" ? "跳过" : "失败"}：${result.reason ?? result.message ?? "没有返回原因"}`,
+      );
+    }
+    router.refresh();
+  }
+
+  const statusLabel =
+    latest?.status === "ok" ? "成功" : latest?.status === "skipped" ? "跳过" : "失败";
+
+  return (
+    <section className="panel" aria-label="只读读取作品评论">
+      <div className="panel-heading">
+        <div>
+          <h2>读取自己作品下的评论</h2>
+          <p>
+            只读：不回复、不点赞、不关注、不发私信；只读你自己已发布的小红书作品，
+            每次最多 5 条作品、50 条评论，作品之间至少间隔 2.5 秒。桥接或登录不可用时记「跳过」，
+            不报错、不伪造成功。
+          </p>
+        </div>
+      </div>
+      {!enabled ? (
+        <p className="form-hint">先在上面的「只读读取作品评论」里打开，才能读。</p>
+      ) : null}
+      {latest ? (
+        <p className="form-hint">
+          上次（{new Date(latest.startedAt).toLocaleString("zh-CN")}）{statusLabel}：
+          作品 {latest.worksScanned} 条、评论 {latest.commentsFound} 条、新线索{" "}
+          {latest.leadsCreated} 条、重复 {latest.duplicates} 条。
+          {latest.message ? ` ${latest.message}` : ""}
+        </p>
+      ) : (
+        <p className="form-hint">还没有读过。开启后运营循环每天读一次。</p>
+      )}
+      <div className="llm-actions">
+        <button
+          className="primary-button"
+          type="button"
+          disabled={busy || !enabled}
+          onClick={() => void collect()}
+        >
+          {busy ? "读取中…" : "立即读一次"}
+        </button>
+        {error ? <p className="form-error">{error}</p> : null}
+        {message ? <p className="form-hint">{message}</p> : null}
+      </div>
+    </section>
   );
 }
 

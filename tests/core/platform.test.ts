@@ -93,6 +93,7 @@ describe("平台壳", () => {
       "media.plan",
       "media.publish",
       "media.leads",
+      "media.comments",
     ]);
 
     const tools = collectModuleTools(listModules());

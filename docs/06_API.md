@@ -2214,13 +2214,16 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 | POST | `/api/admin/media/metrics` | `settings:write` | 记一条 `{ copyId, collectedAt?, views?, likes?, comments?, shares?, followersDelta? }`；同文案同时间幂等更新 |
 | GET | `/api/admin/media/leads` | `system:read` | 线索列表；`?status=pending\|converted\|ignored\|all` |
 | POST | `/api/admin/media/leads` | `settings:write` | 收一条线索 `{ channel, questionText }`。只留题目文字；同一句话重复 409 |
+| POST | `/api/admin/media/leads/import` | `settings:write` | 粘贴 / 批量导入 `{ channel, text, sourceUrl?, collectedAt?, convert? }`。`text` 一行一条，最多 100 行；去身份、重复行计数；`convert: true` 时逐条转成待审核需求主题并跑一次自动审核 |
 | POST | `/api/admin/media/leads/{id}` | `settings:write` | `{ action: "convert"\|"ignore"\|"get" }`。convert 建需求主题并跑一次自动审核 |
+| GET | `/api/admin/media/comments` | `system:read` | 只读评论采集历史：`{ enabled, runs, latest }`；只含状态与计数，不含评论原文 |
+| POST | `/api/admin/media/comments/collect` | `settings:write` | 立即跑一轮 `{ force? }`。开关没开、桥接 / 登录不可用只返回 200 + `skipped`；桥接失败返回 200 + `failed`，不报 500 |
 | GET | `/api/admin/media/collections` | `system:read` | 合集 / 系列列表 |
 | POST | `/api/admin/media/collections` | `settings:write` | 登记合集 `{ platform, name, description?, platformCollectionId? }`；同名 409 |
 | GET | `/api/admin/media/collections/{id}` | `system:read` | 单个合集 |
 | PATCH | `/api/admin/media/collections/{id}` | `settings:write` | 改名字、简介或平台合集 ID |
-| GET | `/api/admin/media/settings` | `system:read` | 发布模式与每日上限 |
-| PATCH | `/api/admin/media/settings` | `settings:write` | `{ publishMode: "manual"\|"auto", dailyLimit }`；上限 1–20 |
+| GET | `/api/admin/media/settings` | `system:read` | 发布模式、每日上限与只读评论开关 |
+| PATCH | `/api/admin/media/settings` | `settings:write` | `{ publishMode: "manual"\|"auto", dailyLimit, commentsEnabled? }`；上限 1–20 |
 | GET | `/api/admin/demand-topics/auto-review` | `system:read` | 需求自动审核设置（ADR-069） |
 | PATCH | `/api/admin/demand-topics/auto-review` | `settings:write` | `{ enabled, channels, keywords, dailyLimit }`；审计 `demand.auto_review.settings` |
 | POST | `/api/admin/demand-topics/{id}/revoke` | `settings:write` | 撤回自动通过，退回待审核；只接受备注以「自动通过」开头的条目 |
@@ -2232,10 +2235,12 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 - **发布执行**：小红书走 ego lite 的 `media-publish` TaskSpace（一次 `npm run media:login` 登录后复用）；公众号有 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时走官方 `draft/add` + `freepublish/submit`，没配就在已登录的 `mp.weixin.qq.com` 编辑器里填好标题 / 正文 / 封面，停在「发表」前并返回 `manual`，不点发表、不写假 URL。抖音、视频号只在注册表里标 `planned`，当前不发布。
 - **每日上限**：自动模式按「每个平台当天已发布条数」计算，到达上限就跳过并说明原因，不连发。
 - **自动审核**：只对白名单渠道、命中关键词（没设关键词则不限）、去重后未重复、且没超每日上限的待审核题目生效。通过备注写「自动通过：命中规则」，审计动作 `demand.topic.auto_review`，任何一条可撤回。生成内容仍带「生成内容」标记，**不自动打分、不自动写进内库**。
-- **线索**：只记渠道与题目文字，不记评论者名字、账号、头像；转成需求后仍走同一套审核，不直接进知识库。
+- **线索**：只记渠道与题目文字，不记评论者名字、账号、头像；转成需求后仍走同一套审核，不直接进知识库。粘贴导入每次最多 100 行，重复行只计数；单行太长或只有账号时返回行号与原因，不打回整批。
+- **只读评论（ADR-074）**：`commentsEnabled` 默认关闭。打开后运营循环每天最多跑一次；只把当前账号已发布且有公开链接的小红书作品交给本机桥接，每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒，失败退避 30 分钟。桥接 / 登录不可用记 `skipped`，桥接失败记 `failed`；两者都返回 200 与可读原因，不报 500，不伪造成功。采集记录只存计数与原因，不存评论原文或评论者身份。
 - **数据与收入分开**：阅读、点赞、评论、涨粉只进 `media_metrics` 与「今日运营」，不写收入看板；收入看板口径不变。
 
 2026-12-06：新增 12 个 `route.ts`、19 条方法（ADR-068 / ADR-069）；随后新增轮播图与合集，补 2 个 `route.ts`、4 条方法。仓库当前 108 条能力、85 个 JSON 文件、87 个 `route.ts`。
+2026-12-07：新增评论导入与只读采集 3 个 `route.ts`、3 条方法（ADR-074）。
 
 ---
 

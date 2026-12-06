@@ -1006,11 +1006,14 @@ export const mediaSettings = sqliteTable(
     ownerSub: text("owner_sub").primaryKey(),
     publishMode: text("publish_mode").notNull().default("manual"),
     dailyLimit: integer("daily_limit").notNull().default(3),
+    /** 1 = 允许运营循环只读读取自己作品下的评论；默认关闭（ADR-074）。 */
+    commentsEnabled: integer("comments_enabled").notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     check("media_settings_mode_check", sql`publish_mode in ('manual', 'auto')`),
     check("media_settings_limit_check", sql`daily_limit between 1 and 20`),
+    check("media_settings_comments_check", sql`comments_enabled in (0, 1)`),
   ],
 );
 
@@ -1225,3 +1228,49 @@ export const mediaLeads = sqliteTable(
 
 export type MediaLeadRow = typeof mediaLeads.$inferSelect;
 export type NewMediaLeadRow = typeof mediaLeads.$inferInsert;
+
+/**
+ * 只读评论采集的一轮记录（ADR-074）。
+ *
+ * 平台只记「这一轮读了几条作品、拿到几条评论、进了几条线索、为什么跳过」，
+ * 不存评论原文、评论者身份、Cookie 或桥接返回的原始响应。
+ * 桥接 / 登录不可用时状态写 skipped，失败写 failed，都不抛 500。
+ */
+export const mediaCommentSyncs = sqliteTable(
+  "media_comment_syncs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    status: text("status").notNull(),
+    worksScanned: integer("works_scanned").notNull().default(0),
+    commentsFound: integer("comments_found").notNull().default(0),
+    leadsCreated: integer("leads_created").notNull().default(0),
+    duplicates: integer("duplicates").notNull().default(0),
+    message: text("message"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check(
+      "media_comment_syncs_platform_check",
+      sql`platform in ('xiaohongshu', 'wechat_mp', 'douyin', 'wechat_channels')`,
+    ),
+    check(
+      "media_comment_syncs_status_check",
+      sql`status in ('ok', 'skipped', 'failed')`,
+    ),
+    check(
+      "media_comment_syncs_counts_check",
+      sql`works_scanned >= 0 AND comments_found >= 0 AND leads_created >= 0 AND duplicates >= 0`,
+    ),
+    check(
+      "media_comment_syncs_message_check",
+      sql`message IS NULL OR length(message) <= 300`,
+    ),
+    index("media_comment_syncs_owner_started_idx").on(table.ownerSub, table.startedAt),
+  ],
+);
+
+export type MediaCommentSyncRow = typeof mediaCommentSyncs.$inferSelect;
+export type NewMediaCommentSyncRow = typeof mediaCommentSyncs.$inferInsert;

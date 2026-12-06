@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import {
+  MediaCommentSyncPanel,
   MediaCopyActions,
   MediaEpisodeActions,
   MediaEpisodeForm,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/media";
 import {
   defaultOpsStatusFile,
+  latestCommentSync,
   listCollections,
   listEpisodeSources,
   listMetricsWindow,
@@ -63,6 +65,7 @@ export default async function MediaPage() {
   const ops = readOpsStatus(defaultOpsStatusFile());
   const today = overview.today.date;
   const reminder = metricReminder(db, session.sub, today);
+  const commentSync = latestCommentSync(db, session.sub);
   const metricsWindow = listMetricsWindow(db, session.sub, { today, days: 7 });
   const metricTotals = metricsWindow.reduce(
     (total, row) => ({
@@ -168,6 +171,10 @@ export default async function MediaPage() {
       {canWrite ? (
         <>
           <MediaSettingsForm settings={overview.settings} autoReview={overview.autoReview} />
+          <MediaCommentSyncPanel
+            enabled={overview.settings.commentsEnabled}
+            latest={commentSync}
+          />
           <MediaEpisodeForm
             packs={sources.packs}
             assets={sources.assets}

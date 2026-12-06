@@ -1,15 +1,19 @@
 /**
- * 自媒体发布桥接（ADR-068）。
+ * 自媒体发布桥接（ADR-068 / ADR-074）。
  *
- * 跑在本机 127.0.0.1，只接受带 token 的发布工单：
+ * 跑在本机 127.0.0.1，只接受带 token 的工单：
  * - 小红书：调用 ego lite（ego-browser）在独立 Space 里像人一样填写，必要时点发布；
  * - 公众号：有 appid/secret 时走官方草稿 + 发布接口，没有就退回 ego lite 填写；
- * - 抖音 / 视频号：视频后置，先返回未接入。
+ * - 抖音 / 视频号：视频后置，先返回未接入；
+ * - 只读评论：用同一个 Space 打开使用者自己已发布的小红书作品，读取可见评论文字。
+ *   不回复、不点赞、不关注、不发私信，只滚动和读取。
  *
  * 边界：
  * - 不存平台密码，不使用 Cookie 文件；登录态留在 ego lite 自己的 Space/配置里；
  * - 只在 127.0.0.1 监听；平台侧只发工单，不认识平台页面；
  * - 桥接没起时平台自动退回「等你点发布」，不会伪造成功。
+ * - 评论读取只接受 xiaohongshu.com 的笔记链接，每次最多 5 条作品、50 条评论，
+ *   作品之间至少间隔 2.5 秒；登录态失效时返回 skipped，不当作成功。
  *
  * 跑法：
  *   node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts
@@ -59,6 +63,22 @@ interface PublishResult {
   message?: string;
 }
 
+/** 只读评论采集工单：只带自己已发布作品的公开链接，不带账号或 Cookie。 */
+interface CommentCollectJob {
+  platform: "xiaohongshu";
+  works: { id: string; url: string }[];
+  maxComments: number;
+  minGapMs: number;
+}
+
+interface CommentCollectResult {
+  ok: boolean;
+  skipped?: boolean;
+  comments?: { text: string; work?: string | null }[];
+  worksScanned?: number;
+  message?: string;
+}
+
 function log(...args: unknown[]): void {
   console.log(new Date().toISOString(), ...args);
 }
@@ -102,24 +122,32 @@ function egoRun(scriptPath: string): Promise<{ code: number; stdout: string; std
   });
 }
 
-function parseEgoResult(stdout: string, stderr = ""): PublishResult | null {
+function parseEgoPayload<T>(stdout: string, stderr = ""): T | null {
   const lines = `${stdout}\n${stderr}`
     .split(/\r?\n/)
     .filter((line) => line.startsWith("MEDIA_RESULT:"))
     .map((line) => line.slice("MEDIA_RESULT:".length));
   if (lines.length === 0) return null;
   try {
-    return JSON.parse(lines[lines.length - 1]) as PublishResult;
+    return JSON.parse(lines[lines.length - 1]) as T;
   } catch {
     return null;
   }
 }
 
-function writeJobScript(job: PublishJob, script: string): string {
+function parseEgoResult(stdout: string, stderr = ""): PublishResult | null {
+  return parseEgoPayload<PublishResult>(stdout, stderr);
+}
+
+function writeNamedScript(name: string, script: string): string {
   mkdirSync(JOB_DIR, { recursive: true });
-  const path = join(JOB_DIR, `${job.jobId.replace(/[^A-Za-z0-9_-]/g, "_")}.mjs`);
+  const path = join(JOB_DIR, `${name.replace(/[^A-Za-z0-9_-]/g, "_")}.mjs`);
   writeFileSync(path, script, "utf8");
   return path;
+}
+
+function writeJobScript(job: PublishJob, script: string): string {
+  return writeNamedScript(job.jobId, script);
 }
 
 const XHS_SCRIPT = (job: PublishJob) => `
@@ -558,6 +586,147 @@ async function publishWechatMpApi(job: PublishJob): Promise<PublishResult> {
   };
 }
 
+/* ---------------- 只读评论采集（P0-4 / ADR-074） ---------------- */
+
+/** 只接受小红书公开笔记链接；别的一律拒绝，避免把桥接当通用浏览器。 */
+function readXhsNoteUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  const host = url.hostname.toLowerCase();
+  if (host !== "www.xiaohongshu.com" && host !== "xiaohongshu.com") return null;
+  if (!/^\/(explore|discovery\/item)\/[A-Za-z0-9]+/.test(url.pathname)) return null;
+  url.hash = "";
+  return url.toString();
+}
+
+const XHS_COMMENT_SCRIPT = (
+  works: { id: string; url: string }[],
+  maxComments: number,
+  minGapMs: number,
+) => `
+const works = ${JSON.stringify(works)};
+const maxComments = ${maxComments};
+const minGapMs = ${minGapMs};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+  const spaces = await listTaskSpaces();
+  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
+  if (!entry) {
+    task = await taskSpace(${JSON.stringify(SPACE)});
+  } else if (entry.ownership === "agent") {
+    task = await taskSpace(entry.id);
+  } else if (entry.ownership === "agentDelegatedToUser") {
+    task = await takeOverTaskSpace(entry.id);
+  } else {
+    emit({ ok: false, skipped: true, message: "发布空间在你手里，先处理完再读评论。" });
+    process.exit(0);
+  }
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  const comments = [];
+  const seen = new Set();
+  let worksScanned = 0;
+  let failedWorks = 0;
+  let loginRequired = false;
+
+  for (let i = 0; i < works.length && comments.length < maxComments; i += 1) {
+    const work = works[i];
+    try {
+      await page.goto(work.url, { timeout: 60000 });
+      await page.waitForLoadState("load").catch(() => {});
+      const current = await page.url();
+      if (/\\/login|passport|website-login/i.test(current)) {
+        loginRequired = true;
+        break;
+      }
+      const loginModal = await page.evaluate(() =>
+        Boolean(document.querySelector(
+          '.login-modal, [class*="login-modal"], [class*="login-container"], [class*="loginDialog"]',
+        )),
+      );
+      if (loginModal) {
+        loginRequired = true;
+        break;
+      }
+      // 只滚动加载，不点任何按钮；不点赞、不回复、不关注。
+      for (let round = 0; round < 3; round += 1) {
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        await page.waitForTimeout(800);
+      }
+      const texts = await page.evaluate(() => {
+        const selectors = [
+          ".comment-item .content",
+          ".comment-item .note-text",
+          "[class*='comment-item'] [class*='content']",
+          "xhs-comment .content",
+          "[class*='comment'] [class*='content']",
+        ];
+        const nodes = new Set();
+        for (const selector of selectors) {
+          for (const el of document.querySelectorAll(selector)) nodes.add(el);
+        }
+        return [...nodes]
+          .map((el) => (el.innerText || el.textContent || "").trim())
+          .filter((text) => text.length >= 2 && text.length <= 200);
+      });
+      worksScanned += 1;
+      for (const text of texts) {
+        if (comments.length >= maxComments) break;
+        if (seen.has(text)) continue;
+        seen.add(text);
+        comments.push({ text, work: work.id });
+      }
+    } catch {
+      failedWorks += 1;
+    }
+    if (i < works.length - 1 && comments.length < maxComments) {
+      await page.waitForTimeout(minGapMs);
+    }
+  }
+
+  await task.finish({ keep: true });
+  if (loginRequired) {
+    emit({ ok: false, skipped: true, message: "小红书登录态失效了，先运行 npm run media:login 扫码，再读评论。" });
+  } else if (worksScanned === 0) {
+    emit({ ok: false, message: "这几条作品都没能打开，先检查链接或平台改版。" });
+  } else {
+    emit({
+      ok: true,
+      comments,
+      worksScanned,
+      message: failedWorks > 0 ? "有 " + failedWorks + " 条作品没打开，已跳过。" : undefined,
+    });
+  }
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, message: "读取评论失败：" + String(error).slice(0, 240) });
+  process.exit(0);
+}
+`;
+
+async function collectXiaohongshuComments(job: CommentCollectJob): Promise<CommentCollectResult> {
+  const scriptPath = writeNamedScript(
+    `comments-${Date.now()}`,
+    XHS_COMMENT_SCRIPT(job.works, job.maxComments, job.minGapMs),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<CommentCollectResult>(result.stdout, result.stderr);
+  if (parsed) return parsed;
+  return {
+    ok: false,
+    message:
+      `ego lite 没有返回评论结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
 /* ---------------- HTTP ---------------- */
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -601,6 +770,9 @@ async function main(): Promise<void> {
           jobDir: JOB_DIR,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
+          commentsReadOnly: true,
+          commentsMaxWorks: 5,
+          commentsMaxComments: 50,
         },
         null,
         2,
@@ -652,6 +824,7 @@ await task.handOff();
           space: SPACE,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
+          commentsReadOnly: true,
         });
       }
 
@@ -676,6 +849,54 @@ await task.handOff();
         const result = await handlePublish(job);
         log("工单结果", job.jobId, result.ok, result.message ?? "");
         return sendJson(res, result.ok || result.manual ? 200 : 502, result);
+      }
+
+      if (req.method === "POST" && req.url === "/comments/collect") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as Partial<CommentCollectJob>;
+        if (body.platform !== "xiaohongshu") {
+          return sendJson(res, 400, { ok: false, message: "评论读取目前只支持小红书" });
+        }
+        const incoming = Array.isArray(body.works) ? body.works : [];
+        if (incoming.length === 0 || incoming.length > 5) {
+          return sendJson(res, 400, { ok: false, message: "一次只能读 1 到 5 条作品" });
+        }
+        const works: { id: string; url: string }[] = [];
+        let invalid = 0;
+        for (const item of incoming) {
+          if (!item || typeof item.id !== "string") {
+            invalid += 1;
+            continue;
+          }
+          const url = readXhsNoteUrl(item.url);
+          if (!url) {
+            invalid += 1;
+            continue;
+          }
+          works.push({ id: item.id.slice(0, 80), url });
+        }
+        if (works.length === 0) {
+          return sendJson(res, 200, {
+            ok: false,
+            skipped: true,
+            message: "没有可读的小红书公开笔记链接，先手动粘贴",
+          });
+        }
+        const maxComments = Number.isInteger(body.maxComments)
+          ? Math.min(50, Math.max(1, Number(body.maxComments)))
+          : 50;
+        const minGapMs = Number.isInteger(body.minGapMs)
+          ? Math.min(10_000, Math.max(1_000, Number(body.minGapMs)))
+          : 2500;
+        log("收到评论采集", works.length, "条作品", invalid > 0 ? `跳过 ${invalid} 条` : "");
+        const result = await collectXiaohongshuComments({
+          platform: "xiaohongshu",
+          works,
+          maxComments,
+          minGapMs,
+        });
+        log("评论采集结果", result.ok, result.skipped ?? false, result.comments?.length ?? 0);
+        return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
       }
 
       sendJson(res, 404, { ok: false, message: "没有这个接口" });

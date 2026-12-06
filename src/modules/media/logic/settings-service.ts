@@ -22,6 +22,8 @@ export interface MediaSettingsView {
   ownerSub: string;
   publishMode: MediaPublishMode;
   dailyLimit: number;
+  /** 是否允许只读读取自己作品下的评论；默认关闭（ADR-074）。 */
+  commentsEnabled: boolean;
   updatedAt: string | null;
 }
 
@@ -34,6 +36,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
       ownerSub,
       publishMode: "manual",
       dailyLimit: DEFAULT_LIMIT,
+      commentsEnabled: false,
       updatedAt: null,
     };
   }
@@ -41,6 +44,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
     ownerSub: row.ownerSub,
     publishMode: row.publishMode as MediaPublishMode,
     dailyLimit: row.dailyLimit,
+    commentsEnabled: row.commentsEnabled === 1,
     updatedAt: row.updatedAt,
   };
 }
@@ -61,16 +65,29 @@ export function saveMediaSettings(
     body.dailyLimit === undefined
       ? current.dailyLimit
       : readPositiveInt(body.dailyLimit, "dailyLimit", 20);
+  const commentsEnabled =
+    body.commentsEnabled === undefined ? current.commentsEnabled : Boolean(body.commentsEnabled);
 
   const nowIso = now.toISOString();
   db.transaction((tx) => {
     const database = tx as unknown as AppDatabase;
     database
       .insert(mediaSettings)
-      .values({ ownerSub: actor.sub, publishMode, dailyLimit, updatedAt: nowIso })
+      .values({
+        ownerSub: actor.sub,
+        publishMode,
+        dailyLimit,
+        commentsEnabled: commentsEnabled ? 1 : 0,
+        updatedAt: nowIso,
+      })
       .onConflictDoUpdate({
         target: mediaSettings.ownerSub,
-        set: { publishMode, dailyLimit, updatedAt: nowIso },
+        set: {
+          publishMode,
+          dailyLimit,
+          commentsEnabled: commentsEnabled ? 1 : 0,
+          updatedAt: nowIso,
+        },
       })
       .run();
 
@@ -79,7 +96,7 @@ export function saveMediaSettings(
       action: "media.settings.update",
       targetType: "media_settings",
       targetId: actor.sub,
-      detail: { publishMode, dailyLimit },
+      detail: { publishMode, dailyLimit, commentsEnabled },
       createdAt: nowIso,
     });
   });

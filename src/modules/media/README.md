@@ -7,8 +7,9 @@
 - `logic/publish-service.ts`：manual / auto 发布；auto 交给本机桥接，按每日上限限流，失败只记 failed。
 - `logic/settings-service.ts`：发布模式与每日上限。
 - `logic/metrics-service.ts`：阅读、点赞、评论、分享、涨粉；今日运营合计。
-- `logic/lead-service.ts`：线索只留题目文字，转成需求主题再走审核。
+- `logic/lead-service.ts`：线索只留题目文字，支持单条 / 批量粘贴导入，转成需求主题再走审核。
+- `logic/comment-service.ts`：只读评论采集。默认关闭；只读自己已发布的小红书作品，限速分批、失败退避；不可用记 skipped，不报 500。每轮记录写 `media_comment_syncs`，不存评论原文。
 - `logic/loop.ts`：一轮自媒体 tick（需求自动审核 + 到期发布）。
 - `logic/ops-status.ts`：只读本机循环心跳（`data/ops/status.json`），页面显示桥接在线 / 离线。
 - 入口：`/admin/media`，在「系统」目录里；工作台另有一张只读「今日运营」卡。
-- 约定见 `policy.md`，决策见 ADR-068 / ADR-069，桥接见 `scripts/media-bridge.mts`。
+- 约定见 `policy.md`，决策见 ADR-068 / ADR-069 / ADR-074，桥接见 `scripts/media-bridge.mts`。

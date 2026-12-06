@@ -100,24 +100,27 @@ npm run check:contrast
 
 质量门失败时：不要为了变绿去改 `src/`。把命令、退出码、失败摘要写入当次阶段记录，并判断是不是改动引入的。
 
-## H. 自媒体运营（ADR-068 / ADR-069，2026-12-06）
+## H. 自媒体运营（ADR-068 / ADR-069 / ADR-074，2026-12-06 / 2026-12-07）
 
 代码级已验证：
 
 - [x] `npm run typecheck` 退出码 0。
-- [x] Vitest 全量通过（含 `media-episode`、`media-lead`、`media-publish`）。
+- [x] Vitest 全量通过（含 `media-episode`、`media-lead`、`media-publish`、`media-comments`）。
 - [x] `npm run build` 成功（Next 16.4.3 安全告警会让首次 build 停下，重试同一命令通过；升级在工作树 `D:/projects/pakp-security-upgrade`）。
 - [x] 迁移 `0025_media_operations` 已应用到 `data/app.db`，迁移前备份存在。
 - [x] `npm run media:check` 返回 `ok: true`；桥接启动后 `/health` 返回 200。
 - [x] 迁移 `0026_media_copy_images` 已应用：`media_copies.images`、`collection_id`、`media_collections`。
 - [x] 真实发出一条小红书图文（2026-12-06 18:18，7 图，合集「简历与求职」），链接 `https://www.xiaohongshu.com/explore/6b153693000000001b028a05`。
 - [x] 桥接与运营循环可由 `scripts/autostart.ps1` 拉起；`data/ops/status.json` 含 `bridge`、`tick_count`、`loop_started_at`，工作台与 `/admin/media` 的心跳行可见（2026-12-06 22:50）。
+- [x] 迁移 `0027_media_comment_inbox` 已在内存库 / 迁移测试应用：`media_settings.comments_enabled`、`media_comment_syncs`。真实 `data/app.db` 会在下次启动时自动迁移并备份（本次未启动应用）。
+- [x] 粘贴导入、去身份、去重、转待审核需求、桥接缺失记 `skipped`、失败退避均有 `tests/modules/media-comments.test.ts` 覆盖；`npm run media:check` 返回 `commentsReadOnly: true`。
 
 仍需本人一次性操作：
 
 - [x] `npm run media:login`，在 `media-publish` Space 登录小红书创作页与公众号后台（两个账号均已登录）。
 - [ ] 公众号如需官方 API，填 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 并配 IP 白名单。
 - [ ] 公众号真实发一条草稿，确认发布接口与 IP 白名单。未完成前不要把公众号自动发布当已验证。
+- [ ] 只读读取自己作品评论：在 `/admin/media` 打开「只读读取作品评论」后点一次「立即读一次」，确认真实登录态下能读到评论、且只进线索箱。未完成前不要把真实评论读取当已验证。
 
 ## 阶段记录
 
