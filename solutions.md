@@ -115,7 +115,7 @@
 - **封面选择链路**：图片库 → 选缩略图（`.weui-desktop-img-picker__item`，选中后类名带 `selected`）→「下一步」→「编辑封面」弹窗点「确认」→ 等 `.js_cover_preview_new` 宽度 > 50 才算完成。上传新图用图片库里的最后一个 `input[type=file]`（`>> nth=-1`），传完等同名 `.weui-desktop-img-picker__img-title` 出现再选第一张。
 - **图片列表不是一个元素。** `waitForSelector("css=.weui-desktop-img-picker__item", { state: "visible" })` 会因为匹配到 24 个而报 `ElementResolutionError`；改用 `waitForFunction(() => document.querySelectorAll(...).length > 0)`。
 - **不要自动点「发表」。** 个人订阅号没有发布 API，本阶段只填到按钮前并返回 `manual`。发表后由人在 `/admin/media` 点「登记已发布」填 URL；`externalUrl: null` 是正常状态，不是失败。
-- **手交控制后空间会变成 `agentDelegatedToUser`。** 下一次发布要先 `takeOverTaskSpace(spaceId)` 才能继续；如果上一次的编辑页还写着标题或正文，直接拒绝覆盖并再 `handOff()`，避免冲掉未发表的草稿。
+- **手交控制后空间会变成 `agentDelegatedToUser`。** 下一次发布要先 `takeOverTaskSpace(spaceId)` 才能继续；如果上一次的编辑页还写着标题或正文，直接拒绝覆盖并再 `handOff()`，避免冲掉未发表的草稿。公众号页面填写、小红书发布和 `media:login` 都要走同一套空间解析，否则公众号填过一次后小红书 / 登录会直接报「无法恢复空间」。
 - **Markdown 任务列表**：`- [ ]` 直接转 HTML 会把方括号原样带进公众号正文；`markdownToHtml` 现在把未勾选 / 已勾选渲染成 `□` / `☑`。
 
 ## 测试里「今天已发布」会串（2026-12-06）

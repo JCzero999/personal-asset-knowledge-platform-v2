@@ -5,6 +5,7 @@
 - 本阶段不替使用者点发表；平台文案记 `manual`，真链接由人在 `/admin/media` 点「登记已发布」回填。见 ADR-070。
 - 修正 `parseEgoResult` 只读 stdout 的问题：ego-browser 的 `console.log` 实际写到 stderr，导致桥接把已成功的小红书 / 公众号结果当成「没有返回结果」。现在合并 stdout 与 stderr 再解析。
 - 公众号正文把 Markdown 任务列表 `- [ ]` 渲染成 `□`，不再把原始记号带进文章。
+- 公众号页面填完后空间会变成 `agentDelegatedToUser`；小红书发布与 `media:login` 同步补上空间取回逻辑，避免公众号填过一次后小红书 / 登录命令失效。存在未处理的公众号编辑页时，小红书发布只返回 `manual`，不覆盖。
 - 真实一期已跑通：公众号文案「应届生转行简历初筛通过法」标题、877 字正文、封面 `resume-cover-v2.png` 均已填好，平台状态 `manual`；真实发表与 URL 回填待使用者完成（`docs/22_TODO.md` U1）。本轮未改评分、首页入口、收入口径；typecheck、lint、全量测试与 build 结果见交接报告。
 
 ## 2026-12-06（待办清单与交接文档）

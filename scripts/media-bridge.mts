@@ -128,8 +128,41 @@ const job = ${JSON.stringify({
 })};
 job.images = images.length > 0 ? images : job.coverPath ? [job.coverPath] : [];
 
-const task = await taskSpace(${JSON.stringify(SPACE)});
-const page = task.page("p1");
+const spaces = await listTaskSpaces();
+const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
+let task;
+if (!entry) {
+  task = await taskSpace(${JSON.stringify(SPACE)});
+} else if (entry.ownership === "agent") {
+  task = await taskSpace(entry.id);
+} else if (entry.ownership === "agentDelegatedToUser") {
+  task = await takeOverTaskSpace(entry.id);
+} else {
+  console.log("MEDIA_RESULT:" + JSON.stringify({ ok: false, manual: true, message: "发布空间在你手里，先处理完再发小红书。" }));
+  process.exit(0);
+}
+
+if (entry && entry.ownership === "agentDelegatedToUser") {
+  const tabs = await task.tabs();
+  for (const tab of tabs) {
+    if (!(tab.url || "").includes("appmsg_edit")) continue;
+    const pending = tab.label ? task.page(tab.label) : await task.adopt(tab.page);
+    const busy = await pending.evaluate(() => {
+      const editors = [...document.querySelectorAll("div.ProseMirror")];
+      if (editors.length < 2) return false;
+      const title = (editors[0].innerText || "").trim();
+      const body = (editors[1].innerText || "").trim();
+      return title.length > 0 || body.length > 20;
+    }).catch(() => false);
+    if (busy) {
+      await task.handOff();
+      console.log("MEDIA_RESULT:" + JSON.stringify({ ok: false, manual: true, message: "公众号有一篇填好还没发，先处理完再发小红书。" }));
+      process.exit(0);
+    }
+  }
+}
+
+const page = (await task.pages())[0] ?? (await task.newPage());
 await page.goto("https://creator.xiaohongshu.com/publish/publish?source=official", {
   timeout: 60000,
 });
@@ -623,8 +656,16 @@ async function main(): Promise<void> {
 
   if (arg === "--login") {
     const script = `
-const task = await taskSpace(${JSON.stringify(SPACE)});
-const xhs = task.page("p1");
+const spaces = await listTaskSpaces();
+const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
+const task = !entry
+  ? await taskSpace(${JSON.stringify(SPACE)})
+  : entry.ownership === "agent"
+    ? await taskSpace(entry.id)
+    : entry.ownership === "agentDelegatedToUser"
+      ? await takeOverTaskSpace(entry.id)
+      : await claimTaskSpace(entry.id);
+const xhs = (await task.pages())[0] ?? (await task.newPage());
 await xhs.goto("https://creator.xiaohongshu.com/publish/publish?source=official", { timeout: 60000 }).catch(() => {});
 console.log("已打开小红书创作中心，请扫码/登录。");
 const mp = await task.newPage();
