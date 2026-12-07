@@ -2261,21 +2261,23 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 
 | 方法 | 路径 | 权限 | 作用 |
 |------|------|------|------|
-| GET | `/api/admin/radar?status=pending\|all` | `system:read` | `{ settings, counts, candidates, runs, lastRun, collectTrigger }`；默认待审核 |
-| PATCH | `/api/admin/radar` | `settings:write` | `{ enabled, sources? }`；`sources` 里只更新显式给出的平台；审计 `radar.settings.update` |
-| POST | `/api/admin/radar/collect` | `settings:write` | 马上抓一轮。不看每日窗口，但仍受总开关、每源开关、30 秒间隔与每天每源 3 轮上限约束；桥接 / 登录不可用返回 200 + `skipped` |
+| GET | `/api/admin/radar?status=pending\|all` | `system:read` | `{ settings, counts, candidates, runs, lastRun, collectTrigger }`；默认待审核；`settings.keywords` 是当前领域词 |
+| PATCH | `/api/admin/radar` | `settings:write` | `{ enabled, sources?, keywords? }`；`sources` 里只更新显式给出的平台；`keywords` 接受数组或逗号 / 空格分隔字符串，空数组表示退回 feed；审计 `radar.settings.update` |
+| POST | `/api/admin/radar/collect` | `settings:write` | 马上抓一轮。不看每日窗口，但仍受总开关、每源开关、30 秒间隔与每天每源 3 轮上限约束；有关键词时每个来源每轮只搜 1 个词；桥接 / 登录不可用返回 200 + `skipped` |
 | POST | `/api/admin/radar/candidates/{id}` | `settings:write` | `{ action: "approve" \| "dismiss" }`。approve 生成一条 `pending` 需求主题并把候选标成 `promoted`；重复 approve 幂等 |
 
 几条边界：
 
-- **来源**：小红书公开发现页、抖音公开热点页、B站公开热门页尝试采集；公众号、视频号没有公开的列表 / 热点 / 搜索页，固定 `skipped` 并写原因，不读登录后台。
-- **限速**：每源每轮 1 次列表页；同源两轮间隔 ≥30 秒；每源每天 ≤3 轮；运营循环每天固定窗口（默认 `04:40` 后，`RADAR_COLLECT_HOUR` 可改小时）触发一轮。
+- **来源**：有关键词时，小红书走公开搜索页、B站走搜索结果页、抖音走公开搜索入口（登录态不可用时 `skipped`）；关键词为空时退回各自的公开发现页 / 热点页。公众号、视频号没有公开的列表 / 热点 / 搜索页，固定 `skipped` 并写原因，不读登录后台。
+- **关键词（ADR-086）**：`radar_settings.keywords` 默认 `简历 / 求职 / 转行 / 面试 / 应届`；每源每轮只取 1 个词，成功读到一页后轮换；搜索候选的 `signals` 带 `信号源=搜索:<词>`。清空关键词回到 feed。
+- **限速**：每源每轮 1 次列表 / 搜索页；同源两轮间隔 ≥30 秒；每源每天 ≤3 轮；运营循环每天固定窗口（默认 `04:40` 后，`RADAR_COLLECT_HOUR` 可改小时）触发一轮。`skipped` 不消耗每日额度。
 - **开关**：总开关与每源开关默认开启；关闭后不抓、不写候选，「立即采集」也只返回 `skipped`。
 - **候选对象**：`id`、`platform`、`title`、`url`、`signals`（JSON，点赞 / 阅读 / 热度 / 排名等）、`summary`（≤120 字）、`firstSeenAt`、`status`、`promotedTopicId`。不包含正文、图片、作者或账号。
 - **通过之后**：写 `demand_topics`，`status=pending`，渠道按平台记 `xiaohongshu` / `wechat_mp` / `douyin` / `bilibili` / `wechat_channels`，`source_topic_id = radar:<候选 id>`；不自动 `approved`、不送自动审核白名单、不自动装配。
 - **去重**：标题按 NFKC、小写、去空白与标点生成指纹；`(owner_sub, fingerprint)` 唯一，重复只计 `duplicates`。
 
 2026-12-07：新增选题雷达 3 个 `route.ts`、4 条方法（ADR-083）。
+2026-12-08：选题雷达支持领域关键词搜索；`PATCH /api/admin/radar` 增加 `keywords`，`settings.keywords` 返回当前词；不新增 HTTP 路径（ADR-086）。
 
 ---
 

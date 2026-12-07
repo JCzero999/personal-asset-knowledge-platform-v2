@@ -1,4 +1,16 @@
-## 2026-12-07（桥接接管空闲空间 + 跳过不耗额度，自闭环关键修复）
+## 2026-12-08（选题雷达 v1.1：按领域关键词搜索，每源每轮一个词）
+
+- 新增 ADR-086：雷达从「只读首页 feed」扩展为按领域关键词搜索，优先抓简历 / 求职 / 转行 / 面试 / 应届相关选题；其余边界不变——只读公开页、限速、可一键关、不搬正文、不存身份。
+- 新增迁移 `0033_radar_keywords.sql`：`radar_settings` 增加 `keywords`（JSON 数组，默认五个领域词），只加列、不重建表；已有行保留并拿到默认词。轮换索引存通用 `settings` 表的 `radar:keyword_index:<platform>`，不新增表。
+- `src/modules/radar/logic/adapters.ts`：每个来源增加 `search` 配置（URL 模板 + 选择器 + 条数上限）。小红书 `search_result?keyword=`、B站 `search.bilibili.com/all?keyword=`、抖音 `douyin.com/search/<kw>`；公众号 / 视频号仍无公开搜索入口。关键词留空时退回 v1 的 feed。
+- `src/modules/radar/logic/keywords.ts`：关键词解析（数组或逗号 / 空格分隔、去重、限长、最多 20 个）、默认值、按 `index % 长度` 取值、成功读到一页后索引 +1。`settings.ts` / `collect.ts` 接入；`skipped` 不前进关键词，登录恢复后从同一个词继续。
+- 搜索候选在 `signals` 写 `信号源=搜索:<词>`；指纹仍只按标题，跨关键词重复标题只计 `duplicates`。限速不变：每源每轮 1 页、同源 ≥30 秒、每天每源 ≤3 轮；`skipped` 轮不消耗额度（ADR-085 不回退）。
+- 桥接 `scripts/media-bridge.mts` 的 `POST /radar/collect` 接受可选 `keyword`，按 `resolveRadarTarget` 构造搜索 URL；只改入口与选择器，不点翻页、不进正文。`--check` / `/health` 的 `radarSources` 增加 `search` 标记。
+- 审核区 `/admin/demand-topics` 增加关键词编辑（逗号 / 空格分隔，留空回退 feed）与当前关键词展示；不新增首页入口、不改审核与装配链路。
+- 测试：`tests/modules/radar.test.ts` 新增 6 条（关键词默认值与解析、轮换顺序、四源搜索 URL、空词回退 feed、命中词信号与指纹去重、搜索 skipped 不前进且不耗额度）；`tests/server/radar-migration.test.ts` 增加 `keywords` 列与默认值断言。真实抓取不在测试里跑。
+- 文档：`docs/modules/radar.md`、`docs/06_API.md` 7.14、`docs/03_DECISIONS.md` ADR-086、`HANDOFF_PROMPT.md`、`plan.md`；证据 `docs/reviews/2026-12-08-radar-v11.md`。
+
+
 
 - 新增 ADR-085：ego lite 的 `task.finish()` 后 `media-publish` Space 回到 `user`（空闲）不是「主人正在用」；桥接必须 `claimTaskSpace` 接管，否则每次自动运行结束都会锁死下一次自动运行。被跳过的一轮也不再消耗当天额度。
 - `scripts/media-bridge.mts` 六处 ownership 分支统一：无 Space → `taskSpace(SPACE)`；`agent` → `taskSpace(entry.id)`；`agentDelegatedToUser` → `takeOverTaskSpace(entry.id)`（保留公众号 / 小红书编辑区忙保护）；`user` → `claimTaskSpace(entry.id)` 接管后继续；未知值才跳过并写明实际 ownership。分支判定与脚本片段抽到 `src/modules/media/logic/space-ownership.ts`，六处共用，新增单测覆盖 user → claim。

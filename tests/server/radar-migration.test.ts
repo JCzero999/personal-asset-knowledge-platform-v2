@@ -112,6 +112,27 @@ describe("0031 选题雷达迁移", () => {
       expect(tables.map((row) => row.name)).toContain(name);
     }
 
+    // 0033 给 radar_settings 加了 keywords，已有 / 新行拿到默认五个领域词。
+    const columns = upgraded.sqlite
+      .prepare("pragma table_info(radar_settings)")
+      .all() as Array<{ name: string }>;
+    expect(columns.map((row) => row.name)).toContain("keywords");
+    upgraded.sqlite
+      .prepare(
+        "insert into radar_settings (owner_sub, updated_at) values ('owner-keywords', ?)",
+      )
+      .run(T2);
+    const keywordRow = upgraded.sqlite
+      .prepare("select keywords from radar_settings where owner_sub = 'owner-keywords'")
+      .get() as { keywords: string };
+    expect(JSON.parse(keywordRow.keywords)).toEqual([
+      "简历",
+      "求职",
+      "转行",
+      "面试",
+      "应届",
+    ]);
+
     // 新渠道可以写入；未知渠道仍被拒绝。
     const actor = { sub: "owner-migrate", userId: null, permissions: ["settings:write"] };
     const topic = createRadarDemandTopic(

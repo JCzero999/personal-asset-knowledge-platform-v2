@@ -1,9 +1,14 @@
 /** 选题雷达公开入口。其它模块不引用这里的内部文件。 */
 export {
   RADAR_MAX_ITEMS,
+  RADAR_SEARCH_MAX_ITEMS,
   RADAR_SOURCES,
   RADAR_SOURCE_SETTING_KEYS,
   getRadarSource,
+  normalizeRadarKeyword,
+  resolveRadarTarget,
+  type RadarCollectTarget,
+  type RadarSearchConfig,
   type RadarSourceConfig,
   type RadarSourceSelectors,
 } from "./logic/adapters";
@@ -37,6 +42,16 @@ export {
   normalizeRadarTitle,
   radarFingerprint,
 } from "./logic/fingerprint";
+export {
+  advanceRadarKeywordIndex,
+  DEFAULT_RADAR_KEYWORDS,
+  normalizeRadarKeywords,
+  parseStoredRadarKeywords,
+  pickRadarKeyword,
+  RADAR_KEYWORDS_MAX,
+  radarKeywordIndexKey,
+  readRadarKeywordIndex,
+} from "./logic/keywords";
 export {
   parseRadarCollectHour,
   radarCollectTriggerLabel,

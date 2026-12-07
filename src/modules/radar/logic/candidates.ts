@@ -97,13 +97,18 @@ export function insertRadarCandidates(
   batchId: string,
   items: RadarBridgeItem[],
   nowIso: string,
+  options: { keyword?: string | null } = {},
 ): { inserted: number; duplicates: number } {
   let inserted = 0;
   let duplicates = 0;
+  const keyword = typeof options.keyword === "string" ? options.keyword.trim() : "";
 
   for (const item of items) {
     const normalized = normalizeRadarCandidate(item);
     if (!normalized) continue;
+    const signals = keyword
+      ? { ...normalized.signals, 信号源: `搜索:${keyword}` }
+      : normalized.signals;
     const result = db
       .insert(radarCandidates)
       .values({
@@ -112,7 +117,7 @@ export function insertRadarCandidates(
         platform,
         title: normalized.title,
         url: normalized.url,
-        signals: JSON.stringify(normalized.signals),
+        signals: JSON.stringify(signals),
         summary: normalized.summary,
         fingerprint: normalized.fingerprint,
         firstSeenAt: nowIso,

@@ -148,6 +148,12 @@ export default async function DemandTopicsPage({
           小红书、抖音需要 ego lite 里对应平台的登录态；页面要求登录或验证时也只跳过，不绕过。
           通过候选只会生成一条<strong>待审核</strong>需求主题，不自动通过、不自动装配。
         </p>
+        <p>
+          当前关键词：
+          {radarSettings.keywords.length > 0
+            ? radarSettings.keywords.join(" / ")
+            : "未设置（退回公开首页 feed）"}。
+        </p>
         {canWrite ? (
           <RadarSettingsControls settings={radarSettings} />
         ) : (

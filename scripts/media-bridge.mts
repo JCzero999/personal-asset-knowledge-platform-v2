@@ -41,6 +41,7 @@ import {
 import {
   getRadarSource,
   RADAR_SOURCES,
+  resolveRadarTarget,
   type RadarSourceConfig,
 } from "../src/modules/radar/logic/adapters";
 
@@ -121,9 +122,10 @@ interface MetricCollectResult {
   results?: MetricCollectItem[];
 }
 
-/** 选题雷达的只读采集工单：一个来源一次，只带平台名，不接任意 URL。 */
+/** 选题雷达的只读采集工单：一个来源一次，只带平台名与关键词，不接任意 URL。 */
 interface RadarCollectJob {
   platform: string;
+  keyword?: string;
 }
 
 interface RadarCollectResult {
@@ -1681,9 +1683,11 @@ ${spaceOwnershipSource({
     }
     for (const node of nodes) {
       if (out.length >= config.maxItems) break;
-      const titleEl = pick(node, config.selectors.title) || node;
-      const linkEl = pick(node, config.selectors.link) || node.querySelector("a");
-      const title = (titleEl.textContent || "").replace(/\\s+/g, " ").trim();
+      const titleHit = pick(node, config.selectors.title);
+      const linkHit = pick(node, config.selectors.link);
+      const titleEl = titleHit || (config.strict ? null : node);
+      const linkEl = linkHit || (config.strict ? null : node.querySelector("a"));
+      const title = (titleEl?.textContent || "").replace(/\\s+/g, " ").trim();
       const href = linkEl ? linkEl.getAttribute("href") || linkEl.href || "" : "";
       let url = "";
       try {
@@ -1708,7 +1712,7 @@ ${spaceOwnershipSource({
   }, cfg);
 
   const bodyText = await page.evaluate(() => (document.body.innerText || "").slice(0, 4000));
-  const loginHint = /扫码登录|请登录|登录后|安全验证|验证码|访问异常|滑动验证|人机验证/.test(bodyText);
+  const loginHint = /扫码登录|请登录|请先登录|登录后|登录查看更多|安全验证|验证码|访问异常|滑动验证|人机验证/.test(bodyText);
   await task.finish({ keep: "all" });
 
   if (items.length === 0) {
@@ -1734,16 +1738,26 @@ async function collectRadarSource(job: RadarCollectJob): Promise<RadarCollectRes
   if (!source) {
     return { ok: false, skipped: true, reason: "不认识的选题来源" };
   }
-  if (!source.publiclyAccessible || !source.selectors) {
+  const target = resolveRadarTarget(source, job.keyword);
+  if (!source.publiclyAccessible || !target) {
     return {
       ok: false,
       skipped: true,
-      reason: source.unavailableReason ?? "这个来源没有公开入口",
+      reason: source.unavailableReason ?? "这个来源没有可读的公开页面",
     };
   }
+  // 只改入口 URL、选择器与条数上限；平台名等保持原配置。
+  const config: RadarSourceConfig = {
+    ...source,
+    entryUrl: target.entryUrl,
+    selectors: target.selectors,
+    maxItems: target.maxItems,
+    // 搜索页要求选择器真的命中；feed 保留 v1 的宽松兜底。
+    strict: target.mode === "search",
+  };
   const scriptPath = writeNamedScript(
     `radar-${source.platform}-${Date.now()}`,
-    RADAR_SCRIPT(source),
+    RADAR_SCRIPT(config),
   );
   const result = await egoRun(scriptPath);
   const parsed = parseEgoPayload<RadarCollectResult>(result.stdout, result.stderr);
@@ -1811,6 +1825,7 @@ async function main(): Promise<void> {
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
             public: source.publiclyAccessible,
+            search: Boolean(source.search),
           })),
         },
         null,
@@ -1875,6 +1890,7 @@ await task.handOff();
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
             public: source.publiclyAccessible,
+            search: Boolean(source.search),
           })),
         });
       }
@@ -2008,8 +2024,11 @@ await task.handOff();
         if (typeof body.platform !== "string" || !body.platform.trim()) {
           return sendJson(res, 400, { ok: false, message: "缺少来源名" });
         }
-        log("收到选题雷达采集", body.platform);
-        const result = await collectRadarSource({ platform: body.platform.trim() });
+        log("收到选题雷达采集", body.platform, body.keyword ?? "(feed)");
+        const result = await collectRadarSource({
+          platform: body.platform.trim(),
+          keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+        });
         log("选题雷达结果", body.platform, result.ok, result.skipped ?? false, result.items?.length ?? 0);
         return sendJson(res, 200, result);
       }

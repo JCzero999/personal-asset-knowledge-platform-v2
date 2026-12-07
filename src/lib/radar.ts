@@ -62,12 +62,16 @@ export interface RadarSettingsView {
   ownerSub: string;
   enabled: boolean;
   sources: Record<RadarPlatform, boolean>;
+  /** 领域关键词；空数组表示退回 v1 的首页 / 热点 feed（ADR-086）。 */
+  keywords: string[];
   updatedAt: string | null;
 }
 
 export interface RadarCollectPlatformReport {
   platform: RadarPlatform;
   status: "ok" | "skipped" | "failed";
+  /** 这一轮命中的搜索关键词；用 feed 时为 null。 */
+  keyword?: string | null;
   candidatesFound: number;
   inserted: number;
   duplicates: number;
@@ -102,7 +106,7 @@ export function isRadarPlatform(value: unknown): value is RadarPlatform {
 /** 给页面和日志用的一句话。不包含题目正文。 */
 export function describeRadarReport(report: RadarCollectReport): string {
   const parts = report.platforms.map((item) => {
-    const name = RADAR_PLATFORM_LABEL[item.platform];
+    const name = `${RADAR_PLATFORM_LABEL[item.platform]}${item.keyword ? `「${item.keyword}」` : ""}`;
     if (item.status === "skipped") return `${name}跳过${item.reason ? `（${item.reason}）` : ""}`;
     if (item.status === "failed") return `${name}失败${item.reason ? `（${item.reason}）` : ""}`;
     return `${name}新增 ${item.inserted}，重复 ${item.duplicates}`;

@@ -3,13 +3,18 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   approveRadarCandidate,
   collectRadar,
+  DEFAULT_RADAR_KEYWORDS,
   dismissRadarCandidate,
+  getRadarSource,
   listRadarCandidates,
   normalizeRadarCandidate,
+  normalizeRadarKeywords,
+  pickRadarKeyword,
   RADAR_DAILY_ROUNDS,
   RADAR_MIN_GAP_MS,
   readRadarLastRun,
   readRadarSettings,
+  resolveRadarTarget,
   runRadarCollectTick,
   saveRadarSettings,
   shouldCollectRadar,
@@ -379,6 +384,187 @@ describe("选题雷达", () => {
     expect(shouldCollectRadar("2026-12-07", new Date(2026, 11, 7, 23, 0, 0), 4)).toBe(
       false,
     );
+  });
+
+  it("关键词默认值与解析：去重、去空白、留空保存为空数组", () => {
+    const fresh = readRadarSettings(handle.db, "fresh-keywords");
+    expect(fresh.keywords).toEqual([...DEFAULT_RADAR_KEYWORDS]);
+
+    expect(normalizeRadarKeywords(" 简历, 求职  简历，转行;面试、应届 ")).toEqual([
+      "简历",
+      "求职",
+      "转行",
+      "面试",
+      "应届",
+    ]);
+    expect(normalizeRadarKeywords(["", "   ", "简历", 3 as unknown as string])).toEqual([
+      "简历",
+    ]);
+
+    const saved = saveRadarSettings(handle.db, actor, {
+      keywords: "简历，求职 求职",
+    });
+    expect(saved.keywords).toEqual(["简历", "求职"]);
+
+    const cleared = saveRadarSettings(handle.db, actor, { keywords: "" });
+    expect(cleared.keywords).toEqual([]);
+    expect(readRadarSettings(handle.db, actor.sub).keywords).toEqual([]);
+  });
+
+  it("关键词按轮次轮换：每个来源每轮只取一个词，成功后前进，跨天回到开头", async () => {
+    onlyXiaohongshu(handle);
+    saveRadarSettings(handle.db, actor, { keywords: ["简历", "求职", "转行"] });
+    const base = new Date(2026, 11, 7, 5, 0, 0).getTime();
+    const bridge = new FakeRadarBridge();
+    bridge.sequence = [
+      { ok: true, items: [xhsItem("第一轮的简历选题", "kw001")] },
+      { ok: true, items: [xhsItem("第二轮的求职选题", "kw002")] },
+      { ok: true, items: [xhsItem("第三轮的转行选题", "kw003")] },
+      { ok: true, items: [xhsItem("第二天回到简历选题", "kw004")] },
+    ];
+
+    for (let round = 0; round < 3; round += 1) {
+      const report = await collectRadar(handle.db, actor, {
+        bridge,
+        now: new Date(base + round * (RADAR_MIN_GAP_MS + 1_000)),
+        trigger: "manual",
+      });
+      expect(report.platforms[0]?.keyword).toBe(
+        ["简历", "求职", "转行"][round],
+      );
+      expect(report.platforms[0]?.status).toBe("ok");
+    }
+
+    // 第二天的一轮：索引走完三个词后回到「简历」。
+    const nextDay = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 8, 5, 0, 0),
+      trigger: "manual",
+    });
+    expect(nextDay.platforms[0]?.keyword).toBe("简历");
+
+    expect(bridge.calls.map((call) => call.keyword)).toEqual([
+      "简历",
+      "求职",
+      "转行",
+      "简历",
+    ]);
+    expect(pickRadarKeyword(["简历", "求职"], 5)).toBe("求职");
+    expect(pickRadarKeyword([], 3)).toBeNull();
+  });
+
+  it("四源搜索 URL 构造：关键词编码进公开搜索页，留空退回 feed", () => {
+    const xhs = getRadarSource("xiaohongshu")!;
+    const xhsSearch = resolveRadarTarget(xhs, "简历");
+    expect(xhsSearch?.mode).toBe("search");
+    expect(xhsSearch?.entryUrl).toBe(
+      "https://www.xiaohongshu.com/search_result?keyword=%E7%AE%80%E5%8E%86&source=web_search_result_notes",
+    );
+    expect(resolveRadarTarget(xhs, "")?.mode).toBe("feed");
+    expect(resolveRadarTarget(xhs, "")?.entryUrl).toBe(
+      "https://www.xiaohongshu.com/explore",
+    );
+
+    const bili = getRadarSource("bilibili")!;
+    expect(resolveRadarTarget(bili, "转行")?.entryUrl).toBe(
+      "https://search.bilibili.com/all?keyword=%E8%BD%AC%E8%A1%8C",
+    );
+
+    const douyin = getRadarSource("douyin")!;
+    expect(resolveRadarTarget(douyin, "面试 应届")?.entryUrl).toBe(
+      "https://www.douyin.com/search/%E9%9D%A2%E8%AF%95%20%E5%BA%94%E5%B1%8A",
+    );
+
+    // 公众号 / 视频号没有搜索入口。
+    expect(getRadarSource("wechat_mp")?.search).toBeNull();
+    expect(getRadarSource("wechat_channels")?.search).toBeNull();
+    expect(resolveRadarTarget(getRadarSource("wechat_mp")!, "简历")).toBeNull();
+  });
+
+  it("空关键词退回 v1 feed：桥接不带关键词，候选不加搜索信号", async () => {
+    onlyXiaohongshu(handle);
+    saveRadarSettings(handle.db, actor, { keywords: [] });
+    const bridge = new FakeRadarBridge();
+    bridge.result = { ok: true, items: [xhsItem("feed 里的简历选题", "feed001")] };
+
+    const report = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 5, 0, 0),
+      trigger: "manual",
+    });
+
+    expect(report.platforms[0]?.status).toBe("ok");
+    expect(report.platforms[0]?.keyword).toBeNull();
+    expect(bridge.calls[0]?.keyword).toBeUndefined();
+    const row = handle.db.select().from(radarCandidates).all()[0]!;
+    expect(row.signals).not.toContain("信号源");
+    expect(row.signals).toContain("点赞");
+  });
+
+  it("命中关键词写进 signals，指纹与 v1 一致去重", async () => {
+    onlyXiaohongshu(handle);
+    saveRadarSettings(handle.db, actor, { keywords: ["简历", "求职"] });
+    const base = new Date(2026, 11, 7, 5, 0, 0).getTime();
+    const bridge = new FakeRadarBridge();
+    bridge.sequence = [
+      { ok: true, items: [xhsItem("简历初筛通过法", "sig001")] },
+      { ok: true, items: [xhsItem("简历初筛通过法！", "sig002")] },
+    ];
+
+    const first = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(base),
+      trigger: "manual",
+    });
+    expect(first.platforms[0]?.keyword).toBe("简历");
+    const firstRow = handle.db.select().from(radarCandidates).all()[0]!;
+    const signals = JSON.parse(firstRow.signals) as Record<string, string>;
+    expect(signals.信号源).toBe("搜索:简历");
+    expect(firstRow.fingerprint).toBe(radarFingerprint("简历初筛通过法"));
+
+    const second = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(base + RADAR_MIN_GAP_MS + 1_000),
+      trigger: "manual",
+    });
+    expect(second.platforms[0]?.keyword).toBe("求职");
+    expect(second.duplicates).toBe(1);
+    expect(handle.db.select().from(radarCandidates).all()).toHaveLength(1);
+  });
+
+  it("搜索页要求登录时 skipped：不写候选、不前进关键词、不耗每日额度", async () => {
+    onlyXiaohongshu(handle);
+    saveRadarSettings(handle.db, actor, { keywords: ["简历", "求职"] });
+    const base = new Date(2026, 11, 7, 5, 0, 0).getTime();
+    const bridge = new FakeRadarBridge();
+    bridge.result = {
+      ok: false,
+      skipped: true,
+      reason: "页面要求登录或验证，先扫码 / 完成验证后再抓",
+    };
+
+    for (let round = 0; round < 4; round += 1) {
+      const report = await collectRadar(handle.db, actor, {
+        bridge,
+        now: new Date(base + round * (RADAR_MIN_GAP_MS + 1_000)),
+        trigger: "manual",
+      });
+      expect(report.platforms[0]?.status).toBe("skipped");
+      expect(report.platforms[0]?.keyword).toBe("简历");
+    }
+    expect(bridge.calls).toHaveLength(4);
+    expect(bridge.calls.every((call) => call.keyword === "简历")).toBe(true);
+    expect(handle.db.select().from(radarCandidates).all()).toHaveLength(0);
+
+    bridge.result = { ok: true, items: [xhsItem("登录恢复后的简历选题", "retry003")] };
+    const retried = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(base + 4 * (RADAR_MIN_GAP_MS + 1_000)),
+      trigger: "manual",
+    });
+    // 4 轮都是 skipped，不占每天 3 轮；恢复后仍从「简历」开始。
+    expect(retried.platforms[0]?.status).toBe("ok");
+    expect(retried.platforms[0]?.keyword).toBe("简历");
   });
 
   it("总开关默认开启，来源默认全开", () => {

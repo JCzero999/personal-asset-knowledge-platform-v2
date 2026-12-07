@@ -1479,6 +1479,10 @@ export const radarSettings = sqliteTable(
   {
     ownerSub: text("owner_sub").primaryKey(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    /** 领域搜索关键词 JSON 数组；空数组表示退回公开首页 feed（ADR-086）。 */
+    keywords: text("keywords")
+      .notNull()
+      .default('["简历","求职","转行","面试","应届"]'),
     xiaohongshuEnabled: integer("xiaohongshu_enabled", { mode: "boolean" })
       .notNull()
       .default(true),

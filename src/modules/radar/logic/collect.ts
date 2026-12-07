@@ -20,6 +20,11 @@ import {
   insertRadarCandidates,
   type RadarBridgeItem,
 } from "./candidates";
+import {
+  advanceRadarKeywordIndex,
+  pickRadarKeyword,
+  readRadarKeywordIndex,
+} from "./keywords";
 import { isRadarSourceEnabled, readRadarSettings } from "./settings";
 
 /**
@@ -37,6 +42,8 @@ export type RadarCollectTrigger = "schedule" | "manual";
 
 export interface RadarBridgeRequest {
   platform: RadarPlatform;
+  /** 这一轮要搜索的领域关键词；不传表示打开 v1 的首页 feed。 */
+  keyword?: string;
 }
 
 export interface RadarBridgeResult {
@@ -232,8 +239,17 @@ function reportPlatform(
   platform: RadarPlatform,
   status: RadarCollectPlatformReport["status"],
   reason: string | null,
+  keyword: string | null = null,
 ): RadarCollectPlatformReport {
-  return { platform, status, candidatesFound: 0, inserted: 0, duplicates: 0, reason };
+  return {
+    platform,
+    status,
+    keyword,
+    candidatesFound: 0,
+    inserted: 0,
+    duplicates: 0,
+    reason,
+  };
 }
 
 /**
@@ -330,6 +346,11 @@ export async function collectRadar(
       continue;
     }
 
+    // 有配置关键词时，每个来源每轮只取一个词；没有配置就退回 feed。
+    const keyword = settings.keywords.length > 0
+      ? pickRadarKeyword(settings.keywords, readRadarKeywordIndex(db, platform))
+      : null;
+
     if (!bridge) {
       const reason = "没有配置本机桥接，先启动 npm run media:bridge";
       recordRun(db, actor.sub, {
@@ -343,13 +364,16 @@ export async function collectRadar(
         startedAt,
         finishedAt: startedAt,
       });
-      outcomes.push(reportPlatform(platform, "skipped", reason));
+      outcomes.push(reportPlatform(platform, "skipped", reason, keyword));
       continue;
     }
 
     let result: RadarBridgeResult;
     try {
-      result = await bridge.collect({ platform });
+      result = await bridge.collect({
+        platform,
+        ...(keyword ? { keyword } : {}),
+      });
     } catch (error) {
       const unavailable = error instanceof RadarBridgeUnavailableError;
       const reason = unavailable
@@ -368,7 +392,9 @@ export async function collectRadar(
         startedAt,
         finishedAt,
       });
-      outcomes.push(reportPlatform(platform, unavailable ? "skipped" : "failed", reason));
+      outcomes.push(
+        reportPlatform(platform, unavailable ? "skipped" : "failed", reason, keyword),
+      );
       continue;
     }
 
@@ -390,7 +416,12 @@ export async function collectRadar(
         finishedAt,
       });
       outcomes.push(
-        reportPlatform(platform, result.skipped ? "skipped" : "failed", reason),
+        reportPlatform(
+          platform,
+          result.skipped ? "skipped" : "failed",
+          reason,
+          keyword,
+        ),
       );
       continue;
     }
@@ -402,7 +433,12 @@ export async function collectRadar(
       batchId,
       items,
       nowIso,
+      { keyword },
     );
+    // 只有真正读到一页才轮换到下一个关键词；跳过 / 失败留在同一个词上重试。
+    if (keyword) {
+      advanceRadarKeywordIndex(db, platform, actor.sub, now);
+    }
     insertedTotal += tallied.inserted;
     duplicatesTotal += tallied.duplicates;
     recordRun(db, actor.sub, {
@@ -412,17 +448,24 @@ export async function collectRadar(
       candidatesFound: items.length,
       inserted: tallied.inserted,
       duplicates: tallied.duplicates,
-      reason: items.length === 0 ? "页面没有读到公开条目（可能改版或需要登录）" : null,
+      reason:
+        items.length === 0
+          ? `页面没有读到公开条目${keyword ? `（关键词：${keyword}）` : ""}（可能改版或需要登录）`
+          : null,
       startedAt,
       finishedAt,
     });
     outcomes.push({
       platform,
       status: "ok",
+      keyword,
       candidatesFound: items.length,
       inserted: tallied.inserted,
       duplicates: tallied.duplicates,
-      reason: items.length === 0 ? "页面没有读到公开条目（可能改版或需要登录）" : null,
+      reason:
+        items.length === 0
+          ? `页面没有读到公开条目${keyword ? `（关键词：${keyword}）` : ""}（可能改版或需要登录）`
+          : null,
     });
   }
 
@@ -448,6 +491,7 @@ export async function collectRadar(
         platform: item.platform,
         label: RADAR_PLATFORM_LABEL[item.platform],
         status: item.status,
+        keyword: item.keyword ?? null,
         inserted: item.inserted,
         duplicates: item.duplicates,
         reason: item.reason,

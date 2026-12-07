@@ -17,6 +17,7 @@ export function RadarSettingsControls({ settings }: { settings: RadarSettingsVie
   const router = useRouter();
   const [enabled, setEnabled] = useState(settings.enabled);
   const [sources, setSources] = useState(settings.sources);
+  const [keywords, setKeywords] = useState(settings.keywords.join("，"));
   const [busy, setBusy] = useState<"save" | "collect" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +30,7 @@ export function RadarSettingsControls({ settings }: { settings: RadarSettingsVie
     const call = await callJson<RadarSettingsView>("/api/admin/radar", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ enabled, sources }),
+      body: JSON.stringify({ enabled, sources, keywords }),
     });
     setBusy(null);
     if (!call.ok) {
@@ -84,6 +85,23 @@ export function RadarSettingsControls({ settings }: { settings: RadarSettingsVie
             <span>{RADAR_PLATFORM_LABEL[platform]}</span>
           </label>
         ))}
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="radar-keywords">
+          领域关键词 <span className="field-note">逗号 / 空格分隔</span>
+        </label>
+        <input
+          id="radar-keywords"
+          className="text-input"
+          type="text"
+          value={keywords}
+          disabled={!enabled}
+          placeholder="简历，求职，转行，面试，应届"
+          onChange={(event) => setKeywords(event.target.value)}
+        />
+        <p className="field-note">
+          每个来源每轮只搜一个词，按顺序轮换；留空则退回公开首页 / 热点 feed。
+        </p>
       </div>
       <div className="panel-actions">
         <button className="btn btn-secondary" type="button" disabled={busy !== null} onClick={() => void save()}>
