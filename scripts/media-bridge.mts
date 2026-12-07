@@ -1040,47 +1040,108 @@ try {
   let worksScanned = 0;
   let failedWorks = 0;
   let loginRequired = false;
+  let profileUrl = null;
+
+  const loginVisible = async () => {
+    const current = await page.url();
+    if (/\\/login|passport|website-login/i.test(current)) return true;
+    return page.evaluate(() =>
+      Boolean(document.querySelector(
+        '.login-modal, [class*="login-modal"], [class*="login-container"], [class*="loginDialog"]',
+      )),
+    );
+  };
+
+  const findOwnProfile = async () =>
+    page.evaluate(() => {
+      const me = [...document.querySelectorAll("a")].find(
+        (a) => (a.textContent || "").trim() === "我" && a.href.includes("/user/profile/"),
+      );
+      return me ? me.href : null;
+    });
 
   for (let i = 0; i < works.length && comments.length < maxComments; i += 1) {
     const work = works[i];
+    const noteId = (work.url.match(/\\/(?:explore|discovery\\/item)\\/([A-Za-z0-9]+)/) || [])[1];
     try {
-      await page.goto(work.url, { timeout: 60000 });
-      await page.waitForLoadState("load").catch(() => {});
-      const current = await page.url();
-      if (/\\/login|passport|website-login/i.test(current)) {
-        loginRequired = true;
-        break;
-      }
-      const loginModal = await page.evaluate(() =>
-        Boolean(document.querySelector(
-          '.login-modal, [class*="login-modal"], [class*="login-container"], [class*="loginDialog"]',
-        )),
-      );
-      if (loginModal) {
-        loginRequired = true;
-        break;
-      }
-      // 只滚动加载，不点任何按钮；不点赞、不回复、不关注。
-      for (let round = 0; round < 3; round += 1) {
-        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-        await page.waitForTimeout(800);
-      }
-      const texts = await page.evaluate(() => {
-        const selectors = [
-          ".comment-item .content",
-          ".comment-item .note-text",
-          "[class*='comment-item'] [class*='content']",
-          "xhs-comment .content",
-          "[class*='comment'] [class*='content']",
-        ];
-        const nodes = new Set();
-        for (const selector of selectors) {
-          for (const el of document.querySelectorAll(selector)) nodes.add(el);
+      // 现在直接打开笔记链接会 404（缺 xsec_token），先从自己的主页点进去拿有效链接。
+      if (!profileUrl) {
+        await page.goto("https://www.xiaohongshu.com/explore", { timeout: 60000 }).catch(() => {});
+        await page.waitForLoadState("load").catch(() => {});
+        if (await loginVisible()) {
+          loginRequired = true;
+          break;
         }
-        return [...nodes]
-          .map((el) => (el.innerText || el.textContent || "").trim())
-          .filter((text) => text.length >= 2 && text.length <= 200);
-      });
+        profileUrl = await findOwnProfile();
+        if (!profileUrl) {
+          loginRequired = true;
+          break;
+        }
+      }
+      if (!noteId) {
+        failedWorks += 1;
+        continue;
+      }
+      await page.goto(profileUrl, { timeout: 60000 });
+      await page.waitForLoadState("load").catch(() => {});
+      await page.waitForTimeout(1200);
+      if (await loginVisible()) {
+        loginRequired = true;
+        break;
+      }
+      let box = null;
+      for (let round = 0; round < 5 && !box; round += 1) {
+        box = await page.evaluate((id) => {
+          const anchor = [...document.querySelectorAll("a[href*='" + id + "']")].find((a) =>
+            /\\/(explore|discovery\\/item)\\//.test(a.getAttribute("href") || ""),
+          );
+          const item = anchor ? anchor.closest("section.note-item, .note-item") || anchor : null;
+          if (!item) return null;
+          item.scrollIntoView({ block: "center" });
+          const rect = item.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) return null;
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }, noteId);
+        if (!box) {
+          await page.evaluate(() => window.scrollBy(0, Math.max(600, window.innerHeight)));
+          await page.waitForTimeout(900);
+        }
+      }
+      if (!box) {
+        failedWorks += 1;
+        continue;
+      }
+      // 从自己的主页点开笔记：只打开阅读，不点赞、不回复、不关注。
+      await page.mouse.click(box.x, box.y, { label: "打开自己的笔记" });
+      await page.waitForTimeout(3000);
+      const current = await page.url();
+      const blocked = await page.evaluate(() =>
+        /当前笔记暂时无法浏览|你访问的页面不见了|笔记不存在/.test(document.body.innerText || ""),
+      );
+      if (blocked || /\\/404/.test(current)) {
+        failedWorks += 1;
+        continue;
+      }
+      if (await loginVisible()) {
+        loginRequired = true;
+        break;
+      }
+      // 只滚动加载，不点任何按钮。
+      for (let round = 0; round < 3; round += 1) {
+        await page.evaluate(() => {
+          const el = document.querySelector(".note-scroller") || document.scrollingElement;
+          if (el) el.scrollTo(0, el.scrollHeight);
+        });
+        await page.waitForTimeout(700);
+      }
+      const texts = await page.evaluate(() =>
+        [...document.querySelectorAll(".comment-item")]
+          .map((el) => {
+            const content = el.querySelector(".content .note-text") || el.querySelector(".content");
+            return (content?.innerText || content?.textContent || "").trim();
+          })
+          .filter((text) => text.length >= 2 && text.length <= 200),
+      );
       worksScanned += 1;
       for (const text of texts) {
         if (comments.length >= maxComments) break;
@@ -1096,11 +1157,11 @@ try {
     }
   }
 
-  await task.finish({ keep: true });
+  await task.finish({ keep: "all" });
   if (loginRequired) {
     emit({ ok: false, skipped: true, message: "小红书登录态失效了，先运行 npm run media:login 扫码，再读评论。" });
   } else if (worksScanned === 0) {
-    emit({ ok: false, message: "这几条作品都没能打开，先检查链接或平台改版。" });
+    emit({ ok: false, skipped: true, message: "这几条作品都没能打开，先检查链接或平台改版。" });
   } else {
     emit({
       ok: true,

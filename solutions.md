@@ -187,3 +187,5 @@
 - **现象**：桥接读评论可能返回 0 条或 `skipped`，页面看起来「没反应」。
 - **根因**：登录态只在本机 ego lite 的 `media-publish` Space；小红书公开笔记页会弹登录框，评论选择器也会随改版变化。
 - **方案**：只接受 `xiaohongshu.com` 的 `/explore/`、`/discovery/item/` 链接；检测登录跳转与登录框后返回 `skipped`；读不到评论不伪造成功，粘贴导入始终可用。真实读取要在登录后点一次「立即读一次」验证。
+- **直接打开笔记链接会 404。** 2026-12-07 实测：`https://www.xiaohongshu.com/explore/<id>` 在网页端返回「当前笔记暂时无法浏览」，地址跳到 `/404`；从自己的主页点开同一篇笔记，链接会带上 `xsec_token` 并正常显示。桥接要先取导航里的「我」主页链接，再从主页点笔记卡片进入，不能只 `goto` 数据库里的公开链接。打不开时记 `skipped`，不要返回 `ok` + 0 条。
+- **`task.finish` 的 keep 参数只收 `"all"` 或 Page label 数组。** 写 `finish({ keep: true })` 会报 `TypeError: task.finish keep must be "all" or an array...`，被服务层记成 `failed`。只读评论脚本用 `await task.finish({ keep: "all" });`。

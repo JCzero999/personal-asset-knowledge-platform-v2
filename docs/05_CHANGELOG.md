@@ -1,3 +1,11 @@
+## 2026-12-07（P0-4 真实验证）
+
+- 首次真实读取先暴露两个问题：评论脚本用 `task.finish({ keep: true })` 报 `keep must be "all" or an array`，改为 `{ keep: "all" }`；随后发现直接打开笔记链接 `https://www.xiaohongshu.com/explore/<id>` 在网页端返回「当前笔记暂时无法浏览」并跳到 `/404`，原因是缺 `xsec_token`，桥接却把它当成「读到 0 条」记成 `ok`。
+- `XHS_COMMENT_SCRIPT` 改为先从导航「我」取自己的主页链接，再从主页点开对应笔记卡片（浏览器自动带上 `xsec_token`），只打开和滚动，不点赞、不回复、不关注。打不开的作品计入失败；全部打不开时返回 `skipped`，不再伪造 `ok`。
+- 真实库验证（所有者 `gdv8t04dw4ca`，已发布小红书文案 `01M95BNJCKAZ9JN1TC2Y7ENN9T`）：同步 `01M970BJ5FT8FCB38F4JZMJZD9` 状态 `ok`，扫描 1 条作品、读到 1 条评论、写入 1 条线索、重复 0；线索来源链接为该作品，身份泄漏检查 0。该条评论是作者自己发的「有简历问题也可以咨询，免费看」，因此只有 1 条线索，没有读者提问。
+- 截图：`data/ops/media-assets/p04-own-note-comment-2026-12-07.png`（自己的笔记页，评论区显示 1 条）。桥接日志 `data/ops/bridge.out.log`：`收到评论采集 1 条作品` → `评论采集结果 true false 1`。
+- 验证：typecheck、lint（0 error，19 个既有 warning）、build（首次 Next.js 安全提示 exit 1，原命令重试 exit 0）、Vitest（99 个文件通过 / 3 个跳过；1229 通过 / 5 跳过）通过。见 ADR-074。
+
 ## 2026-12-07（公众号首篇真实发表并登记）
 
 - 使用者确认后执行真实发表：微信后台「发表记录」显示今天 08:52 已发表，稳定链接 `https://mp.weixin.qq.com/s/Y99g2igoVKQQyg0cwM-YxQ`；发布过程没有要求手机确认、验证码、实名或资料补全。
