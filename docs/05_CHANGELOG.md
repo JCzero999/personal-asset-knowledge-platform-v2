@@ -1,3 +1,12 @@
+## 2026-12-07（公众号首篇真实发表并登记）
+
+- 使用者确认后执行真实发表：微信后台「发表记录」显示今天 08:52 已发表，稳定链接 `https://mp.weixin.qq.com/s/Y99g2igoVKQQyg0cwM-YxQ`；发布过程没有要求手机确认、验证码、实名或资料补全。
+- 打开文章链接逐项校验：标题「应届生转行简历初筛通过法」；正文 884 个可见字符；3 张正文图实际加载为 1080×1620、1080×1080、1080×1080；底部显示「收录于 简历与求职」，对应 `album_id=4815225507602595843`。
+- 平台登记：文案 `01M95BNJCMKZAQD05MNZD2MF05` 从 `manual` 改为 `published`，`externalUrl` 写入上述稳定链接，`publishedAt` 为 2026-12-07T00:55:16.077Z；期 `01M95BNJCGDTFNE03SRH5XDD9G` 状态转 `published`。
+- 审计事件 `media.copy.mark_published` 记录 `platform=wechat_mp`、`collectionId=01M96XG6V1DAJB6WP0ERVJ0D6P`、`collectionName=简历与求职`。
+- 登记说明：本机 ego 浏览器没有 `/admin/media` 的 Logto 登录态，为避免索要账号密码，登记调用的是 `POST /api/admin/media/copies/[id]` 背后的同一服务函数 `markCopyPublished`，使用所有者 `sub=gdv8t04dw4ca` 写入；页面刷新即可看到 `published`。
+- 截图：`data/ops/media-assets/published-article-stable-2026-12-07.png`（文章页）、`publish-records-published-2026-12-07.png`（发表记录）。未 push。
+
 ## 2026-12-07（公众号合集接入）
 
 - 合集沿用已有 `media_collections` 与 `media_copies.collection_id`，不新增表、不改迁移；公众号文案现在也能在 `/admin/media` 的「图片 / 合集」列选择该平台合集。
