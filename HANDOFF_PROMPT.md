@@ -50,7 +50,7 @@ npm run lint           # eslint
 npm run test           # vitest 全量
 npm run build          # next build
 npm run media:check    # 桥接配置自检
-npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 公众号登录页
+npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 公众号 / 抖音登录页
 npm run media:visuals -- --episode <id>   # 重画一期封面与正文图；加 --force 忽略内容 hash，CHROME_PATH 可指定 Chrome
 npm run delivery:map-orders               # 回填历史订单的 listing 归因；默认 dry-run
 npm run delivery:map-orders -- --apply    # 确认后真正写库
@@ -83,7 +83,8 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-07 线索按规则自动转待审核需求（自闭环第 5b 项，ADR-080）：`media_settings.lead_auto_demand` 默认关闭；打开后粘贴导入、评论采集、单条新增写入线索时同步判断，有效字符 ≥ 8 且非纯表情 / 链接的新线索生成 1 条 `pending` 需求。来源记 `channel=lead`、`source_topic_id=lead:<leadId>`，线索回填 `demand_topic_id`；7 天内同指纹去重、每天最多 3 条，重复与超限写 `media_lead_demand_runs.skipped`。只做 pending，不送自动审核、不自动 approved、不新增长轮询。`/admin/media` 的「运营规则」可开可关。
 - 2026-12-07 已通过需求自动装配（自闭环第 2 项，ADR-079）：`media_settings.demand_daily_assembly` 默认关闭；打开后运营循环每天最多 1 次，把 1 条 `approved` 需求生成知识包并起一期；7 天同指纹去重；产物 `generated_by=auto-assembly` 并保留 `demand_topic_id`；失败写 `demand_assembly_runs` 的 `failed` 与原因、当天不重试；不自动发布、不打分、不进内库。装配后按自动排期规则补 `publishAt`（ADR-081），自动排期关闭时不设。`/admin/media` 可开关并查看最近记录。证据 `docs/reviews/2026-12-07-self-loop-2.md`。
 - 2026-12-07 内容自动排期（ADR-081）：`media_settings.auto_schedule_enabled` 默认开启、`auto_schedule_time` 默认 `20:00`（本机时区），`/admin/media` 的「运营规则」可关可改。运营循环每轮先把 `publishAt` 为空且状态 `draft` / `ready` 的期排到下一个可用本地发布日；当天 20:00 已过排次日；每天最多 1 期，已有 `publishAt` 不覆盖。排期后文案 `draft → queued`、期 `ready → scheduled`，到期仍走既有发布：小红书 auto 交给桥接，公众号停在发表前。证据 `docs/reviews/2026-12-07-auto-schedule.md`。
-- 当前测试：109 个文件 / 1304 条通过，5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error）均通过。
+- 2026-12-07 抖音图文接入（ADR-082）：`douyin` 从 `planned` 改为可发布的图文平台（不做视频）。限制按保守值——标题 20 字、正文 1000 字、话题最多 5 个、图片最多 12 张且至少 1 张、封面 3:4，复用每期 1080×1440 封面与正文图。`prepareCopies` 走去 AI 味改写，生成短标题、口语正文和 3–5 个话题；模型不可用时退回纯文本。发布走本机桥接 `media-bridge.mts` 的抖音图文分支（同一个 `media-publish` Space），登录态失效 / 页面改版 / ego 无结果返回 `manual` 并写原因，不点发布、不写假 URL。自动排期到点与小红书同规则，缺封面或正文图停在 `manual`；公众号待发表提醒只针对公众号，不受影响。真实发布未验证，需要主人先在 ego lite 的 `media-publish` Space 扫码登录抖音。证据 `docs/reviews/2026-12-07-douyin.md`。
+- 当前测试：110 个文件 / 1311 条通过，5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error）均通过。
 
 ## 4. 下一步做什么
 
@@ -94,7 +95,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - **P0-3 作品数据采集 v1**：已完成。手动录入、近 7 天记录与合计、当天未登记提醒已落地；**不要**用个人账号抓页面。下一步从 P0-4 开始。
 - **P0-4 评论收件箱 v1**：先做粘贴导入 → 线索 → 需求主题；是否允许读取自己作品下的评论，等使用者拍板。
 - **P0-5 掉线主动提醒**：已完成（ADR-078）。检查、状态机、去重、页面与看门狗已落地；本机弹窗已按主人选定默认启用，`OPS_TOAST_DISABLED=1` 可关；webhook 仍需主人填 `OPS_ALERT_WEBHOOK_URL`，仓库不含 URL 或密钥。公众号待发表提醒也已在同一运营循环里。
-- P1 / P2 见 `docs/22_TODO.md`：抖音、视频号、公众号留言、失败重试、自动回复草稿、评论聚类、视频素材、跨平台复盘。
+- P1 / P2 见 `docs/22_TODO.md`：抖音图文已完成（ADR-082），抖音视频、视频号、公众号留言、失败重试、自动回复草稿、评论聚类、视频素材、跨平台复盘仍在待办。
 
 ## 5. 铁律（违反就不要做）
 
@@ -131,6 +132,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - Next.js 已从 16.4.3 升到 16.4.6（2026-12-07 安全公告修复），`next build` 不再以 SecurityFatalError 退出；旧的安全升级 worktree `D:/projects/pakp-security-upgrade`（分支 `security-upgrade`，提交 `b62e48c`，16.5.0）未合并，已被本次升级取代。
 - 运营循环的 pid 文件是 `data/ops/loop.pid`；判活要用进程号，不要只看文件存在。
 - ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
+- 抖音创作中心的视频和图文是两个入口：桥接先找图片输入框，找不到才点「发布图文」，再找不到就按页面改版返回 `manual`，不要点视频上传。抖音真实发布前先 `npm run media:login` 扫码，登录态只留在 `media-publish` Space。
 - 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。
 
 ## 9. 卡住时

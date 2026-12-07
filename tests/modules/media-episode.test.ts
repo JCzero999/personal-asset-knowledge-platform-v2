@@ -96,6 +96,7 @@ describe("自媒体运营：期与平台文案", () => {
     });
     const result = await prepareCopies(handle.db, actor, episode.id, { deps });
     expect(result.copies.map((item) => item.platform).sort()).toEqual([
+      "douyin",
       "wechat_mp",
       "xiaohongshu",
     ]);
@@ -149,17 +150,25 @@ describe("自媒体运营：期与平台文案", () => {
     expect(again.copies.map((item) => item.platform)).toEqual(["xiaohongshu"]);
   });
 
-  it("目标平台只接受已接入的图文平台", async () => {
+  it("目标平台只接受已接入的图文平台，抖音图文可用、视频号仍拒绝", async () => {
     const episode = await createEpisode(handle.db, actor, {
       sourceKind: "pack",
       sourceId: "pack_media_1",
     });
     await expect(
-      prepareCopies(handle.db, actor, episode.id, { platforms: ["douyin"] }),
+      prepareCopies(handle.db, actor, episode.id, { platforms: ["wechat_channels"] }),
     ).rejects.toThrow(ValidationError);
     await expect(
       prepareCopies(handle.db, actor, episode.id, { platforms: [] }),
     ).rejects.toThrow(/至少选择一个目标平台/);
+
+    const douyin = await prepareCopies(handle.db, actor, episode.id, {
+      platforms: ["douyin"],
+      deps,
+    });
+    expect(douyin.platforms).toEqual(["douyin"]);
+    expect(douyin.copies).toHaveLength(1);
+    expect(douyin.copies[0].platform).toBe("douyin");
   });
 
   it("排期后文案进排队，期变已排期", async () => {
@@ -171,7 +180,7 @@ describe("自媒体运营：期与平台文案", () => {
       publishAt: "2027-01-01T09:00:00.000Z",
     });
     const result = await prepareCopies(handle.db, actor, episode.id, { deps });
-    expect(result.copies.length).toBe(2);
+    expect(result.copies.length).toBe(3);
     expect(result.copies.every((item) => item.status === "queued")).toBe(true);
     expect(getEpisode(handle.db, actor.sub, episode.id).status).toBe("scheduled");
   });

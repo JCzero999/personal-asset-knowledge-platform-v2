@@ -77,8 +77,8 @@ describe("自媒体发布", () => {
       mode: "auto",
       bridge,
     });
-    expect(outcome.published).toBe(2);
-    expect(bridge.calls).toHaveLength(2);
+    expect(outcome.published).toBe(3);
+    expect(bridge.calls).toHaveLength(3);
     const copies = listCopies(handle.db, episodeId);
     expect(copies.every((item) => item.status === "published")).toBe(true);
     expect(copies.every((item) => Boolean(item.externalUrl))).toBe(true);
@@ -121,7 +121,7 @@ describe("自媒体发布", () => {
       mode: "auto",
       bridge,
     });
-    expect(outcome.failed).toBe(2);
+    expect(outcome.failed).toBe(3);
     expect(listCopies(handle.db, episodeId).every((item) => item.status === "failed")).toBe(true);
   });
 
@@ -150,7 +150,7 @@ describe("自媒体发布", () => {
       bridge,
       now: new Date("2027-02-01T09:00:00Z"),
     });
-    expect(outcome.published).toBe(2);
+    expect(outcome.published).toBe(3);
     const job = bridge.calls.find((item) => item.platform === "xiaohongshu")!;
     const suffix = job.tags.length > 0 ? "\n\n" + job.tags.map((tag) => "#" + tag).join(" ") : "";
     expect(job.body.length + suffix.length).toBeLessThanOrEqual(1000);
@@ -179,8 +179,8 @@ describe("自媒体发布", () => {
       });
 
       expect(result.dispatched).toBe(1);
-      expect(result.outcomes[0].published).toBe(2);
-      expect(bridge.calls).toHaveLength(2);
+      expect(result.outcomes[0].published).toBe(3);
+      expect(bridge.calls).toHaveLength(3);
       expect(
         listCopies(fresh.db, episode.id).every((item) => item.status === "published"),
       ).toBe(true);
@@ -199,14 +199,14 @@ describe("自媒体发布", () => {
       bridge,
       now: new Date("2027-01-01T09:00:00Z"),
     });
-    expect(firstOutcome.published).toBe(2);
+    expect(firstOutcome.published).toBe(3);
 
     const secondOutcome = await publishEpisode(handle.db, actor, second, {
       mode: "auto",
       bridge,
       now: new Date("2027-01-01T10:00:00Z"),
     });
-    expect(secondOutcome.skipped).toBe(2);
+    expect(secondOutcome.skipped).toBe(3);
     expect(secondOutcome.reason ?? "").toContain("每日上限");
   });
 });

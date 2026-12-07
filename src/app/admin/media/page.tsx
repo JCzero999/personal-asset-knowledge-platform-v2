@@ -119,7 +119,7 @@ export default async function MediaPage() {
       active="/admin/media"
       kicker="系统 · 运营"
       title="自媒体运营"
-      description="从资产起一期，改写成小红书、公众号图文；到点交给本机桥接发布，评论里的问题只记题目、转回需求。平台不存账号密码，也不抓页面。"
+      description="从资产起一期，改写成小红书、公众号、抖音图文；到点交给本机桥接发布，评论里的问题只记题目、转回需求。平台不存账号密码，也不抓页面。"
       taxonomyCounts={{
         categories: vocabulary.categories.filter((item) => item.state === "active").length,
         tags: vocabulary.tags.length,

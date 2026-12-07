@@ -18,6 +18,7 @@ import {
   resolveCollectionForPlatform,
 } from "./collection-service";
 import { getEpisode } from "./episode-service";
+import { generateDouyinCopy, type DouyinCopyInput } from "./douyin-copy";
 import { isRecord, readBodyMarkdown, readTitle } from "./fields";
 import { activePlatforms, type MediaPlatform } from "./platforms";
 import {
@@ -160,15 +161,34 @@ function buildCopy(
   nowIso: string,
   body: string,
   collectionId: string | null,
+  tagsOverride?: string[],
 ): typeof mediaCopies.$inferInsert {
   const title = truncateTitle(episode.title, platform.titleMax);
+  const generatedTags = tagsOverride
+    ? tagsOverride
+        .map((tag) => tag.trim().replace(/^#+/, ""))
+        .filter((tag) => tag.length > 0 && tag.length <= 20)
+        .filter((tag, index, list) => list.indexOf(tag) === index)
+        .slice(0, platform.tagMax)
+    : [];
+  // 抖音要求 3–5 个话题。模型少给时用同一套确定性抽取补齐，
+  // 仍然凑不够就按实际数量发，不为凑数造无关标签。
+  const deterministicTags = extractTags(episode.topicText, episode.title, platform);
+  const baseTags = generatedTags.length > 0 ? generatedTags : deterministicTags;
+  const tags =
+    platform.id === "douyin" && baseTags.length < 3
+      ? [...baseTags, ...deterministicTags.filter((tag) => !baseTags.includes(tag))].slice(
+          0,
+          platform.tagMax,
+        )
+      : baseTags.slice(0, platform.tagMax);
   return {
     id: ulid(),
     episodeId: "",
     platform: platform.id,
     title,
     body,
-    tags: JSON.stringify(extractTags(episode.topicText, episode.title, platform)),
+    tags: JSON.stringify(tags),
     images: "[]",
     collectionId,
     coverPath: null,
@@ -208,7 +228,7 @@ export function readPreparePlatforms(raw: unknown): MediaPlatformId[] | undefine
   for (const item of raw) {
     const platform = active.find((candidate) => candidate.id === item);
     if (!platform) {
-      throw new ValidationError("目标平台只能是已接入的图文平台（小红书、公众号）", {
+      throw new ValidationError("目标平台只能是已接入的图文平台（小红书、公众号、抖音）", {
         field: "platforms",
       });
     }
@@ -251,6 +271,16 @@ export interface PrepareDeps {
    */
   wechatArticle?: (input: WechatArticleInput) => Promise<string>;
   /**
+   * 替身抖音图文生成器。测试用它避免真实模型请求；
+   * 不传时调用 `generateDouyinCopy`，没配模型或失败会退回纯文本。
+   */
+  douyinCopy?: (input: DouyinCopyInput) => Promise<{
+    body: string;
+    tags: string[];
+    source: "llm" | "fallback";
+    note: string | null;
+  }>;
+  /**
    * 自动配图。不传时按生产路径生成（测试运行器内自动 skipped）；
    * 传 false 关闭；单测可注入假生成器。
    */
@@ -264,14 +294,32 @@ export interface PrepareOptions {
   deps?: PrepareDeps;
 }
 
-async function bodyForPlatform(
+async function contentForPlatform(
   db: AppDatabase,
   episode: { title: string; topicText: string; bodyMarkdown: string },
   platform: MediaPlatform,
   deps: PrepareDeps | undefined,
-): Promise<string> {
+): Promise<{ body: string; tags?: string[] }> {
+  const plain = markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
+
+  if (platform.id === "douyin") {
+    const input: DouyinCopyInput = {
+      title: episode.title,
+      topicText: episode.topicText,
+      bodyMarkdown: episode.bodyMarkdown,
+      fallbackBody: plain,
+    };
+    const generated = deps?.douyinCopy
+      ? await deps.douyinCopy(input)
+      : await generateDouyinCopy(db, input);
+    return {
+      body: (generated.body.trim() || plain).slice(0, platform.bodyMax),
+      tags: generated.tags,
+    };
+  }
+
   if (platform.id !== "wechat_mp") {
-    return markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
+    return { body: plain };
   }
 
   const input: WechatArticleInput = {
@@ -281,10 +329,10 @@ async function bodyForPlatform(
   };
   if (deps?.wechatArticle) {
     const generated = await deps.wechatArticle(input);
-    return generated.trim() || episode.bodyMarkdown;
+    return { body: generated.trim() || episode.bodyMarkdown };
   }
   const generated = await generateWechatArticle(db, input);
-  return generated.body.trim() || episode.bodyMarkdown;
+  return { body: generated.body.trim() || episode.bodyMarkdown };
 }
 
 /**
@@ -357,15 +405,16 @@ export async function prepareCopies(
   for (const platform of platforms) {
     const existing = existingByPlatform.get(platform.id);
     if (existing && existing.status !== "draft") continue;
-    const body = await bodyForPlatform(db, episode, platform, options.deps);
+    const content = await contentForPlatform(db, episode, platform, options.deps);
     freshByPlatform.set(
       platform.id,
       buildCopy(
         episode,
         platform,
         nowIso,
-        body,
+        content.body,
         platform.id === "wechat_mp" ? wechatDefaultCollection?.id ?? null : null,
+        content.tags,
       ),
     );
   }

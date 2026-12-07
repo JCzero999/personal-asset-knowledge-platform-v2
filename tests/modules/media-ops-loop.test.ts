@@ -113,8 +113,8 @@ describe("运营循环身份与幂等", () => {
         bridge,
       });
       expect(first.dispatched).toBe(1);
-      expect(bridge.calls).toHaveLength(2);
-      expect(first.outcomes[0].published).toBe(2);
+      expect(bridge.calls).toHaveLength(3);
+      expect(first.outcomes[0].published).toBe(3);
 
       const second = await runMediaTick(fresh.db, {
         actor,
@@ -122,7 +122,7 @@ describe("运营循环身份与幂等", () => {
         bridge,
       });
       expect(second.dispatched).toBe(0);
-      expect(bridge.calls).toHaveLength(2);
+      expect(bridge.calls).toHaveLength(3);
     } finally {
       fresh.close();
     }
@@ -174,7 +174,7 @@ describe("运营循环身份与幂等", () => {
       const bridge = new FakeBridge();
       const locked = await dispatchDueEpisodes(fresh.db, actor, { bridge, now });
       expect(locked.dispatched).toBe(1);
-      expect(locked.outcomes[0].skipped).toBe(2);
+      expect(locked.outcomes[0].skipped).toBe(3);
       expect(locked.outcomes[0].staleRetried).toBe(0);
       expect(locked.outcomes[0].reason ?? "").toContain("发布中");
       expect(bridge.calls).toHaveLength(0);
@@ -183,10 +183,10 @@ describe("运营循环身份与幂等", () => {
       markPublishing(fresh, episodeId, staleAt);
       const retried = await dispatchDueEpisodes(fresh.db, actor, { bridge, now });
       expect(retried.dispatched).toBe(1);
-      expect(retried.outcomes[0].published).toBe(2);
-      expect(retried.outcomes[0].staleRetried).toBe(2);
+      expect(retried.outcomes[0].published).toBe(3);
+      expect(retried.outcomes[0].staleRetried).toBe(3);
       expect(retried.outcomes[0].reason ?? "").toContain("超时");
-      expect(bridge.calls).toHaveLength(2);
+      expect(bridge.calls).toHaveLength(3);
       expect(listCopies(fresh.db, episodeId).every((item) => item.status === "published")).toBe(
         true,
       );

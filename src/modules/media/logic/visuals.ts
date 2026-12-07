@@ -495,6 +495,7 @@ export interface ApplyVisualsResult {
  * 把生成结果写进各平台文案。
  *
  * - 小红书：`images = [封面, 流程图, 数据/金句]`，第一张同时做封面；
+ * - 抖音图文：与小红书同一组 3:4 封面与正文图（ADR-082）；
  * - 公众号：`images = [流程图, 数据/金句]`，封面单独用 2.35:1 的 `cover-wechat.png`；
  * - 正文里的图片占位替换成真实路径，不留 `{{flow}}` / `{{data}}`；
  * - 人工换成自己图片的文案保留原来的 images / coverPath，不硬覆盖。
@@ -539,7 +540,8 @@ export function applyVisualsToCopies(
     let desiredCover: string | null = null;
     let nextBody = row.body;
 
-    if (row.platform === "xiaohongshu") {
+    if (row.platform === "xiaohongshu" || row.platform === "douyin") {
+      // 抖音图文复用同一组 1080×1440 3:4 封面与正文图（ADR-082）。
       desiredImages = [result.coverPath, result.flowPath, result.secondaryPath].filter(
         (item): item is string => Boolean(item),
       );

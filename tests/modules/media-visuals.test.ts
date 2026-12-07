@@ -235,6 +235,12 @@ describe("每期封面与正文图", () => {
       expect(mp.body).not.toContain("{{");
       expect(mp.body).toContain(".png");
 
+      // 抖音图文复用同一组 3:4 封面与正文图（ADR-082）。
+      const douyin = copies.find((copy) => copy.platform === "douyin")!;
+      expect(douyin.coverPath?.endsWith("/cover.png")).toBe(true);
+      expect(douyin.images).toHaveLength(3);
+      expect(douyin.images[0]).toBe(douyin.coverPath);
+
       const again = await generateEpisodeVisuals(handle.db, actor, episode.id, {
         outputRoot,
         runner,
@@ -278,7 +284,7 @@ describe("每期封面与正文图", () => {
         visuals: noChrome,
       });
 
-      expect(outcome.manual).toBe(2);
+      expect(outcome.manual).toBe(3);
       expect(outcome.published).toBe(0);
       expect(bridge.calls).toHaveLength(0);
       expect(outcome.reason).toContain("Chrome");

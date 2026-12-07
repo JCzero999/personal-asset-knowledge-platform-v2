@@ -118,6 +118,7 @@
 - [x] 2026-12-07 内容自动排期（ADR-081）：`media_settings` 新增 `auto_schedule_enabled`（默认开启）与 `auto_schedule_time`（默认 `20:00`，本机时区），`/admin/media` 可关可改。运营循环每轮先把 `publishAt` 为空且状态 `draft` / `ready` 的期排到下一个可用本地发布日；当天时间已过排次日；每天最多 1 期，已有 `publishAt` 不覆盖。排期后文案 `draft → queued`、期 `ready → scheduled`，到期仍走既有发布：小红书 auto 交给桥接，公众号停在发表前。装配生成的一期也会补排期。迁移 `0030_auto_schedule.sql`；证据 `docs/reviews/2026-12-07-auto-schedule.md`。
 - [x] 2026-12-07 已通过需求自动装配知识包与一期（`docs/24_SELF_LOOP_AUDIT.md` 第 4 节第 2 项，ADR-079）：`media_settings.demand_daily_assembly` 默认关闭，`/admin/media` 可开关并查看最近记录；运营循环每天最多 1 次，只取 `approved`，7 天同指纹去重；复用 `generateKnowledgePack → createEpisode → prepareCopies`，产物 `generated_by=auto-assembly` 并保留 `demand_topic_id`；失败写 `demand_assembly_runs` 的 `failed` 与原因、当天不重试；不设 `publishAt`，不自动发布、不打分、不进内库。证据 `docs/reviews/2026-12-07-self-loop-2.md`。
 - [x] 2026-12-07 本机弹窗与公众号待发表提醒（`docs/24_SELF_LOOP_AUDIT.md` 第 4 节第 4 项收尾）：主人选定本机弹窗；新增 `LocalToastNotifier`（Windows WinRT toast，失败回退托盘气泡，默认启用，`OPS_TOAST_DISABLED=1` 关闭），接入现有 `OpsNotifier` 链。公众号文案停在发表前（`wechat_mp`、`draft/queued/manual`、无 `externalUrl` / `publishedAt`）时，每份文案每个本机本地日最多一条汇总提醒，去重写 `data/ops/pending-publish.json`；`status.json` 与 `/admin/media` 显示待发表清单，登记已发布后停止。证据 `docs/reviews/2026-12-07-self-loop-4b.md`。
+- [x] 2026-12-07 多平台发布扩展：抖音图文接入（ADR-082）：`douyin` 从 `planned` 改为可发布的图文平台（不做视频），限制按保守值——标题 20 字、正文 1000 字、话题最多 5 个、图片最多 12 张且至少 1 张、封面 3:4。`prepareCopies` 复用去 AI 味规则生成短标题、口语正文和 3–5 个话题；配图复用每期 1080×1440 封面与正文图。发布走本机桥接 `media-bridge.mts` 的抖音图文分支（同一个 `media-publish` Space，需主人扫码登录一次）；登录态失效 / 页面改版 / ego 无结果返回 `manual` 并写原因，不点发布、不写假 URL。自动排期到点与小红书同规则，缺封面或正文图停在 `manual`；公众号待发表提醒不受影响。真实发布未验证。证据 `docs/reviews/2026-12-07-douyin.md`。
 
 ### 人怎么用
 
@@ -158,8 +159,8 @@
 
 用户确认四步里的第三、第四步是并列分支，并新增第 10 节到蓝图。当前落地范围：
 
-- 可用：小红书图文（ego lite 桥接）、公众号图文（官方 API）。
-- 只登记：抖音视频、视频号视频（`planned`）。
+- 可用：小红书图文（ego lite 桥接）、公众号图文（官方 API / 页面填写）、抖音图文（ego lite 桥接，ADR-082）。
+- 只登记：视频号视频（`planned`）；抖音视频不做。
 - 一次性本机登录：`npm run media:login`；桥接启动：`npm run media:bridge`。
 - 自动发布与需求自动通过都默认关闭，需在页面显式打开。
 - 轮播图与合集已进数据模型；小红书一次可传多张，公众号取第一张当封面。
@@ -203,3 +204,4 @@
 - 2026-12-07（后续工作，P0-1 配图）：公众号默认 1 张流程图 + 至少 1 张重点图，生成侧自动补占位；本机 Chrome 渲染 PNG，桥接按段粘贴文本并走编辑器本地上传插图；复用 p6 重填 3 张真实图片，未发表。见 ADR-075。
 - 2026-12-07（后续工作，公众号合集）：公众号接入已有合集模型，文案默认归入本期同名合集或该平台唯一合集；发布工单带合集名，桥接在编辑器里选中或新建，登记已发布时记合集；真实库已建「简历与求职」并挂到本期，p6 已显示合集，未发表。见 ADR-076。
 - 2026-12-07（后续工作，公众号首篇发表）：公众号「应届生转行简历初筛通过法」真实发表，稳定链接已回填平台；文案状态 `published`，审计记录合集「简历与求职」，文章页校验标题、正文、3 张图与合集均正常。
+- 2026-12-07（后续工作，抖音图文）：`douyin` 从 `planned` 改为可发布的图文平台，接入文案生成、配图复用、本机桥接发布与自动排期；失败降级 `manual`、不伪造成功。真实发布未验证，等主人扫码登录。见 ADR-082。

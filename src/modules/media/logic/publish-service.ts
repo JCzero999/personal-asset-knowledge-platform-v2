@@ -300,15 +300,17 @@ export async function publishEpisode(
     if (
       visual !== null &&
       visual.status !== "skipped" &&
-      (copy.platform === "xiaohongshu" || copy.platform === "wechat_mp")
+      (copy.platform === "xiaohongshu" ||
+        copy.platform === "wechat_mp" ||
+        copy.platform === "douyin")
     ) {
       const missingVisual =
         visual.status === "manual" || visual.status === "failed"
           ? visual.reason ?? "自动配图没有产出封面"
           : !copy.coverPath || !visualFileExists(copy.coverPath)
             ? `缺封面图：${platform.name}没有可用的 coverPath`
-            : copy.platform === "xiaohongshu" && copy.images.length === 0
-              ? "缺正文图：小红书至少需要一张图"
+            : copy.images.length < platform.imageMin
+              ? `缺正文图：${platform.name}至少需要 ${platform.imageMin} 张图`
               : copy.platform === "wechat_mp" &&
                   /\{\{(?:visual:)?(flow|data|quote)\}\}/.test(copy.body)
                 ? "正文还有未解析的图片占位"
@@ -437,6 +439,16 @@ export async function dispatchDueEpisodes(
 
   const outcomes: PublishOutcome[] = [];
   for (const row of due) {
+    const copies = listCopies(db, row.id);
+    const unfinished = copies.filter((copy) => copy.status !== "published");
+    // 已经停在「等你点发布」的期不要每轮再开一次浏览器：manual 是人工确认位，
+    // 不是可自动重试的失败。修好登录 / 桥接后在页面点发布或重新排期即可。
+    if (
+      unfinished.length > 0 &&
+      unfinished.every((copy) => copy.status === "manual")
+    ) {
+      continue;
+    }
     outcomes.push(
       await publishEpisode(db, actor, row.id, {
         bridge: options.bridge,

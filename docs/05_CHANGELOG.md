@@ -1,3 +1,17 @@
+## 2026-12-07（抖音图文接入：平台注册、文案、桥接与自动发布）
+
+- 新增 ADR-082：抖音从 `planned` 改为可发布的图文平台（不做视频），发布沿用「本机 ego lite 专用 Space + 现有个人账号」的既有边界，失败降级 `manual`、不伪造成功。
+- `src/modules/media/logic/platforms.ts`：`douyin` 改为 `contentKind=image-text`、`state=active`、`driver=bridge`；限制按保守值——标题 20 字、正文 1000 字、话题最多 5 个、图片最多 12 张且至少 1 张、封面 3:4。新增 `imageMin` 字段，小红书 / 抖音为 1，公众号为 0。
+- 新增 `src/modules/media/logic/douyin-copy.ts`：复用公众号去 AI 味规则的口语化改写，正文 200–500 字，末尾解析 3–5 个话题；模型不可用或输出不合格时退回纯文本。`prepareCopies` 为抖音生成短标题、口语正文和 3–5 个话题；模型少给话题时用同一套确定性抽取补齐，不为凑数造无关标签。
+- 配图：`applyVisualsToCopies` 让抖音复用每期 1080×1440 的 3:4 封面、流程图和数据 / 金句卡，封面单独写 `coverPath`。
+- 发布前检查：`publishEpisode` 的自动分支把抖音纳入「必须有封面和至少 1 张正文图」，缺图停在 `manual` 并写原因，不调用桥接；到点自动发布与小红书同规则。
+- 桥接 `scripts/media-bridge.mts` 新增抖音图文分支：同一个 `media-publish` Space 打开创作中心「发布图文」，上传图片、填短标题 / 口语正文 / 3–5 个话题后点发布。登录态失效、找不到图片入口 / 标题 / 正文编辑框 / 发布按钮、ego lite 无结果都返回 `manual` 并说明原因，不点发布、不写假 URL。`--check` / `/health` 返回 `douyinMode=image-text`；`--login` 同时打开抖音创作中心。
+- 页面文案与模块说明：`/admin/media` 描述、`manifest.ts`、`policy.md`、`README.md` 补上抖音图文；视频号仍为 `planned`。
+- 新增 `tests/modules/media-douyin.test.ts` 7 条：平台登记与限制、短标题 / 口语正文 / 3–5 话题、超限拒绝、缺图不调桥接、桥接 `manual` 不写假链接、停在 `manual` 后下一轮 tick 不重发、与自动排期串联的假桥接发布。既有默认平台数从 2 改为 3 的断言同步更新。
+- `dispatchDueEpisodes` 跳过「未发布文案全部是 `manual`」的期：`manual` 是人工确认位，避免自动模式每 10 分钟重复开浏览器；修好登录 / 桥接后在页面点发布或重新排期。
+- 文档：`docs/modules/media.md`、`docs/06_API.md` 7.13、`HANDOFF_PROMPT.md`、`plan.md`、`docs/22_TODO.md` P1-1；证据见 `docs/reviews/2026-12-07-douyin.md`。真实发布未验证，需要主人先在 ego lite 的 `media-publish` Space 扫码登录抖音。
+
+
 ## 2026-12-07（内容自动排期：ready 期自动排到每天 20:00）
 
 - 新增 ADR-081：新一期生成后自动排到每天 20:00（本机时区）；规则默认开启、页面可关可改时间。只排 `publishAt` 为空且状态 `draft` / `ready` 的期，已有排期不覆盖。

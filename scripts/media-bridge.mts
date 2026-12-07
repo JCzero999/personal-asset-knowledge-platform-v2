@@ -3,8 +3,9 @@
  *
  * 跑在本机 127.0.0.1，只接受带 token 的工单：
  * - 小红书：调用 ego lite（ego-browser）在独立 Space 里像人一样填写，必要时点发布；
+ * - 抖音图文：同一个 Space 里打开创作中心，上传图片、填标题正文话题后点发布；
  * - 公众号：有 appid/secret 时走官方草稿 + 发布接口，没有就退回 ego lite 填写；
- * - 抖音 / 视频号：视频后置，先返回未接入；
+ * - 视频号：视频后置，先返回未接入；
  * - 只读评论：用同一个 Space 打开使用者自己已发布的小红书作品，读取可见评论文字。
  *   不回复、不点赞、不关注、不发私信，只滚动和读取。
  *
@@ -12,6 +13,9 @@
  * - 不存平台密码，不使用 Cookie 文件；登录态留在 ego lite 自己的 Space/配置里；
  * - 只在 127.0.0.1 监听；平台侧只发工单，不认识平台页面；
  * - 桥接没起时平台自动退回「等你点发布」，不会伪造成功。
+ * - 抖音只做图文（ADR-082）：复用本系统生成的 3:4 封面与正文图，不发布视频，
+ *   不关注、不点赞、不评论；登录态失效或页面结构变化时返回 manual 并说明原因，
+ *   不点发布、不写假 URL。抖音一个工单一次，不批量、不多账号。
  * - 评论读取只接受 xiaohongshu.com 的笔记链接，每次最多 5 条作品、50 条评论，
  *   作品之间至少间隔 2.5 秒；登录态失效时返回 skipped，不当作成功。
  *
@@ -297,6 +301,183 @@ async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
   if (parsed) return parsed;
   return {
     ok: false,
+    message:
+      `ego lite 没有返回结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
+/* ---------------- 抖音图文（ADR-082） ---------------- */
+
+/**
+ * 抖音图文发布：在同一个 media-publish Space 里打开创作中心。
+ *
+ * 只发图文，不碰视频；图片用本系统生成的 3:4 封面与正文图。
+ * 登录态失效、找不到图片上传入口 / 标题 / 正文编辑框、找不到发布按钮，
+ * 都返回 manual 并说明原因，不点发布、不写假 URL。一个工单一次，不批量。
+ */
+const DOUYIN_SCRIPT = (job: PublishJob) => `
+const images = (${JSON.stringify(job.images)}).map((item) => absolute(item)).filter(Boolean);
+const job = ${JSON.stringify({
+  title: job.title,
+  body: job.body,
+  tags: job.tags,
+  autoClick: job.autoClick,
+})};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+const finish = async (payload) => {
+  emit(payload);
+  try {
+    if (task) await task.finish({ keep: true });
+  } catch {}
+  process.exit(0);
+};
+try {
+  const spaces = await listTaskSpaces();
+  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
+  if (!entry) {
+    task = await taskSpace(${JSON.stringify(SPACE)});
+  } else if (entry.ownership === "agent") {
+    task = await taskSpace(entry.id);
+  } else if (entry.ownership === "agentDelegatedToUser") {
+    task = await takeOverTaskSpace(entry.id);
+  } else {
+    emit({ ok: false, manual: true, message: "发布空间在你手里，先处理完再发抖音。" });
+    process.exit(0);
+  }
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  await page.goto("https://creator.douyin.com/creator-micro/content/upload", { timeout: 60000 });
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(2000);
+
+  const loggedOut = await page.evaluate(() => {
+    if (/\\/login|passport|sso/i.test(location.href)) return true;
+    return /扫码登录|登录后发布|手机号登录|验证码登录/.test(document.body.innerText || "");
+  });
+  if (loggedOut) {
+    return finish({ ok: false, manual: true, message: "抖音登录态失效了，先运行 npm run media:login 扫码，再发。" });
+  }
+
+  if (job.images.length === 0) {
+    return finish({ ok: false, manual: true, message: "抖音图文至少需要一张图，先给这一期配图。" });
+  }
+
+  // 先找图片上传框；没有就切到「发布图文」，找不到就当页面改版，不猜视频入口。
+  const findImageInput = () => page.evaluate(() => {
+    const inputs = [...document.querySelectorAll("input[type=file]")];
+    return inputs.findIndex((el) => /image|\\.jpg|\\.jpeg|\\.png|\\.webp/i.test(el.accept || ""));
+  });
+  let imageIndex = await findImageInput();
+  if (imageIndex < 0) {
+    await page.click('text="发布图文"', { label: "切换到发布图文" }).catch(() => {});
+    await page.waitForTimeout(1200);
+    imageIndex = await findImageInput();
+  }
+  if (imageIndex < 0) {
+    return finish({ ok: false, manual: true, message: "没找到抖音图文的图片上传入口，页面可能改版了，请手动发布。" });
+  }
+  await page.setInputFiles("css=input[type=file] >> nth=" + imageIndex, job.images);
+  await page.waitForTimeout(Math.min(20000, 3000 + job.images.length * 1500));
+
+  const titleSelector = 'input[placeholder*="标题"]';
+  const titleVisible = await page
+    .waitForSelector(titleSelector, { state: "visible", timeout: 30000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!titleVisible) {
+    return finish({ ok: false, manual: true, message: "没找到抖音图文的标题输入框，页面可能改版了，请手动发布。" });
+  }
+  await page.fill(titleSelector, job.title);
+
+  const bodyText = job.tags.length > 0
+    ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
+    : job.body;
+  const editorVisible = await page
+    .waitForSelector('div[contenteditable="true"]', { state: "visible", timeout: 30000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!editorVisible) {
+    return finish({ ok: false, manual: true, message: "没找到抖音图文的正文编辑框，页面可能改版了，请手动发布。" });
+  }
+  await page.evaluate((text) => {
+    const el = document.querySelector('div[contenteditable="true"]');
+    if (!el) return false;
+    el.focus();
+    el.innerText = text;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    return true;
+  }, bodyText);
+  await page.waitForTimeout(1200);
+
+  const filled = await page.evaluate(() => {
+    const title = document.querySelector('input[placeholder*="标题"]');
+    const el = document.querySelector('div[contenteditable="true"]');
+    return {
+      title: title ? (title.value || "").trim().length : 0,
+      body: el ? (el.innerText || "").trim().length : 0,
+    };
+  });
+  if (filled.title < 1 || filled.body < 5) {
+    return finish({
+      ok: false,
+      manual: true,
+      message: "标题或正文没填上（标题 " + filled.title + " 字，正文 " + filled.body + " 字），请手动补一下。",
+    });
+  }
+
+  if (!job.autoClick) {
+    return finish({ ok: true, manual: true, message: "已填写，停在发布按钮前，等你点发布" });
+  }
+
+  const clicked = await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll("button")];
+    const button = buttons.find((el) => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        (el.innerText || "").trim() === "发布" &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.visibility !== "hidden" &&
+        !el.disabled &&
+        !/disabled/.test(String(el.className))
+      );
+    });
+    if (!button) return "no-btn";
+    button.click();
+    return "clicked";
+  });
+  if (clicked !== "clicked") {
+    return finish({ ok: false, manual: true, message: "已填写，但没找到可点的「发布」按钮，请手动发布。" });
+  }
+  await page.waitForTimeout(6000);
+
+  const text = await page.evaluate(() => document.body.innerText.slice(0, 2000));
+  const success = /发布成功|作品发布成功|已发布/.test(text);
+  return finish(
+    success
+      ? { ok: true, externalUrl: null, message: "已点击发布，页面显示发布成功" }
+      : { ok: false, message: "点了发布，但没有看到成功提示：" + text.slice(0, 120) },
+  );
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, manual: true, message: "抖音发布失败（页面结构可能变了）：" + String(error).slice(0, 200) });
+  process.exit(0);
+}
+`;
+
+async function publishDouyin(job: PublishJob): Promise<PublishResult> {
+  const scriptPath = writeJobScript(job, DOUYIN_SCRIPT(job));
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoResult(result.stdout, result.stderr);
+  if (parsed) return parsed;
+  // 拿不到结果说明 ego lite 或页面本身出了问题；抖音按「等你点发布」降级，
+  // 不把它记成发布成功，也不在下一次 tick 静默重试出假结果。
+  return {
+    ok: false,
+    manual: true,
     message:
       `ego lite 没有返回结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -1219,6 +1400,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 async function handlePublish(job: PublishJob): Promise<PublishResult> {
   if (job.platform === "xiaohongshu") return publishXiaohongshu(job);
+  if (job.platform === "douyin") return publishDouyin(job);
   if (job.platform === "wechat_mp") return publishWechatMp(job);
   return { ok: false, message: `${job.platform} 是视频平台，第一版还没接` };
 }
@@ -1236,6 +1418,7 @@ async function main(): Promise<void> {
           jobDir: JOB_DIR,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
+          douyinMode: "image-text",
           commentsReadOnly: true,
           commentsMaxWorks: 5,
           commentsMaxComments: 50,
@@ -1263,7 +1446,11 @@ await xhs.goto("https://creator.xiaohongshu.com/publish/publish?source=official"
 console.log("已打开小红书创作中心，请扫码/登录。");
 const mp = await task.newPage();
 await mp.goto("https://mp.weixin.qq.com/", { timeout: 60000 }).catch(() => {});
-console.log("已打开公众号后台，请扫码/登录。两个页面都留着，登录完再关。");
+console.log("已打开公众号后台，请扫码/登录。");
+const dy = await task.newPage();
+await dy.goto("https://creator.douyin.com/creator-micro/content/upload", { timeout: 60000 }).catch(() => {});
+console.log("已打开抖音创作中心，请扫码/登录（只发图文）。");
+console.log("三个页面都留着，登录完再关。");
 await task.handOff();
 `;
     mkdirSync(JOB_DIR, { recursive: true });
@@ -1290,6 +1477,7 @@ await task.handOff();
           space: SPACE,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
+          douyinMode: "image-text",
           commentsReadOnly: true,
         });
       }
