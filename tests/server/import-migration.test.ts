@@ -251,8 +251,8 @@ describe("0012 导入作业迁移", () => {
       const applied = upgraded.sqlite
         .prepare("select count(*) as n from __drizzle_migrations")
         .get() as { n: number };
-      // 当前 journal 条数（0000–0030）。再加迁移时这里要跟着变。
-      expect(applied.n).toBe(31);
+      // 当前 journal 条数（0000–0031）。再加迁移时这里要跟着变。
+      expect(applied.n).toBe(32);
     } finally {
       upgraded.close();
     }
@@ -263,7 +263,7 @@ describe("0012 导入作业迁移", () => {
     try {
       expect(
         reopened.sqlite.prepare("select count(*) as n from __drizzle_migrations").get(),
-      ).toEqual({ n: 31 });
+      ).toEqual({ n: 32 });
       expect(
         reopened.sqlite.prepare("select title from objects where id = ?").get(work.id),
       ).toEqual({ title: "存量作品" });
@@ -432,7 +432,7 @@ describe("0015 未提炼迁移", () => {
 
       expect(
         upgraded.sqlite.prepare("select count(*) as n from __drizzle_migrations").get(),
-      ).toEqual({ n: 31 });
+      ).toEqual({ n: 32 });
     } finally {
       upgraded.close();
     }
@@ -446,7 +446,7 @@ describe("0015 未提炼迁移", () => {
       ).toEqual({ n: 3 });
       expect(
         reopened.sqlite.prepare("select count(*) as n from __drizzle_migrations").get(),
-      ).toEqual({ n: 31 });
+      ).toEqual({ n: 32 });
     } finally {
       reopened.close();
     }
@@ -515,7 +515,7 @@ describe("0017 批次进度标记", () => {
 
       expect(
         upgraded.sqlite.prepare("select count(*) as n from __drizzle_migrations").get(),
-      ).toEqual({ n: 31 });
+      ).toEqual({ n: 32 });
     } finally {
       upgraded.close();
     }

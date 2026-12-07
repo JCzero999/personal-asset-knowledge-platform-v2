@@ -15,6 +15,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "
 
 import { syncOrders } from "../src/modules/delivery/logic/order-sync";
 import { runDemandCollectTick } from "../src/modules/demand";
+import { runRadarCollectTick } from "../src/modules/radar";
 import {
   collectOwnComments,
   createOpsNotifiersFromEnv,
@@ -211,6 +212,23 @@ async function tickOnce(): Promise<void> {
       console.log(stamp(), "需求采集失败：", error);
     }
 
+    let radar: unknown = null;
+    try {
+      const result = await runRadarCollectTick(handle.db, ownerActor);
+      radar = result;
+      if (result) {
+        console.log(
+          stamp(),
+          "选题雷达完成：新增",
+          result.inserted,
+          "，重复",
+          result.duplicates,
+        );
+      }
+    } catch (error) {
+      console.log(stamp(), "选题雷达失败：", error);
+    }
+
     let media: unknown = null;
     try {
       const result = await runMediaTick(handle.db, { actor: ownerActor });
@@ -370,6 +388,7 @@ async function tickOnce(): Promise<void> {
       lastTickAt: stamp(),
       last_sync: synced,
       demand,
+      radar,
       media,
       assembly,
       comments,

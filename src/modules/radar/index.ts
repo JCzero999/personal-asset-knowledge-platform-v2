@@ -1,0 +1,53 @@
+/** 选题雷达公开入口。其它模块不引用这里的内部文件。 */
+export {
+  RADAR_MAX_ITEMS,
+  RADAR_SOURCES,
+  RADAR_SOURCE_SETTING_KEYS,
+  getRadarSource,
+  type RadarSourceConfig,
+  type RadarSourceSelectors,
+} from "./logic/adapters";
+export {
+  approveRadarCandidate,
+  dismissRadarCandidate,
+  insertRadarCandidates,
+  listRadarCandidates,
+  normalizeRadarCandidate,
+  radarCandidateCounts,
+  type ApproveRadarResult,
+  type RadarBridgeItem,
+} from "./logic/candidates";
+export {
+  collectRadar,
+  HttpRadarBridge,
+  listRadarRuns,
+  radarBridgeFromEnv,
+  radarSourceIsPublic,
+  RADAR_DAILY_ROUNDS,
+  RADAR_MIN_GAP_MS,
+  RadarBridgeUnavailableError,
+  type CollectRadarOptions,
+  type RadarBridge,
+  type RadarBridgeRequest,
+  type RadarBridgeResult,
+} from "./logic/collect";
+export {
+  normalizeRadarSignals,
+  normalizeRadarSummary,
+  normalizeRadarTitle,
+  radarFingerprint,
+} from "./logic/fingerprint";
+export {
+  parseRadarCollectHour,
+  radarCollectTriggerLabel,
+  readRadarLastRun,
+  runRadarCollectTick,
+  shouldCollectRadar,
+  RADAR_LAST_RUN_KEY,
+} from "./logic/schedule";
+export {
+  defaultRadarSettings,
+  isRadarSourceEnabled,
+  readRadarSettings,
+  saveRadarSettings,
+} from "./logic/settings";

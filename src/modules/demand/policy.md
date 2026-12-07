@@ -4,6 +4,8 @@
 
 线索自动转需求（ADR-080）只由 media 模块在写入线索时调用本模块的 `createLeadDemandTopic`；生成结果仍是 `pending`，来源记 `lead` 并回指 lead id，不自动通过、不自动装配。
 
+选题雷达（ADR-083）只由 radar 模块在候选通过时调用本模块的 `createRadarDemandTopic`；生成结果仍是 `pending`，渠道按平台记录，来源 `radar:<候选 id>`，不自动通过、不送自动审核白名单。
+
 适用：每日合规采集、手工补录、审核队列。
 不适用：把题目写成知识资产、自动打分、上架、收款。那些不在本模块。
 

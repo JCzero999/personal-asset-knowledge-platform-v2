@@ -2253,6 +2253,28 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 2026-12-07：`/api/admin/media/settings` 增加 `autoScheduleEnabled` / `autoScheduleTime`；运营循环每轮自动排期，不新增 HTTP 路径（ADR-081）。
 2026-12-07：抖音从 `planned` 改为可发布的图文平台，`platforms` 允许 `douyin`，发布走本机桥接的图文页面；不新增 HTTP 路径，接口路径与字段不变（ADR-082）。
 
+### 7.14 选题雷达（ADR-083）
+
+只读公开列表 / 热点页，给需求页提供待审核候选。它**不搬正文、不下图、不存作者账号**；采集动作在本机桥接，桥接或登录不可用时只记 `skipped`，不报 500。
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/radar?status=pending\|all` | `system:read` | `{ settings, counts, candidates, runs, lastRun, collectTrigger }`；默认待审核 |
+| PATCH | `/api/admin/radar` | `settings:write` | `{ enabled, sources? }`；`sources` 里只更新显式给出的平台；审计 `radar.settings.update` |
+| POST | `/api/admin/radar/collect` | `settings:write` | 马上抓一轮。不看每日窗口，但仍受总开关、每源开关、30 秒间隔与每天每源 3 轮上限约束；桥接 / 登录不可用返回 200 + `skipped` |
+| POST | `/api/admin/radar/candidates/{id}` | `settings:write` | `{ action: "approve" \| "dismiss" }`。approve 生成一条 `pending` 需求主题并把候选标成 `promoted`；重复 approve 幂等 |
+
+几条边界：
+
+- **来源**：小红书公开发现页、抖音公开热点页、B站公开热门页尝试采集；公众号、视频号没有公开的列表 / 热点 / 搜索页，固定 `skipped` 并写原因，不读登录后台。
+- **限速**：每源每轮 1 次列表页；同源两轮间隔 ≥30 秒；每源每天 ≤3 轮；运营循环每天固定窗口（默认 `04:40` 后，`RADAR_COLLECT_HOUR` 可改小时）触发一轮。
+- **开关**：总开关与每源开关默认开启；关闭后不抓、不写候选，「立即采集」也只返回 `skipped`。
+- **候选对象**：`id`、`platform`、`title`、`url`、`signals`（JSON，点赞 / 阅读 / 热度 / 排名等）、`summary`（≤120 字）、`firstSeenAt`、`status`、`promotedTopicId`。不包含正文、图片、作者或账号。
+- **通过之后**：写 `demand_topics`，`status=pending`，渠道按平台记 `xiaohongshu` / `wechat_mp` / `douyin` / `bilibili` / `wechat_channels`，`source_topic_id = radar:<候选 id>`；不自动 `approved`、不送自动审核白名单、不自动装配。
+- **去重**：标题按 NFKC、小写、去空白与标点生成指纹；`(owner_sub, fingerprint)` 唯一，重复只计 `duplicates`。
+
+2026-12-07：新增选题雷达 3 个 `route.ts`、4 条方法（ADR-083）。
+
 ---
 
 ## 8. 大模型配置（`settings:*`，仅管理员）

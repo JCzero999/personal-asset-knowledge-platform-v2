@@ -2,6 +2,7 @@
 export {
   createLeadDemandTopic,
   createManualDemandTopic,
+  createRadarDemandTopic,
   listApprovedDemandTopics,
   listDemandTopics,
   parseDemandListFilter,

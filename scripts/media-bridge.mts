@@ -35,6 +35,11 @@ import {
   markdownToWechatPlainText,
   splitWechatImageBlocks,
 } from "../src/modules/media/logic/wechat-html";
+import {
+  getRadarSource,
+  RADAR_SOURCES,
+  type RadarSourceConfig,
+} from "../src/modules/radar/logic/adapters";
 
 try {
   process.loadEnvFile(".env.local");
@@ -86,6 +91,18 @@ interface CommentCollectResult {
   comments?: { text: string; work?: string | null }[];
   worksScanned?: number;
   message?: string;
+}
+
+/** 选题雷达的只读采集工单：一个来源一次，只带平台名，不接任意 URL。 */
+interface RadarCollectJob {
+  platform: string;
+}
+
+interface RadarCollectResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  items?: { title: string; url: string; summary: string; signals: Record<string, string> }[];
 }
 
 function log(...args: unknown[]): void {
@@ -1374,6 +1391,136 @@ async function collectXiaohongshuComments(job: CommentCollectJob): Promise<Comme
   };
 }
 
+/* ---------------- 选题雷达只读采集（ADR-083） ---------------- */
+
+/**
+ * 在同一个 media-publish Space 打开来源的公开列表 / 热点页，只读条目。
+ * 不点任何按钮、不翻页、不进主页、不读正文；0 条目或登录 / 验证提示都算 skipped。
+ */
+const RADAR_SCRIPT = (source: RadarSourceConfig) => `
+const cfg = ${JSON.stringify(source)};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+  const spaces = await listTaskSpaces();
+  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
+  if (!entry) {
+    task = await taskSpace(${JSON.stringify(SPACE)});
+  } else if (entry.ownership === "agent") {
+    task = await taskSpace(entry.id);
+  } else if (entry.ownership === "agentDelegatedToUser") {
+    task = await takeOverTaskSpace(entry.id);
+  } else {
+    emit({ ok: false, skipped: true, reason: "发布空间在你手里，先处理完再抓选题。" });
+    process.exit(0);
+  }
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  await page.goto(cfg.entryUrl, { timeout: 60000 });
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(1200);
+
+  // 只滚动当前列表，加载首屏更多条目；不点分页、不翻页。
+  for (let i = 0; i < 2; i += 1) {
+    await page.evaluate(() => window.scrollBy(0, Math.max(600, window.innerHeight)));
+    await page.waitForTimeout(800);
+  }
+
+  const items = await page.evaluate((config) => {
+    const pick = (node, selector) => {
+      if (!selector) return null;
+      try {
+        return node.querySelector(selector);
+      } catch {
+        return null;
+      }
+    };
+    const out = [];
+    const seen = new Set();
+    let nodes = [];
+    try {
+      nodes = [...document.querySelectorAll(config.selectors.item)];
+    } catch {
+      nodes = [];
+    }
+    for (const node of nodes) {
+      if (out.length >= config.maxItems) break;
+      const titleEl = pick(node, config.selectors.title) || node;
+      const linkEl = pick(node, config.selectors.link) || node.querySelector("a");
+      const title = (titleEl.textContent || "").replace(/\\s+/g, " ").trim();
+      const href = linkEl ? linkEl.getAttribute("href") || linkEl.href || "" : "";
+      let url = "";
+      try {
+        url = new URL(href, location.origin).toString();
+      } catch {
+        url = "";
+      }
+      if (title.length < 2 || title.length > 200 || !url || seen.has(url)) continue;
+      seen.add(url);
+      const summaryEl = pick(node, config.selectors.summary);
+      const summary = (summaryEl?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+      const signals = {};
+      for (const metric of config.selectors.metrics || []) {
+        const el = pick(node, metric.selector);
+        if (!el) continue;
+        const text = (el.textContent || "").replace(/\\s+/g, " ").trim();
+        if (text) signals[metric.label] = text.slice(0, 40);
+      }
+      out.push({ title, url, summary, signals });
+    }
+    return out;
+  }, cfg);
+
+  const bodyText = await page.evaluate(() => (document.body.innerText || "").slice(0, 4000));
+  const loginHint = /扫码登录|请登录|登录后|安全验证|验证码|访问异常|滑动验证|人机验证/.test(bodyText);
+  await task.finish({ keep: "all" });
+
+  if (items.length === 0) {
+    emit({
+      ok: false,
+      skipped: true,
+      reason: loginHint
+        ? "页面要求登录或验证，先扫码 / 完成验证后再抓"
+        : "页面没有读到公开条目（可能改版或需要登录）",
+    });
+  } else {
+    emit({ ok: true, items });
+  }
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, skipped: true, reason: "读取公开页面失败：" + String(error).slice(0, 200) });
+  process.exit(0);
+}
+`;
+
+async function collectRadarSource(job: RadarCollectJob): Promise<RadarCollectResult> {
+  const source = getRadarSource(job.platform);
+  if (!source) {
+    return { ok: false, skipped: true, reason: "不认识的选题来源" };
+  }
+  if (!source.publiclyAccessible || !source.selectors) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: source.unavailableReason ?? "这个来源没有公开入口",
+    };
+  }
+  const scriptPath = writeNamedScript(
+    `radar-${source.platform}-${Date.now()}`,
+    RADAR_SCRIPT(source),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<RadarCollectResult>(result.stdout, result.stderr);
+  if (parsed) return parsed;
+  return {
+    ok: false,
+    skipped: true,
+    reason:
+      `ego lite 没有返回雷达结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
 /* ---------------- HTTP ---------------- */
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -1422,6 +1569,11 @@ async function main(): Promise<void> {
           commentsReadOnly: true,
           commentsMaxWorks: 5,
           commentsMaxComments: 50,
+          radarReadOnly: true,
+          radarSources: RADAR_SOURCES.map((source) => ({
+            platform: source.platform,
+            public: source.publiclyAccessible,
+          })),
         },
         null,
         2,
@@ -1479,6 +1631,11 @@ await task.handOff();
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
           douyinMode: "image-text",
           commentsReadOnly: true,
+          radarReadOnly: true,
+          radarSources: RADAR_SOURCES.map((source) => ({
+            platform: source.platform,
+            public: source.publiclyAccessible,
+          })),
         });
       }
 
@@ -1554,6 +1711,18 @@ await task.handOff();
         });
         log("评论采集结果", result.ok, result.skipped ?? false, result.comments?.length ?? 0);
         return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
+      }
+
+      if (req.method === "POST" && req.url === "/radar/collect") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as Partial<RadarCollectJob>;
+        if (typeof body.platform !== "string" || !body.platform.trim()) {
+          return sendJson(res, 400, { ok: false, message: "缺少来源名" });
+        }
+        log("收到选题雷达采集", body.platform);
+        const result = await collectRadarSource({ platform: body.platform.trim() });
+        log("选题雷达结果", body.platform, result.ok, result.skipped ?? false, result.items?.length ?? 0);
+        return sendJson(res, 200, result);
       }
 
       sendJson(res, 404, { ok: false, message: "没有这个接口" });

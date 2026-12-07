@@ -2,7 +2,6 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 
 import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
 import {
-  DEMAND_CHANNELS,
   type DemandChannel,
   type DemandTopicView,
 } from "@/lib/demand-topic";
@@ -41,8 +40,17 @@ export interface AutoReviewSettingsView {
 const DEFAULT_CHANNELS: DemandChannel[] = ["manual", "douyin", "x"];
 const DEFAULT_LIMIT = 10;
 
-function isDemandChannel(value: unknown): value is DemandChannel {
-  return typeof value === "string" && (DEMAND_CHANNELS as readonly string[]).includes(value);
+/**
+ * 自动审核只允许原有四个渠道。选题雷达（ADR-083）与其它新渠道
+ * 即使被请求体带上也不会进入白名单，保证雷达候选只做 pending。
+ */
+const AUTO_REVIEW_CHANNELS: readonly DemandChannel[] = ["manual", "douyin", "x", "lead"];
+
+function isAutoReviewChannel(value: unknown): value is DemandChannel {
+  return (
+    typeof value === "string" &&
+    (AUTO_REVIEW_CHANNELS as readonly string[]).includes(value)
+  );
 }
 
 function parseJsonArray(raw: string): unknown[] {
@@ -74,7 +82,7 @@ export function readAutoReviewSettings(
     };
   }
 
-  const channels = parseJsonArray(row.channels).filter(isDemandChannel);
+  const channels = parseJsonArray(row.channels).filter(isAutoReviewChannel);
   const keywords = parseJsonArray(row.keywords).filter(
     (item): item is string => typeof item === "string",
   );
@@ -124,7 +132,7 @@ export function saveAutoReviewSettings(
     body.channels === undefined
       ? current.channels
       : Array.isArray(body.channels)
-        ? body.channels.filter(isDemandChannel)
+        ? body.channels.filter(isAutoReviewChannel)
         : (() => {
             throw new ValidationError("渠道要是数组", { field: "channels" });
           })();

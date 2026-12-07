@@ -38,4 +38,8 @@
 - 每天最多自动创建 3 条（本机本地日历）；重复与超限写 `media_lead_demand_runs` 的 `skipped` 与原因。
 - 只创建 `pending`，不送自动审核、不自动 `approved`；审批仍走现有审核流程。
 
+## 选题雷达（ADR-083）
+
+2026-12-07 起，需求页新增「选题雷达」区：只读抓公开列表 / 热点页的选题信号，先停在 `radar_candidates`。通过候选只生成一条 `pending` 需求主题（渠道按平台记 `xiaohongshu` / `wechat_mp` / `douyin` / `bilibili` / `wechat_channels`，来源 `radar:<候选 id>`），不自动 approved、不送自动审核白名单、不自动装配。雷达自己的开关、限速与来源可访问性见 `docs/modules/radar.md`。
+
 边界见 `src/modules/demand/policy.md`。后续流水线、闲鱼、收入和销售评分不在本模块，见 `docs/20_FOLLOWUP_BLUEPRINT.md`。

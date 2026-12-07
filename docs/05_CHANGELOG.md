@@ -1,4 +1,17 @@
-## 2026-12-07（抖音图文接入：平台注册、文案、桥接与自动发布）
+## 2026-12-07（选题雷达 v1：只读公开列表 / 热点页，候选进待审核需求）
+
+- 新增 ADR-083：允许 ego lite 只读抓公开页面做选题雷达；只存标题、公开链接、列表信号与 ≤120 字摘要，不搬正文、不下图、不存作者账号；限速为每源每轮 1 次列表页、同源间隔 ≥30 秒、每源每天 ≤3 轮；登录缺失或页面异常一律 `skipped` 并记原因；总开关可一键关。
+- 新增迁移 `0031_radar.sql`：`radar_settings`（总开关 + 每源开关，默认全开）、`radar_candidates`（标题 / URL / 信号 JSON / ≤120 字摘要 / 指纹 / 首见时间 / 状态 / promoted_topic_id / 批次；`(owner_sub, fingerprint)` 唯一）、`radar_collect_runs`；重建 `demand_topics` 扩展渠道 CHECK 为 `manual / douyin / x / lead / xiaohongshu / wechat_mp / bilibili / wechat_channels`，原有行与索引保留。
+- 新增 `src/modules/radar/`：来源适配器集中在 `logic/adapters.ts`（选择器、入口、可访问性）；指纹与需求指纹同口径（NFKC、小写、去空白与标点）；摘要截到 120 字并去身份；采集服务按同源 30 秒间隔与每天 3 轮限速；页面异常、登录缺失、桥接不可用都记 `skipped`，桥接抛错记 `failed`，不报 500。
+- 桥接 `scripts/media-bridge.mts` 新增 `POST /radar/collect`：只接受平台名，不接受任意 URL；复用 `media-publish` Space 打开公开列表 / 热点页，只滚动首屏、读取标题 / 链接 / 列表信号，不点任何按钮、不翻页、不进主页。`--check` / `/health` 增加 `radarSources`。
+- 来源可访问性：小红书公开发现页、抖音公开热点页、B站公开热门页尝试采集；公众号与视频号没有公开的列表 / 热点 / 搜索页，适配器登记但固定 `skipped` 并写明原因，不读登录后台。真实抓取需要对应平台在 `media-publish` Space 的登录态。
+- 调度与开关：总开关与每源开关默认开启；运营循环每天固定窗口（默认 04:40 后，`RADAR_COLLECT_HOUR` 可改小时）调用 `runRadarCollectTick`，每轮每源只抓 1 次；关闭后不抓、不写候选。
+- 审核入口：`/admin/demand-topics` 新增「选题雷达」区（不新增首页入口），列出待审核候选、支持「通过，生成需求」与「忽略」；通过调用 demand 的 `createRadarDemandTopic` 生成一条 `pending` 需求主题，渠道按平台记录，`source_topic_id = radar:<候选 id>`，候选转 `promoted`；不自动 `approved`、不送自动审核白名单、不自动装配。
+- 新增 API：`GET/PATCH /api/admin/radar`、`POST /api/admin/radar/collect`、`POST /api/admin/radar/candidates/{id}`；`core/register.ts` 登记第 9 个模块 `radar`，无首页导航。
+- 新增 `tests/modules/radar.test.ts` 12 条（指纹去重、摘要截断、30 秒间隔与每天 3 轮、开关关闭不抓、登录失效 skipped、公众号 / 视频号固定跳过、通过生成 pending 不 approved、忽略不建需求、离奇字段清洗、每日窗口、默认开关）与 `tests/server/radar-migration.test.ts`（旧库重建无损、新渠道可写、未知渠道拒绝、雷达三表存在、重复打开幂等）；`tests/core/platform.test.ts` 与 `tests/server/import-migration.test.ts` 的模块数 / 迁移数同步更新。
+- 文档：`docs/modules/radar.md`、`docs/modules/demand.md`、`docs/06_API.md` 7.14、`HANDOFF_PROMPT.md`、`plan.md`；证据见 `docs/reviews/2026-12-07-radar.md`。真实抓取未在本轮执行，需要主人保持小红书 / 抖音登录态后手动点一次「立即采集」验证。
+
+
 
 - 新增 ADR-082：抖音从 `planned` 改为可发布的图文平台（不做视频），发布沿用「本机 ego lite 专用 Space + 现有个人账号」的既有边界，失败降级 `manual`、不伪造成功。
 - `src/modules/media/logic/platforms.ts`：`douyin` 改为 `contentKind=image-text`、`state=active`、`driver=bridge`；限制按保守值——标题 20 字、正文 1000 字、话题最多 5 个、图片最多 12 张且至少 1 张、封面 3:4。新增 `imageMin` 字段，小红书 / 抖音为 1，公众号为 0。

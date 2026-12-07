@@ -38,7 +38,7 @@
 - 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0026`。
 - 登录：Logto（`.env.local` 里 `AUTH_MODE=logto`）；管理员靠 `ADMIN_SUBS` 白名单。
 - 页面：工作台 `/workspace`，系统管理 `/admin`，自媒体 `/admin/media`，需求主题 `/admin/demand-topics`，收入 `/admin/revenue`，生成知识包 `/admin/generated-packs`，交付与经营 `/admin/delivery`。
-- 模块：`content | asset | graph | admin | demand | studio | delivery | media`，注册在 `src/core/register.ts`。
+- 模块：`content | asset | graph | admin | demand | studio | delivery | media | radar`，注册在 `src/core/register.ts`。
 - 端口：应用 3000、Logto 3001、RAGFlow 9380、LightRAG 9621（embedding 9381）、自媒体桥接 9400、本机闲鱼工具 9000。
 
 常用命令：
@@ -84,7 +84,8 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-07 已通过需求自动装配（自闭环第 2 项，ADR-079）：`media_settings.demand_daily_assembly` 默认关闭；打开后运营循环每天最多 1 次，把 1 条 `approved` 需求生成知识包并起一期；7 天同指纹去重；产物 `generated_by=auto-assembly` 并保留 `demand_topic_id`；失败写 `demand_assembly_runs` 的 `failed` 与原因、当天不重试；不自动发布、不打分、不进内库。装配后按自动排期规则补 `publishAt`（ADR-081），自动排期关闭时不设。`/admin/media` 可开关并查看最近记录。证据 `docs/reviews/2026-12-07-self-loop-2.md`。
 - 2026-12-07 内容自动排期（ADR-081）：`media_settings.auto_schedule_enabled` 默认开启、`auto_schedule_time` 默认 `20:00`（本机时区），`/admin/media` 的「运营规则」可关可改。运营循环每轮先把 `publishAt` 为空且状态 `draft` / `ready` 的期排到下一个可用本地发布日；当天 20:00 已过排次日；每天最多 1 期，已有 `publishAt` 不覆盖。排期后文案 `draft → queued`、期 `ready → scheduled`，到期仍走既有发布：小红书 auto 交给桥接，公众号停在发表前。证据 `docs/reviews/2026-12-07-auto-schedule.md`。
 - 2026-12-07 抖音图文接入（ADR-082）：`douyin` 从 `planned` 改为可发布的图文平台（不做视频）。限制按保守值——标题 20 字、正文 1000 字、话题最多 5 个、图片最多 12 张且至少 1 张、封面 3:4，复用每期 1080×1440 封面与正文图。`prepareCopies` 走去 AI 味改写，生成短标题、口语正文和 3–5 个话题；模型不可用时退回纯文本。发布走本机桥接 `media-bridge.mts` 的抖音图文分支（同一个 `media-publish` Space），登录态失效 / 页面改版 / ego 无结果返回 `manual` 并写原因，不点发布、不写假 URL。自动排期到点与小红书同规则，缺封面或正文图停在 `manual`；公众号待发表提醒只针对公众号，不受影响。真实发布未验证，需要主人先在 ego lite 的 `media-publish` Space 扫码登录抖音。证据 `docs/reviews/2026-12-07-douyin.md`。
-- 当前测试：110 个文件 / 1311 条通过，5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error）均通过。
+- 2026-12-07 选题雷达 v1（ADR-083）：允许 ego lite 只读抓公开列表 / 热点页，给需求主题提供候选。迁移 `0031_radar.sql` 新增 `radar_settings` / `radar_candidates` / `radar_collect_runs`，并扩展 `demand_topics.channel`。小红书公开发现页、抖音公开热点页、B站公开热门页尝试采集；公众号与视频号没有公开的列表 / 热点 / 搜索页，固定 `skipped` 并写明原因。只存标题、公开链接、列表信号与 ≤120 字摘要，不搬正文、不下图、不存作者账号。每源每轮 1 次列表页、同源间隔 ≥30 秒、每源每天 ≤3 轮；运营循环每天 04:40 后触发（`RADAR_COLLECT_HOUR` 可改），总开关与每源开关默认开启、可一键关。审核区嵌在 `/admin/demand-topics`，通过只生成 `pending` 需求主题，不自动 approved、不自动装配。真实抓取未验证，需要主人保持小红书 / 抖音登录态。证据 `docs/reviews/2026-12-07-radar.md`。
+- 当前测试：112 个文件 / 1324 条通过，5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error）均通过。
 
 ## 4. 下一步做什么
 
@@ -101,7 +102,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 
 - 不删除数据、不删除文件来「整理」，不执行 `docker compose down -v`。
 - 不把密钥、token、Cookie、`.env.local` 写进仓库或文档；平台数据库不存账号密码。
-- 不用非官方接口或个人账号采集抖音、快手、小红书、B 站、X；**发布侧**允许通过本机桥接 + ego lite 专用 Space 使用现有个人账号。
+- 不用非官方接口或个人账号采集抖音、快手、小红书、B 站、X；**例外**是 ADR-083 的选题雷达——只读公开列表 / 热点页、限速、可一键关、不搬正文、不存作者账号，且只通过本机桥接 + ego lite 既有 Space 打开页面。**发布侧**同样允许通过本机桥接 + ego lite 专用 Space 使用现有个人账号。
 - 不改现有首页入口；不换掉现有的上传、解析、检索、图谱、打分、归档、导出。
 - 不改个人资产的六维 / 五维评分；不把未审核题目或生成草稿自动送去打分、自动写进知识库。
 - 不接入小暴通；不把 AI 成本或其他开支混进收入看板。
@@ -134,6 +135,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
 - 抖音创作中心的视频和图文是两个入口：桥接先找图片输入框，找不到才点「发布图文」，再找不到就按页面改版返回 `manual`，不要点视频上传。抖音真实发布前先 `npm run media:login` 扫码，登录态只留在 `media-publish` Space。
 - 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。
+- 选题雷达的选择器只在 `src/modules/radar/logic/adapters.ts` 里改，不要在桥接脚本里另写一套。公众号与视频号没有公开发现页，固定 `skipped`，不要为了「抓满」去读登录后台或接第三方搜索。小红书 / 抖音读到登录 / 验证提示时只记 `skipped`；不要循环重试、不要绕过验证。
 
 ## 9. 卡住时
 

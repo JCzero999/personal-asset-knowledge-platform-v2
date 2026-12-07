@@ -257,6 +257,91 @@ export function createLeadDemandTopic(
   return toView(row);
 }
 
+const RADAR_DEMAND_CHANNELS = [
+  "douyin",
+  "xiaohongshu",
+  "wechat_mp",
+  "bilibili",
+  "wechat_channels",
+] as const;
+
+export type RadarDemandChannel = (typeof RADAR_DEMAND_CHANNELS)[number];
+
+function isRadarDemandChannel(value: string): value is RadarDemandChannel {
+  return (RADAR_DEMAND_CHANNELS as readonly string[]).includes(value);
+}
+
+/**
+ * 选题雷达候选通过后生成的需求主题（ADR-083）。
+ *
+ * 与线索转需求一样只写 `pending`，不送自动审核、不自动 approved。
+ * 来源渠道按平台记录，`source_topic_id = radar:<候选 id>` 用于回溯与幂等。
+ */
+export function createRadarDemandTopic(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: {
+    topicText: string;
+    channel: RadarDemandChannel;
+    sourceUrl: string | null;
+    candidateId: string;
+  },
+  nowIso = new Date().toISOString(),
+): DemandTopicView {
+  const topicText = readTopicText(input.topicText);
+  const sourceUrl = readOptionalPublicUrl(input.sourceUrl ?? undefined);
+  const candidateId = input.candidateId.trim();
+  if (!candidateId) throw new ValidationError("候选编号是空的", { field: "candidateId" });
+  if (!isRadarDemandChannel(input.channel)) {
+    throw new ValidationError("选题雷达来源不认识", { field: "channel" });
+  }
+  const sourceTopicId = `radar:${candidateId}`;
+  if (sourceTopicId.length > 200) {
+    throw new ValidationError("候选编号太长", { field: "candidateId" });
+  }
+
+  let createdId = "";
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    const outcome = insertRow(database, {
+      topicText,
+      channel: input.channel,
+      sourceUrl,
+      sourceTopicId,
+      nowIso,
+    });
+    if (outcome === "duplicate") {
+      throw new DomainError("CONFLICT", "这条候选已经生成过需求", { field: "candidateId" });
+    }
+
+    const created = database
+      .select({ id: demandTopics.id })
+      .from(demandTopics)
+      .where(
+        and(
+          eq(demandTopics.channel, input.channel),
+          eq(demandTopics.sourceTopicId, sourceTopicId),
+        ),
+      )
+      .get();
+    if (!created) throw new DomainError("INTERNAL", "题目没有写进去");
+    createdId = created.id;
+
+    writeAudit(database, {
+      actor,
+      action: "demand.topic.create",
+      targetType: "demand_topic",
+      targetId: createdId,
+      detail: { channel: input.channel, radarCandidateId: candidateId },
+      createdAt: nowIso,
+    });
+  });
+
+  const row = db.select().from(demandTopics).where(eq(demandTopics.id, createdId)).get();
+  if (!row) throw new DomainError("INTERNAL", "题目没有写进去");
+  return toView(row);
+}
+
 export function reviewDemandTopic(
   db: AppDatabase,
   actor: ActorContext,

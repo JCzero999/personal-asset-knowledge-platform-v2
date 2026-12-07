@@ -727,7 +727,7 @@ export const demandTopics = sqliteTable(
   (table) => [
     check(
       "demand_topics_channel_check",
-      sql`channel in ('manual', 'douyin', 'x', 'lead')`,
+      sql`channel in ('manual', 'douyin', 'x', 'lead', 'xiaohongshu', 'wechat_mp', 'bilibili', 'wechat_channels')`,
     ),
     check(
       "demand_topics_status_check",
@@ -1396,3 +1396,150 @@ export const mediaCommentSyncs = sqliteTable(
 
 export type MediaCommentSyncRow = typeof mediaCommentSyncs.$inferSelect;
 export type NewMediaCommentSyncRow = typeof mediaCommentSyncs.$inferInsert;
+
+/**
+ * 选题雷达设置（ADR-083）。
+ *
+ * 总开关默认开启（主人已批）；每个来源再单独开关。关闭后运营循环不抓，
+ * 页面上的「立即采集」也只返回 skipped，不悄悄读公开页面。
+ */
+export const radarSettings = sqliteTable(
+  "radar_settings",
+  {
+    ownerSub: text("owner_sub").primaryKey(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    xiaohongshuEnabled: integer("xiaohongshu_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    wechatMpEnabled: integer("wechat_mp_enabled", { mode: "boolean" }).notNull().default(true),
+    douyinEnabled: integer("douyin_enabled", { mode: "boolean" }).notNull().default(true),
+    bilibiliEnabled: integer("bilibili_enabled", { mode: "boolean" }).notNull().default(true),
+    wechatChannelsEnabled: integer("wechat_channels_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("radar_settings_enabled_check", sql`enabled in (0, 1)`),
+    check("radar_settings_xhs_check", sql`xiaohongshu_enabled in (0, 1)`),
+    check("radar_settings_wechat_mp_check", sql`wechat_mp_enabled in (0, 1)`),
+    check("radar_settings_douyin_check", sql`douyin_enabled in (0, 1)`),
+    check("radar_settings_bilibili_check", sql`bilibili_enabled in (0, 1)`),
+    check(
+      "radar_settings_wechat_channels_check",
+      sql`wechat_channels_enabled in (0, 1)`,
+    ),
+  ],
+);
+
+export type RadarSettingsRow = typeof radarSettings.$inferSelect;
+export type NewRadarSettingsRow = typeof radarSettings.$inferInsert;
+
+/**
+ * 选题雷达候选（ADR-083）。
+ *
+ * 只存公开列表页能看到的信号：标题、公开链接、列表里的热度 / 点赞 / 排名
+ * 等 JSON、≤120 字摘要与指纹。不存正文全文、不下载图片、不存作者或账号。
+ * 新候选一律 pending；通过后生成一条 pending 需求主题并把候选标成 promoted。
+ */
+export const radarCandidates = sqliteTable(
+  "radar_candidates",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    title: text("title").notNull(),
+    url: text("url").notNull(),
+    /** 列表页能拿到的信号 JSON：点赞 / 阅读 / 评论 / 热度 / 排名等。 */
+    signals: text("signals").notNull().default("{}"),
+    /** 列表页标题或摘要，最多 120 字；不是正文。 */
+    summary: text("summary").notNull().default(""),
+    /** NFKC + 小写 + 去空白与标点的标题指纹，用于去重。 */
+    fingerprint: text("fingerprint").notNull(),
+    firstSeenAt: text("first_seen_at").notNull(),
+    status: text("status").notNull().default("pending"),
+    /** 通过后生成的需求主题；忽略时为空。 */
+    promotedTopicId: text("promoted_topic_id").references(() => demandTopics.id),
+    batchId: text("batch_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "radar_candidates_platform_check",
+      sql`platform in ('xiaohongshu', 'wechat_mp', 'douyin', 'bilibili', 'wechat_channels')`,
+    ),
+    check(
+      "radar_candidates_status_check",
+      sql`status in ('pending', 'approved', 'dismissed', 'promoted')`,
+    ),
+    check(
+      "radar_candidates_title_check",
+      sql`length(title) >= 2 AND length(title) <= 200`,
+    ),
+    check(
+      "radar_candidates_url_check",
+      sql`length(url) > 0 AND length(url) <= 500`,
+    ),
+    check(
+      "radar_candidates_summary_check",
+      sql`length(summary) <= 120`,
+    ),
+    check(
+      "radar_candidates_fingerprint_check",
+      sql`length(fingerprint) >= 1 AND length(fingerprint) <= 200`,
+    ),
+    uniqueIndex("radar_candidates_fingerprint_uq").on(table.ownerSub, table.fingerprint),
+    index("radar_candidates_status_idx").on(table.ownerSub, table.status, table.firstSeenAt),
+  ],
+);
+
+export type RadarCandidateRow = typeof radarCandidates.$inferSelect;
+export type NewRadarCandidateRow = typeof radarCandidates.$inferInsert;
+
+/**
+ * 选题雷达每轮采集记录（ADR-083）。
+ *
+ * 只记「这一轮每个来源看了几次、拿到几条、为什么跳过」，不存页面原文或
+ * 原始响应。页面异常、登录缺失、限速命中一律 skipped，不抛 500。
+ */
+export const radarCollectRuns = sqliteTable(
+  "radar_collect_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    batchId: text("batch_id").notNull(),
+    status: text("status").notNull(),
+    candidatesFound: integer("candidates_found").notNull().default(0),
+    inserted: integer("inserted").notNull().default(0),
+    duplicates: integer("duplicates").notNull().default(0),
+    reason: text("reason"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check(
+      "radar_collect_runs_platform_check",
+      sql`platform in ('xiaohongshu', 'wechat_mp', 'douyin', 'bilibili', 'wechat_channels')`,
+    ),
+    check("radar_collect_runs_status_check", sql`status in ('ok', 'skipped', 'failed')`),
+    check(
+      "radar_collect_runs_counts_check",
+      sql`candidates_found >= 0 AND inserted >= 0 AND duplicates >= 0`,
+    ),
+    check(
+      "radar_collect_runs_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    index("radar_collect_runs_owner_started_idx").on(table.ownerSub, table.startedAt),
+    index("radar_collect_runs_owner_platform_idx").on(
+      table.ownerSub,
+      table.platform,
+      table.startedAt,
+    ),
+  ],
+);
+
+export type RadarCollectRunRow = typeof radarCollectRuns.$inferSelect;
+export type NewRadarCollectRunRow = typeof radarCollectRuns.$inferInsert;
