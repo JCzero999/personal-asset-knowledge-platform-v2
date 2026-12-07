@@ -6,6 +6,7 @@ import {
   createCollection,
   createEpisode,
   getEpisode,
+  listCollections,
   listCopies,
   markCopyPublished,
   prepareCopies,
@@ -203,6 +204,44 @@ describe("自媒体运营：期与平台文案", () => {
     expect(() =>
       updateCopy(handle.db, actor, mp.id, { images: ["a.png", "b.png"] }),
     ).toThrow(/最多 1 张/);
+  });
+
+  it("公众号新文案默认归入同名合集", async () => {
+    const wechatCollection = createCollection(handle.db, actor, {
+      platform: "wechat_mp",
+      name: "简历与求职",
+      description: "简历写法与求职记录",
+    });
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "pack",
+      sourceId: "pack_media_1",
+    });
+    // 先只建小红书，把合集挂到小红书上；再补公众号时按同名合集归集。
+    const first = await prepareCopies(handle.db, actor, episode.id, {
+      platforms: ["xiaohongshu"],
+      deps,
+    });
+    const xhs = first.copies[0];
+    // 前面的用例已经建过同名小红书合集，直接复用。
+    const xhsCollection =
+      listCollections(handle.db, actor.sub, "xiaohongshu").find(
+        (item) => item.name === "简历与求职",
+      ) ??
+      createCollection(handle.db, actor, {
+        platform: "xiaohongshu",
+        name: "简历与求职",
+      });
+    updateCopy(handle.db, actor, xhs.id, { collectionId: xhsCollection.id });
+
+    const result = await prepareCopies(handle.db, actor, episode.id, {
+      platforms: ["xiaohongshu", "wechat_mp"],
+      deps,
+    });
+    const mp = result.copies.find((item) => item.platform === "wechat_mp")!;
+    expect(mp.collectionId).toBe(wechatCollection.id);
+
+    const xhsAfter = result.copies.find((item) => item.platform === "xiaohongshu")!;
+    expect(xhsAfter.collectionId).toBe(xhsCollection.id);
   });
 
   it("改文案时按平台字数拦住，发布后不能再改", async () => {

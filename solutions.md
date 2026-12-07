@@ -136,6 +136,15 @@
 - **复用 p6 时先清空正文。** 聚焦正文 `Control+A` + `Backspace` 会连旧测试图一起删掉；清空后 `innerText` 可能只剩 8 个字的占位提示，长度不是 0，别把它误判成没清干净。
 - **缺图不要插破图。** 占位找不到本地文件时停在 `manual`，说明缺哪张；不要上传占位词或跳过继续。
 
+## 公众号合集：弹窗、创建页与同名归集（P0-1，2026-12-07）
+
+- **右侧「合集」标签点不中。** `#js_article_tags_area` 里的 `.js_article_tags_label` 会被覆盖层拦截，`el.click()` 没反应。先把整块 `scrollIntoView({ block: "center" })`，再用 `page.mouse.click(rect.x + 180, rect.y + rect.height / 2)` 点真实坐标。
+- **页面里有多个 `.weui-desktop-dialog`。** 账号提醒、实名、资料完善等弹窗都是 `display:none` 的模板，直接取第一个会拿到隐藏节点。只认「宽高 > 100、`display` / `visibility` 可见、且含 `input[placeholder="请选择合集"]`」的那个。
+- **「创建新合集」会新开标签页。** 点 `.to-create` 前先 `waitForEvent("popup")`；新页 URL 是 `appmsgalbummgr?action=edit&type=0`，在里面填 `input[placeholder="填写名称"]`、`textarea[placeholder="填写简介"]`，点「发布」，再关闭新页。关掉后回到编辑页重新打开「合集」选择框，才能选到刚创建的合集。
+- **选择框的确认按钮同样有隐藏副本。** 按文字「确认 / 确定」、可见、未 disabled 过滤，取 `getBoundingClientRect()` 中心用鼠标点；不要用 `.weui-desktop-dialog button.primary` 这类宽选择器。
+- **选完要核对行内文字。** 点完确认可能只是关了弹窗、没有真正归集；最后读 `#js_article_tags_area` 的 `innerText` 是否包含合集名。没选上就返回 `manual` 并说明，不继续装作成功。
+- **同名归档由生成侧决定，不在桥接里猜。** 公众号新文案先找本期其它平台文案挂的同名合集；没有同名且该平台只有一个合集才默认使用。多个合集并存时不猜，留给页面选择。
+
 ## 统一分发：起期接口要重新读期状态（P0-2，2026-12-06）
 
 - `createEpisode` 返回的是插入时的快照；如果路由随后调用 `prepareCopies`，期状态可能已经从 `draft` 变成 `scheduled`。直接把旧对象拼进响应，页面会显示「草稿」，所以起期接口在 prepare 之后要 `getEpisode` 再返回。

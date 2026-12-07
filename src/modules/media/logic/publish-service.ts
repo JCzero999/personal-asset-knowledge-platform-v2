@@ -13,6 +13,7 @@ import {
   refreshEpisodeStatus,
   type CopyView,
 } from "./copy-service";
+import { getCollectionOwned, listCollections } from "./collection-service";
 import { getEpisode } from "./episode-service";
 import { platformById } from "./platforms";
 import { publishedToday, readMediaSettings } from "./settings-service";
@@ -51,6 +52,10 @@ export interface PublishJob {
   images: string[];
   coverPath: string | null;
   mediaPath: string | null;
+  /** 合集 / 系列；公众号页面填写时加入对应合集。 */
+  collectionId: string | null;
+  collectionName: string | null;
+  collectionDescription: string | null;
   /** true = 由桥接点最后一下；false = 只填写，等人点。 */
   autoClick: boolean;
 }
@@ -143,6 +148,27 @@ function setCopyStatus(
   db.update(mediaCopies).set(patch).where(eq(mediaCopies.id, copyId)).run();
 }
 
+/**
+ * 发布时确定合集：文案已有链接就用它；公众号还没链接时，
+ * 若该平台只有一个合集就默认用它，保证「每篇公众号默认归入对应合集」。
+ * 有多个合集又没有链接时不猜，留给人在页面上选。
+ */
+function resolvePublishCollection(
+  db: AppDatabase,
+  ownerSub: string,
+  copy: CopyView,
+): { id: string; name: string; description: string | null } | null {
+  if (copy.collectionId) {
+    const found = getCollectionOwned(db, ownerSub, copy.collectionId);
+    return { id: found.id, name: found.name, description: found.description };
+  }
+  if (copy.platform !== "wechat_mp") return null;
+  const all = listCollections(db, ownerSub, copy.platform);
+  return all.length === 1
+    ? { id: all[0].id, name: all[0].name, description: all[0].description }
+    : null;
+}
+
 export async function publishEpisode(
   db: AppDatabase,
   actor: ActorContext,
@@ -232,6 +258,12 @@ export async function publishEpisode(
       updatedAt: nowIso,
     });
 
+    // 公众号默认归入对应合集；缺链接时补上，发布登记里才有合集名可查。
+    const collection = resolvePublishCollection(db, actor.sub, copy);
+    if (collection && copy.collectionId !== collection.id) {
+      setCopyStatus(db, copy.id, { collectionId: collection.id });
+    }
+
     try {
       const images = copy.images.length > 0
         ? copy.images
@@ -247,6 +279,9 @@ export async function publishEpisode(
         images,
         coverPath: copy.coverPath ?? images[0] ?? null,
         mediaPath: copy.mediaPath,
+        collectionId: collection?.id ?? null,
+        collectionName: collection?.name ?? null,
+        collectionDescription: collection?.description ?? null,
         autoClick: true,
       });
 

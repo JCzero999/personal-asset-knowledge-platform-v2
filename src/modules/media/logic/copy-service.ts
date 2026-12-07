@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
 import { sanitizePublicUrl } from "@/lib/identity";
@@ -10,10 +10,13 @@ import type {
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
-import { mediaCopies, mediaEpisodes } from "@/server/db/schema";
+import { mediaCollections, mediaCopies, mediaEpisodes } from "@/server/db/schema";
 import { writeAudit } from "@/server/services/audit-service";
 
-import { getCollectionOwned } from "./collection-service";
+import {
+  getCollectionOwned,
+  resolveCollectionForPlatform,
+} from "./collection-service";
 import { getEpisode } from "./episode-service";
 import { isRecord, readBodyMarkdown, readTitle } from "./fields";
 import { activePlatforms, type MediaPlatform } from "./platforms";
@@ -152,6 +155,7 @@ function buildCopy(
   platform: MediaPlatform,
   nowIso: string,
   body: string,
+  collectionId: string | null,
 ): typeof mediaCopies.$inferInsert {
   const title = truncateTitle(episode.title, platform.titleMax);
   return {
@@ -162,7 +166,7 @@ function buildCopy(
     body,
     tags: JSON.stringify(extractTags(episode.topicText, episode.title, platform)),
     images: "[]",
-    collectionId: null,
+    collectionId,
     coverPath: null,
     mediaPath: null,
     status: "draft",
@@ -306,13 +310,55 @@ export async function prepareCopies(
     .all();
   const existingByPlatform = new Map(existingRows.map((row) => [row.platform, row]));
 
+  // 公众号默认加入「对应合集」：先看这一期其它平台文案已经挂的合集名，
+  // 在同一平台找同名合集；没有同名且该平台只有一个合集时用它。
+  // 小红书仍由人在页面上选择，不自动猜。
+  const siblingCollectionIds = [
+    ...new Set(
+      existingRows
+        .map((row) => row.collectionId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const siblingCollectionNames =
+    siblingCollectionIds.length > 0
+      ? db
+          .select({ name: mediaCollections.name })
+          .from(mediaCollections)
+          .where(
+            and(
+              eq(mediaCollections.ownerSub, actor.sub),
+              inArray(mediaCollections.id, siblingCollectionIds),
+            ),
+          )
+          .all()
+          .map((row) => row.name)
+      : [];
+  const wechatDefaultCollection = platforms.some((item) => item.id === "wechat_mp")
+    ? resolveCollectionForPlatform(
+        db,
+        actor.sub,
+        "wechat_mp",
+        siblingCollectionNames,
+      )
+    : null;
+
   // 先算好要生成的正文，再进事务；模型调用可能几十秒，不能占着写锁。
   const freshByPlatform = new Map<string, typeof mediaCopies.$inferInsert>();
   for (const platform of platforms) {
     const existing = existingByPlatform.get(platform.id);
     if (existing && existing.status !== "draft") continue;
     const body = await bodyForPlatform(db, episode, platform, options.deps);
-    freshByPlatform.set(platform.id, buildCopy(episode, platform, nowIso, body));
+    freshByPlatform.set(
+      platform.id,
+      buildCopy(
+        episode,
+        platform,
+        nowIso,
+        body,
+        platform.id === "wechat_mp" ? wechatDefaultCollection?.id ?? null : null,
+      ),
+    );
   }
 
   let created = 0;
@@ -345,6 +391,10 @@ export async function prepareCopies(
 
       // 只刷新还没被改过、也没发过的草稿；人改过的文案保留。
       if (existing.status === "draft") {
+        const collectionId =
+          existing.collectionId === null && fresh.collectionId
+            ? fresh.collectionId
+            : undefined;
         database
           .update(mediaCopies)
           .set({
@@ -353,6 +403,7 @@ export async function prepareCopies(
             tags: fresh.tags,
             status: queuedStatus,
             updatedAt: nowIso,
+            ...(collectionId ? { collectionId } : {}),
           })
           .where(eq(mediaCopies.id, existing.id))
           .run();
@@ -578,6 +629,15 @@ export function markCopyPublished(
   }
 
   const nowIso = now.toISOString();
+  // 发布登记时把合集一起记进审计；合集被删了也不影响登记。
+  let collectionName: string | null = null;
+  if (current.collectionId) {
+    try {
+      collectionName = getCollectionOwned(db, actor.sub, current.collectionId).name;
+    } catch {
+      collectionName = null;
+    }
+  }
   db.transaction((tx) => {
     const database = tx as unknown as AppDatabase;
     database
@@ -604,7 +664,12 @@ export function markCopyPublished(
       action: "media.copy.mark_published",
       targetType: "media_copy",
       targetId: copyId,
-      detail: { platform: current.platform, externalUrl },
+      detail: {
+        platform: current.platform,
+        externalUrl,
+        collectionId: current.collectionId,
+        collectionName,
+      },
       createdAt: nowIso,
     });
   });

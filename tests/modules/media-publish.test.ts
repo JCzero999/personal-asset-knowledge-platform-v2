@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  createCollection,
   createEpisode,
   dispatchDueEpisodes,
   listCopies,
@@ -81,6 +82,35 @@ describe("自媒体发布", () => {
     const copies = listCopies(handle.db, episodeId);
     expect(copies.every((item) => item.status === "published")).toBe(true);
     expect(copies.every((item) => Boolean(item.externalUrl))).toBe(true);
+  });
+
+  it("公众号发布带上合集名，并补写文案的合集链接", async () => {
+    const collection = createCollection(handle.db, actor, {
+      platform: "wechat_mp",
+      name: "简历与求职",
+      description: "简历写法与求职记录",
+    });
+    const episodeId = await seedEpisode(handle, "带合集发布");
+    const mp = listCopies(handle.db, episodeId).find(
+      (item) => item.platform === "wechat_mp",
+    )!;
+    // 模拟历史文案没有合集链接：发布时应按该平台唯一合集补上。
+    updateCopy(handle.db, actor, mp.id, { collectionId: null });
+
+    const bridge = new FakeBridge();
+    await publishEpisode(handle.db, actor, episodeId, {
+      mode: "auto",
+      bridge,
+    });
+
+    const job = bridge.calls.find((item) => item.platform === "wechat_mp")!;
+    expect(job.collectionId).toBe(collection.id);
+    expect(job.collectionName).toBe("简历与求职");
+    expect(job.collectionDescription).toBe("简历写法与求职记录");
+    expect(
+      listCopies(handle.db, episodeId).find((item) => item.platform === "wechat_mp")
+        ?.collectionId,
+    ).toBe(collection.id);
   });
 
   it("桥接失败只记 failed，不伪造成功", async () => {

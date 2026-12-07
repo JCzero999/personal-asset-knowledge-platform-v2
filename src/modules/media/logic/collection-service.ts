@@ -105,6 +105,45 @@ export function getCollectionOwned(
   return toView(row);
 }
 
+/** 按平台 + 同名查合集；没有就返回 null，不抛错。 */
+export function findCollectionByPlatformName(
+  db: AppDatabase,
+  ownerSub: string,
+  platform: MediaPlatformId,
+  name: string,
+): CollectionView | null {
+  const row = db
+    .select()
+    .from(mediaCollections)
+    .where(
+      and(
+        eq(mediaCollections.ownerSub, ownerSub),
+        eq(mediaCollections.platform, platform),
+        eq(mediaCollections.name, name),
+      ),
+    )
+    .get();
+  return row ? toView(row) : null;
+}
+
+/**
+ * 给新文案挑一个默认合集：先按「同名」找（跨平台同一内容线），
+ * 找不到且该平台只有一个合集时用它；有多个同名以外的不猜。
+ */
+export function resolveCollectionForPlatform(
+  db: AppDatabase,
+  ownerSub: string,
+  platform: MediaPlatformId,
+  preferredNames: string[],
+): CollectionView | null {
+  for (const name of preferredNames) {
+    const found = findCollectionByPlatformName(db, ownerSub, platform, name);
+    if (found) return found;
+  }
+  const all = listCollections(db, ownerSub, platform);
+  return all.length === 1 ? all[0] : null;
+}
+
 export function createCollection(
   db: AppDatabase,
   actor: ActorContext,

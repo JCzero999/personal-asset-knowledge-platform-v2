@@ -54,6 +54,10 @@ interface PublishJob {
   images: string[];
   coverPath: string | null;
   mediaPath: string | null;
+  /** 平台合集：公众号页面填写时加入 / 创建同名合集。 */
+  collectionId: string | null;
+  collectionName: string | null;
+  collectionDescription: string | null;
   autoClick: boolean;
 }
 
@@ -358,7 +362,15 @@ const WECHAT_PAGE_SCRIPT = (job: PublishJob) => {
     (block) => block.kind === "image" && block.path,
   ).length;
   return `
-const job = ${JSON.stringify({ title: job.title, blocks: bodyBlocks, cover, coverName, expectedImages })};
+const job = ${JSON.stringify({
+    title: job.title,
+    blocks: bodyBlocks,
+    cover,
+    coverName,
+    expectedImages,
+    collectionName: job.collectionName,
+    collectionDescription: job.collectionDescription,
+  })};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 try {
@@ -628,7 +640,192 @@ try {
     }
   }
 
-  const filled = await editor.evaluate(() => {
+  // 合集：右侧「合集」里选择同名合集；没有就新开标签页创建，再回来选中。
+  // 选择框里有两个「确定」类似的按钮时，只点可见且可用的那个。
+  const collectionName = job.collectionName ? String(job.collectionName).trim() : "";
+  let collectionDone = collectionName.length === 0;
+  if (collectionName) {
+    const openTags = async () => {
+      const point = await editor.evaluate(() => {
+        const el = document.querySelector("#js_article_tags_area");
+        if (!el) return null;
+        el.scrollIntoView({ block: "center" });
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 20 || rect.height < 10) return null;
+        return { x: rect.x + Math.min(180, rect.width / 2), y: rect.y + rect.height / 2 };
+      });
+      if (!point) return false;
+      await editor.mouse.click(point.x, point.y, { label: "打开合集选择" });
+      await editor.waitForFunction(() => {
+        return [...document.querySelectorAll(".weui-desktop-dialog")].some((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 100 && rect.height > 100 && style.display !== "none" && style.visibility !== "hidden" && Boolean(el.querySelector('input[placeholder="请选择合集"]'));
+        });
+      }, undefined, { timeout: 15000 });
+      return true;
+    };
+
+    const pickCollection = async (wanted) => {
+      const inputPoint = await editor.evaluate(() => {
+        const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")];
+        const dialog = dialogs.find((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 100 && rect.height > 100 && style.display !== "none" && style.visibility !== "hidden" && Boolean(el.querySelector('input[placeholder="请选择合集"]'));
+        });
+        const input = dialog ? dialog.querySelector('input[placeholder="请选择合集"]') : null;
+        if (!input) return null;
+        input.scrollIntoView({ block: "center" });
+        const rect = input.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+      if (!inputPoint) return false;
+      await editor.mouse.click(inputPoint.x, inputPoint.y, { label: "展开合集选项" });
+      await editor.waitForTimeout(600);
+      const optionPoint = await editor.evaluate((name) => {
+        const options = [...document.querySelectorAll("li.select-opt-li")].filter((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        const exact = options.find((el) => (el.innerText || "").trim() === name);
+        const loose = options.find((el) => (el.innerText || "").trim().startsWith(name));
+        const option = exact || loose;
+        if (!option) return null;
+        option.scrollIntoView({ block: "center" });
+        const rect = option.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      }, wanted);
+      if (!optionPoint) return false;
+      await editor.mouse.click(optionPoint.x, optionPoint.y, { label: "选中合集" });
+      await editor.waitForTimeout(600);
+
+      const confirmPoint = await editor.evaluate(() => {
+        const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")];
+        const dialog = dialogs.find((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 100 && rect.height > 100 && style.display !== "none" && style.visibility !== "hidden" && Boolean(el.querySelector('input[placeholder="请选择合集"]'));
+        });
+        if (!dialog) return null;
+        const buttons = [...dialog.querySelectorAll("button.weui-desktop-btn_primary")];
+        const button = buttons.find((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const text = (el.innerText || "").trim();
+          return (text === "确认" || text === "确定") && rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && !/disabled/.test(String(el.className)) && !el.disabled;
+        });
+        if (!button) return null;
+        button.scrollIntoView({ block: "center" });
+        const rect = button.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+      if (!confirmPoint) return false;
+      await editor.mouse.click(confirmPoint.x, confirmPoint.y, { label: "确认合集" });
+      await editor.waitForFunction(() => {
+        return ![...document.querySelectorAll(".weui-desktop-dialog")].some((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 100 && rect.height > 100 && style.display !== "none" && style.visibility !== "hidden" && Boolean(el.querySelector('input[placeholder="请选择合集"]'));
+        });
+      }, undefined, { timeout: 15000 }).catch(() => {});
+      return true;
+    };
+
+    const rowHasCollection = async (wanted) => editor.evaluate((name) => {
+      const area = document.querySelector("#js_article_tags_area");
+      return Boolean(area && (area.innerText || "").includes(name));
+    }, wanted);
+
+    const openCreate = async () => {
+      const point = await editor.evaluate(() => {
+        const links = [...document.querySelectorAll(".weui-desktop-dialog .to-create")].filter((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden";
+        });
+        const link = links.find((el) => (el.innerText || "").trim().includes("创建新合集")) || links[0];
+        if (!link) return null;
+        link.scrollIntoView({ block: "center" });
+        const rect = link.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+      if (!point) return null;
+      const popupPromise = editor.waitForEvent("popup", { timeout: 15000 }).catch(() => null);
+      await editor.mouse.click(point.x, point.y, { label: "创建新合集" });
+      let createPage = await popupPromise;
+      if (!createPage) {
+        await editor.waitForTimeout(2000);
+        const tabs = await task.tabs();
+        const found = tabs.find((tab) => (tab.url || "").includes("appmsgalbummgr"));
+        if (found) createPage = found.label ? task.page(found.label) : await task.adopt(found.page);
+      }
+      return createPage || null;
+    };
+
+    const fillCreate = async (createPage, name, description) => {
+      await createPage.waitForLoadState("load").catch(() => {});
+      await createPage.waitForSelector('css=input[placeholder="填写名称"]', { state: "visible", timeout: 20000 });
+      await createPage.click('css=input[placeholder="填写名称"]');
+      await createPage.keyboard.insertText(name);
+      await createPage.waitForTimeout(400);
+      if (description) {
+        const hasDesc = await createPage.evaluate(() => Boolean(document.querySelector('textarea[placeholder="填写简介"]')));
+        if (hasDesc) {
+          await createPage.click('css=textarea[placeholder="填写简介"]');
+          await createPage.keyboard.insertText(String(description).slice(0, 50));
+          await createPage.waitForTimeout(300);
+        }
+      }
+      const publishPoint = await createPage.evaluate(() => {
+        const buttons = [...document.querySelectorAll("button")];
+        const button = buttons.find((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return (el.innerText || "").trim() === "发布" && rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && !el.disabled;
+        });
+        if (!button) return null;
+        button.scrollIntoView({ block: "center" });
+        const rect = button.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+      if (!publishPoint) return false;
+      await createPage.mouse.click(publishPoint.x, publishPoint.y, { label: "创建合集" });
+      await createPage.waitForTimeout(3000);
+      return true;
+    };
+
+    try {
+      await openTags();
+      let picked = await pickCollection(collectionName);
+      if (picked) {
+        collectionDone = await rowHasCollection(collectionName);
+      }
+      if (!collectionDone) {
+        // 选项里没有：关掉下拉，走「创建新合集」。
+        await editor.keyboard.press("Escape").catch(() => {});
+        await editor.waitForTimeout(400);
+        const createPage = await openCreate();
+        if (createPage) {
+          const created = await fillCreate(createPage, collectionName, job.collectionDescription);
+          await createPage.close().catch(() => {});
+          if (created) {
+            await editor.waitForTimeout(1500);
+            await openTags().catch(() => {});
+            picked = await pickCollection(collectionName);
+            if (picked) collectionDone = await rowHasCollection(collectionName);
+          }
+        }
+      }
+    } catch (error) {
+      collectionDone = false;
+    }
+    if (!collectionDone) {
+      await editor.keyboard.press("Escape").catch(() => {});
+    }
+  }
+
+  const filled = await editor.evaluate((collectionName) => {
     const editors = [...document.querySelectorAll("div.ProseMirror")];
     const title = editors[0] ? (editors[0].innerText || "").trim() : "";
     const body = editors[1] ? (editors[1].innerText || "").trim() : "";
@@ -638,15 +835,20 @@ try {
       (el) => (el.innerText || "").trim() === "发表",
     );
     const publishRect = publish ? publish.getBoundingClientRect() : null;
+    const editBody = editors[1];
+    const tagsArea = document.querySelector("#js_article_tags_area");
     return {
       titleLength: title.length,
       bodyLength: body.length,
       cover: Boolean(cover && cover.getBoundingClientRect().width > 50),
+      collection: collectionName
+        ? Boolean(tagsArea && (tagsArea.innerText || "").includes(collectionName))
+        : true,
       markdownResidue: /(^|\\n)\\s*#{1,6}\\s|\\*\\*|(^|\\n)\\s*[-*+]\\s+\\[[ xX]\\]|[□■▪☐☑]/.test(body),
       markdownChip: Boolean(chip && getComputedStyle(chip).display !== "none"),
-      headings: editors[1] ? (editors[1].innerHTML.match(/<h2/g) || []).length : 0,
-      bodyImages: editors[1]
-        ? [...editors[1].querySelectorAll("img")].filter(
+      headings: editBody ? (editBody.innerHTML.match(/<h2/g) || []).length : 0,
+      bodyImages: editBody
+        ? [...editBody.querySelectorAll("img")].filter(
             (img) => !/ProseMirror-separator/.test(String(img.className)),
           ).length
         : 0,
@@ -659,7 +861,7 @@ try {
           !/disabled/.test(String(publish.className)),
       ),
     };
-  });
+  }, job.collectionName);
 
   await task.handOff();
   if (filled.titleLength < 1 || filled.bodyLength < 10) {
@@ -670,10 +872,12 @@ try {
     emit({ ok: false, manual: true, message: "正文图只插入了 " + filled.bodyImages + " / " + job.expectedImages + " 张，请手动补齐再发。" });
   } else if (!coverDone || !filled.cover) {
     emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文和 " + filled.bodyImages + " 张图已填好，封面没设置成功；请手动选封面后点发表。" });
+  } else if (!collectionDone || !filled.collection) {
+    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文、" + filled.bodyImages + " 张图和封面已填好，但合集「" + job.collectionName + "」没选上（可能没有合集权限或需要先声明原创）；请手动加入合集后再发。" });
   } else if (!filled.publishButton) {
-    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文和 " + filled.bodyImages + " 张图已填好，封面已设置，但没找到可点的「发表」按钮，请手动检查页面。" });
+    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文、" + filled.bodyImages + " 张图" + (job.collectionName ? "和合集「" + job.collectionName + "」" : "") + "已填好，封面已设置，但没找到可点的「发表」按钮，请手动检查页面。" });
   } else {
-    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文（" + filled.bodyImages + " 张图，小标题 " + filled.headings + " 个，正文无 Markdown 残留）/ 封面，发表按钮可点，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
+    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文（" + filled.bodyImages + " 张图，小标题 " + filled.headings + " 个，正文无 Markdown 残留）/ 封面" + (job.collectionName ? " / 合集「" + job.collectionName + "」" : "") + "，发表按钮可点，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
   }
 } catch (error) {
   if (task) await task.handOff().catch(() => {});
@@ -1044,6 +1248,9 @@ await task.handOff();
           images: Array.isArray(body.images) ? body.images.map(String) : [],
           coverPath: body.coverPath ?? null,
           mediaPath: body.mediaPath ?? null,
+          collectionId: body.collectionId ?? null,
+          collectionName: body.collectionName ?? null,
+          collectionDescription: body.collectionDescription ?? null,
           autoClick: body.autoClick !== false,
         };
         log("收到工单", job.jobId, job.platform, job.autoClick ? "自动点" : "只填写");

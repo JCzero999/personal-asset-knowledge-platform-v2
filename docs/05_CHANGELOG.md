@@ -1,3 +1,14 @@
+## 2026-12-07（公众号合集接入）
+
+- 合集沿用已有 `media_collections` 与 `media_copies.collection_id`，不新增表、不改迁移；公众号文案现在也能在 `/admin/media` 的「图片 / 合集」列选择该平台合集。
+- `collection-service.ts` 新增 `findCollectionByPlatformName` 与 `resolveCollectionForPlatform`：先按同名找合集，找不到且该平台只有一个合集时用它，有多个同名以外的不猜。
+- `copy-service.ts` 在新建公众号文案时默认归集：先看同一期其它平台文案挂的合集名，在公众号找同名合集；没有时只有唯一公众号合集才默认使用。刷新草稿时补上缺失的合集链接，不覆盖人已经选的合集。`markCopyPublished` 审计写入 `collectionId` 与 `collectionName`。
+- `publish-service.ts` 的 `PublishJob` 增加 `collectionId` / `collectionName` / `collectionDescription`；发布前若公众号文案缺合集且该平台只有一个合集，自动补写回文案，再交给桥接。
+- `media-bridge.mts` 在标题 / 正文 / 图片 / 封面之后处理合集：点右侧「合集」区域，展开「请选择合集」，按名称选中后点可见的「确认」；没有同名合集时点「创建新合集」，在新标签页填名称 / 简介并发布，关闭后重新打开选择。最后核对右侧行内确实出现合集名；没选上就停在 `manual` 并说明原因，不硬造成功。
+- 真实库：公众号合集「简历与求职」已建（0 篇），本期公众号文案 `01M95BNJCMKZAQD05MNZD2MF05` 已挂上该合集；p6 显示「合集 简历与求职」，标题、884 个可见字符、3 张图、封面与发表按钮都在，未点发表、未新建同名草稿。截图 `data/ops/media-assets/p6-collection-row-2026-12-07.png`、`p6-collection-verified-2026-12-07.png`。
+- 测试：`media-episode` 新增「公众号新文案默认归入同名合集」；`media-publish` 新增「公众号发布带上合集名，并补写文案的合集链接」。
+- 验证：typecheck、lint（0 error）、build、全量 Vitest（99 个文件 / 1229 通过 / 5 跳过）通过。桥接已用新代码重启，`/health` 正常。见 ADR-076。
+
 ## 2026-12-07（公众号第三轮：流程图 + 配图）
 
 - 新增 `data/ops/media-assets/build-wechat-visuals.mjs`：沿用本机 Chrome headless 的 HTML → PNG 流水线，生成 3 张与封面同风格的图——6 步流程图 1080×1620、关键数据卡 1080×1080、提醒卡 1080×1080。不接外部图片服务、不调付费 API。
