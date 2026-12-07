@@ -88,6 +88,7 @@ import {
   HttpMediaBridge,
   parsePublishMode,
   publishEpisode,
+  PUBLISHING_STALE_MS,
   type MediaBridge,
   type PublishJob,
   type PublishOutcome,
@@ -99,7 +100,12 @@ import {
   saveMediaSettings,
   type MediaSettingsView,
 } from "./logic/settings-service";
-import { MEDIA_LOOP_SYSTEM_SUB, runMediaTick, systemMediaActor } from "./logic/loop";
+import {
+  MEDIA_LOOP_SYSTEM_SUB,
+  resolveOwnerActor,
+  runMediaTick,
+  systemMediaActor,
+} from "./logic/loop";
 
 /**
  * 自媒体运营的公开入口（ADR-068）。
@@ -189,13 +195,16 @@ export {
   parsePublishMode,
   plannedPlatforms,
   prepareCopies,
+  PUBLISHING_STALE_MS,
   publishedToday,
   publishEpisode,
+  readAutoReviewSettings,
   readMediaSettings,
   readOpsStatus,
   readPreparePlatforms,
   recordMetric,
   refreshEpisodeStatus,
+  resolveOwnerActor,
   runMediaTick,
   saveMediaSettings,
   shiftDateKey,

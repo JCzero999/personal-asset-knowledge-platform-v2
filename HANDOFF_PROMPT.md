@@ -55,6 +55,8 @@ npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 
 
 本机跑单测用 `node node_modules/vitest/vitest.mjs run <file>`；这台机器上 `npx` 会跑到上级目录找包。
 
+运营循环 `scripts/ops-loop.mts` 的主人身份从环境变量 `OPS_OWNER_SUB` 读取（默认 `gdv8t04dw4ca`）。启动时会校验该 sub 在 `users` 表存在且为 active；不满足就报错退出，不跑 tick。换账号只改这个环境变量，不改代码。
+
 ## 3. 当前状态（2026-12-06，提交 7d2df15）
 
 已完成并验证：
@@ -63,9 +65,9 @@ npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 
 - 自媒体模块 `media`：期（episode）→ 各平台文案（copy）→ 轮播图 / 合集 → 发布（手动或自动）→ URL → 数据 → 线索 → 需求主题。
 - 小红书已真实发出第一篇图文：`https://www.xiaohongshu.com/explore/6b153693000000001b028a05`，7 张图，合集「简历与求职」。
 - 本机桥接 `scripts/media-bridge.mts`（`127.0.0.1:9400`，Bearer token）负责小红书页面填写与发布；公众号有官方 API 分支，缺凭据时改为在已登录编辑器里填好标题 / 正文 / 封面，停在发表前（ADR-070）；正文按真人语气改写并压到最多 2 个小标题，列表与自查项不画方框，剪贴板纯文本不放 Markdown（ADR-072、ADR-073）。
-- 运营循环 `scripts/ops-loop.mts` 每 10 分钟一轮：订单同步、需求采集、自媒体 tick、每日排名快照，并探一次桥接写心跳。
+- 运营循环 `scripts/ops-loop.mts` 每 10 分钟一轮：订单同步、需求采集、自媒体 tick、每日排名快照，并探一次桥接写心跳。tick 以 `OPS_OWNER_SUB` 对应的主人身份执行（启动时校验用户存在），有进程内重入锁；自动发布跳过 30 分钟内的 `publishing` 文案，超时重试；每日口径按本机本地日期。
 - `scripts/autostart.ps1` 开机拉起桥接与运营循环，`install-autostart.ps1` 创建的启动快捷方式带 `-App`，应用也一起起。
-- 心跳写在 `data/ops/status.json`（`bridge.up`、`tick_count`、`loop_started_at`），工作台「今日运营」卡与 `/admin/media` 顶部可见。
+- 心跳写在 `data/ops/status.json`（`bridge.up`、`tick_count`、`loop_started_at`，以及 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`），工作台「今日运营」卡与 `/admin/media` 顶部可见。
 - 当前测试：98 个文件 / 1215 条通过，5 条跳过；`npm run build`（安全提示后重试）、`typecheck`、`lint`（0 error）均通过。
 
 ## 4. 下一步做什么

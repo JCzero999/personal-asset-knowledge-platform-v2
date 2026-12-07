@@ -20,6 +20,14 @@
 - 发布设置、只读评论开关与需求自动审核设置都在这里改。
 - 本机循环心跳：`scripts/ops-loop.mts` 每轮写 `data/ops/status.json`（桥接是否在线、轮次、本轮错误数）；工作台卡片和 `/admin/media` 顶部会显示。
 
+## 运营循环身份与幂等
+
+- 主人身份来自环境变量 `OPS_OWNER_SUB`（默认 `gdv8t04dw4ca`，换账号只改环境变量）。循环启动时先查 `users` 表：sub 不存在或 `state != 'active'` 就打印错误并退出，不写 pid、不跑 tick，也不把假身份写进审计。
+- 每一轮 `runMediaTick` 都显式传主人 actor；自动审核和到期发布读的是主人账号下的 `demand_auto_review_settings` / `media_settings`。`system:media-loop` 只保留给纯日志场景，不再作为审核或发布的默认身份。
+- `data/ops/status.json` 在原有心跳字段之外增加 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`，直接回答「这一轮以谁的身份、用什么开关在跑」。
+- tick 有进程内重入锁：上一轮没结束时本次直接跳过并记一条日志，不排队。自动发布对文案状态 `publishing` 加 30 分钟超时（`PUBLISHING_STALE_MS`）：未超时跳过，等下一轮；超过 30 分钟视为上一轮中断，允许重试，并写审计 `media.publish.auto` 的 `staleRetried` 与 `reason` 留痕。期本身只从 `ready` / `scheduled` 调度，`publishing` 不会被重复选中。
+- 每日口径统一按本机本地日历：`publishedToday`、`ranToday`、今日运营汇总都先用 `localDateKey(now)` 取本地日期，再用 `localDayRange` 换成 UTC 区间查询。23:59 与次日 00:01 的两条记录属于不同的一天，不再出现 UTC+8 下早上 08:00 换日的问题。
+
 ## 边界
 
 - 平台不存账号密码、不存 Cookie、不存会话令牌。

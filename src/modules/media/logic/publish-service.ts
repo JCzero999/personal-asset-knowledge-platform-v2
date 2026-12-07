@@ -1,6 +1,7 @@
 import { and, eq, inArray, lte, or, isNull } from "drizzle-orm";
 
 import { ValidationError } from "@/domain/errors";
+import { localDateKey } from "@/lib/commerce";
 import type { MediaPlatformId, MediaPublishMode } from "@/lib/media";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
@@ -136,9 +137,18 @@ export interface PublishOutcome {
   manual: number;
   failed: number;
   skipped: number;
+  /** 停在 publishing 且已超过超时阈值、本轮重新尝试的文案条数。 */
+  staleRetried: number;
   reason: string | null;
   copies: CopyView[];
 }
+
+/**
+ * 文案停在 `publishing` 超过这个时长，视为上一轮中途中断（进程被杀、
+ * 桥接超时等），可以安全重试。低于阈值的 `publishing` 一律跳过，
+ * 避免两次 tick 重叠时同一期被同时交给桥接。
+ */
+export const PUBLISHING_STALE_MS = 30 * 60 * 1000;
 
 function setCopyStatus(
   db: AppDatabase,
@@ -223,22 +233,38 @@ export async function publishEpisode(
       manual: copies.filter((item) => item.status !== "published").length,
       failed: 0,
       skipped: 0,
+      staleRetried: 0,
       reason,
       copies: listCopies(db, episodeId),
     };
   }
 
-  const today = nowIso.slice(0, 10);
+  const today = localDateKey(now);
   let published = 0;
   let manual = 0;
   let failed = 0;
   let skipped = 0;
+  let staleRetried = 0;
   let reason: string | null = null;
 
   for (const copy of copies) {
     if (copy.status === "published") {
       skipped += 1;
       continue;
+    }
+    if (copy.status === "publishing") {
+      const startedAt = Date.parse(copy.updatedAt);
+      const ageMs = Number.isNaN(startedAt)
+        ? Number.POSITIVE_INFINITY
+        : now.getTime() - startedAt;
+      if (ageMs < PUBLISHING_STALE_MS) {
+        skipped += 1;
+        reason = reason ?? "上一轮还在发布中，跳过等下一轮";
+        continue;
+      }
+      // 超时说明上一轮已经中断；继续走下面的发布流程重试，并由审计与 reason 留痕。
+      staleRetried += 1;
+      reason = `${copy.platform} 上一轮停在 publishing 超过 30 分钟，已按超时重试`;
     }
     const platform = platformById(copy.platform);
     if (!platform || platform.state !== "active") {
@@ -321,7 +347,7 @@ export async function publishEpisode(
       action: "media.publish.auto",
       targetType: "media_episode",
       targetId: episodeId,
-      detail: { published, manual, failed, skipped },
+      detail: { published, manual, failed, skipped, staleRetried },
       createdAt: nowIso,
     });
   });
@@ -333,6 +359,7 @@ export async function publishEpisode(
     manual,
     failed,
     skipped,
+    staleRetried,
     reason,
     copies: listCopies(db, episodeId),
   };

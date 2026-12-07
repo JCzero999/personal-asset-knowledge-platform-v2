@@ -1,3 +1,11 @@
+## 2026-12-07（运营循环身份与幂等）
+
+- `scripts/ops-loop.mts` 启动时用 `OPS_OWNER_SUB`（默认 `gdv8t04dw4ca`）校验 `users` 表；sub 不存在或停用就报错退出，不跑 tick。每轮 `runMediaTick` 显式传主人 actor，自动审核与到期发布不再回落到 `system:media-loop`。
+- `data/ops/status.json` 增加 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`，能直接看出循环以谁的身份、用什么开关运行。
+- tick 增加进程内重入锁，上一轮未结束时跳过并记日志。自动发布跳过 30 分钟内的 `publishing` 文案，超时视为中断并重试；审计与 `reason` 记 `staleRetried`。新增常量 `PUBLISHING_STALE_MS`。
+- 每日口径统一成本机本地日历：`publishedToday`、`ranToday`、今日运营汇总改用 `localDateKey` + `localDayRange`，23:59 与 00:01 分属不同日期。
+- 新增 `tests/modules/media-ops-loop.test.ts`：主人缺失、连续两次 tick 只发一次、主人身份自动审核、publishing 跳过与超时重试、跨零点日期边界。证据见 `docs/reviews/2026-12-07-self-loop-1.md`。
+
 ## 2026-12-07（P0-4 真实验证）
 
 - 首次真实读取先暴露两个问题：评论脚本用 `task.finish({ keep: true })` 报 `keep must be "all" or an array`，改为 `{ keep: "all" }`；随后发现直接打开笔记链接 `https://www.xiaohongshu.com/explore/<id>` 在网页端返回「当前笔记暂时无法浏览」并跳到 `/404`，原因是缺 `xsec_token`，桥接却把它当成「读到 0 条」记成 `ok`。

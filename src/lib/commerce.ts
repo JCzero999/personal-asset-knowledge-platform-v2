@@ -85,6 +85,21 @@ export function localDateKey(now: Date): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+/**
+ * 本地日期 key 对应的当天 UTC 区间 `[start, end)`。
+ *
+ * 数据库里的时间统一存 UTC ISO；每日上限、每天只跑一次这类判断
+ * 必须先按本机本地日历切天，再拿 UTC 时间戳比较，不能直接取
+ * `toISOString().slice(0, 10)`（那是 UTC 日期，在 UTC+8 会晚 8 小时换日）。
+ */
+export function localDayRange(dateKey: string): { start: string; end: string } {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return {
+    start: new Date(year, month - 1, day).toISOString(),
+    end: new Date(year, month - 1, day + 1).toISOString(),
+  };
+}
+
 /** 只接受真实存在的 `YYYY-MM-DD`。 */
 export function isDateKey(value: unknown): value is string {
   if (typeof value !== "string" || !DATE_KEY_PATTERN.test(value)) return false;

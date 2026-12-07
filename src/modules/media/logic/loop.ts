@@ -1,5 +1,8 @@
+import { eq } from "drizzle-orm";
+
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
+import { users } from "@/server/db/schema";
 import {
   runDemandAutoReview,
   type AutoReviewResult,
@@ -23,10 +26,39 @@ import {
 
 export const MEDIA_LOOP_SYSTEM_SUB = "system:media-loop";
 
+/**
+ * 仅用于纯日志等不需要权限判断的场景。审核与发布不得以这个身份执行：
+ * 系统身份读不到主人账号下的设置，会让自动审核和到期发布静默失效。
+ */
 export function systemMediaActor(): ActorContext {
   return {
     sub: MEDIA_LOOP_SYSTEM_SUB,
     userId: null,
+    permissions: ["settings:write", "system:read"],
+  };
+}
+
+/**
+ * 运营循环启动时把环境变量里的主人 sub 解析成 actor。
+ *
+ * sub 必须真实存在于 users 表且为 active；否则抛错，让调用方在启动时就
+ * 停下整个循环，而不是把假身份写进审计或静默空跑。
+ */
+export function resolveOwnerActor(db: AppDatabase, ownerSub: string): ActorContext {
+  const sub = ownerSub.trim();
+  if (!sub) throw new Error("运营循环没有配置主人 sub（OPS_OWNER_SUB）");
+
+  const row = db.select({ state: users.state }).from(users).where(eq(users.sub, sub)).get();
+  if (!row) {
+    throw new Error(`运营循环主人 sub ${sub} 不在 users 表，停止 tick`);
+  }
+  if (row.state !== "active") {
+    throw new Error(`运营循环主人 sub ${sub} 已停用，停止 tick`);
+  }
+
+  return {
+    sub,
+    userId: sub,
     permissions: ["settings:write", "system:read"],
   };
 }
@@ -40,9 +72,9 @@ export interface MediaTickResult {
 
 export async function runMediaTick(
   db: AppDatabase,
-  options: { actor?: ActorContext; now?: Date; bridge?: MediaBridge | null } = {},
+  options: { actor: ActorContext; now?: Date; bridge?: MediaBridge | null },
 ): Promise<MediaTickResult> {
-  const actor = options.actor ?? systemMediaActor();
+  const { actor } = options;
   const now = options.now ?? new Date();
   const errors: string[] = [];
 

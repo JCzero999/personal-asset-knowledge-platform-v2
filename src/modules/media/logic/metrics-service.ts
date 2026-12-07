@@ -1,6 +1,7 @@
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 
 import { ValidationError } from "@/domain/errors";
+import { localDayRange } from "@/lib/commerce";
 import type { MediaPlatformId } from "@/lib/media";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
@@ -342,6 +343,7 @@ export function todayOperations(
     )
     .get();
 
+  const { start: dayStart, end: dayEnd } = localDayRange(today);
   const published = db
     .select({ n: sql<number>`count(*)` })
     .from(mediaCopies)
@@ -350,8 +352,8 @@ export function todayOperations(
       and(
         eq(mediaEpisodes.ownerSub, ownerSub),
         eq(mediaCopies.status, "published"),
-        gte(mediaCopies.publishedAt, `${today}T00:00:00`),
-        lte(mediaCopies.publishedAt, `${today}T23:59:59.999Z`),
+        gte(mediaCopies.publishedAt, dayStart),
+        lt(mediaCopies.publishedAt, dayEnd),
       ),
     )
     .get();

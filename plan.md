@@ -110,6 +110,7 @@
 - [x] 2026-12-07 公众号第三轮：流程图与配图（ADR-075）：每篇公众号默认 1 张 6 步流程图 + 至少 1 张重点图，生成侧自动补 `{{flow}}` / `{{data}}` 占位；新增 `data/ops/media-assets/build-wechat-visuals.mjs`，用本机 Chrome 把 HTML 截成与封面同风格的 PNG。桥接按文本段 / 图片段拆分正文，图片走编辑器「图片 → 本地上传」，插图后校验正文图片数量、Markdown 残留、封面与发表按钮。复用 p6 重填：840 个可见字符、3 张真实 mmbiz 图片、2 个小标题、无 Markdown 残留，仍停在发表前。见 `docs/22_TODO.md` U1。
 - [x] 2026-12-07 公众号合集接入（ADR-076）：合集沿用已有 `media_collections`，文案挂 `collection_id`；公众号新文案默认继承本期其它平台的同名合集，只有一个公众号合集时直接用它。发布工单带 `collectionId` / `collectionName` / `collectionDescription`，桥接在编辑器右侧「合集」里选中同名合集，没有就新开标签页创建后再选中，并把结果写回文案；「登记已发布」审计记录合集名。真实库已建公众号合集「简历与求职」并挂到本期公众号文案；p6 显示「合集 简历与求职」，标题、884 个可见字符、3 张图、封面和发表按钮都在，未点发表。见 `docs/22_TODO.md` U1。
 - [x] 2026-12-07 公众号首篇真实发表并登记：微信后台「发表记录」显示 08:52 已发表，稳定链接 `https://mp.weixin.qq.com/s/Y99g2igoVKQQyg0cwM-YxQ`。打开链接校验：标题「应届生转行简历初筛通过法」、884 个可见字符、3 张正文图（1080×1620 / 两张 1080×1080）、底部「收录于 简历与求职」。平台文案 `01M95BNJCMKZAQD05MNZD2MF05` 已登记为 `published`，`externalUrl` 为该链接，审计记录 `collectionName` 为「简历与求职」；期状态转 `published`。截图 `data/ops/media-assets/published-article-stable-2026-12-07.png`、`publish-records-published-2026-12-07.png`。
+- [x] 2026-12-07 运营循环身份与幂等（`docs/24_SELF_LOOP_AUDIT.md` 第 1 项）：`OPS_OWNER_SUB` 启动校验 `users`，`runMediaTick` 显式使用主人 actor，不再回落到 `system:media-loop`；`status.json` 增加 `ownerSub` / `publishMode` / `autoReviewEnabled` / `commentsEnabled` / `lastTickAt`；tick 进程内重入锁、自动发布跳过 30 分钟内 `publishing` 并超时重试；`publishedToday` / `ranToday` 与今日汇总统一按本机本地日期。证据 `docs/reviews/2026-12-07-self-loop-1.md`。
 
 ### 人怎么用
 

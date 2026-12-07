@@ -15,7 +15,14 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "
 
 import { syncOrders } from "../src/modules/delivery/logic/order-sync";
 import { runDemandCollectTick } from "../src/modules/demand";
-import { runMediaTick, collectOwnComments } from "../src/modules/media";
+import {
+  collectOwnComments,
+  readAutoReviewSettings,
+  readMediaSettings,
+  resolveOwnerActor,
+  runMediaTick,
+} from "../src/modules/media";
+import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
 
 try {
@@ -50,7 +57,18 @@ const ITEMS: Record<string, string> = {
 
 const KEYWORDS = ["虚拟资料 变现", "小红书 起号", "知识包", "简历 模板", "Excel 模板", "副业 项目"];
 
-const actor = { sub: OWNER, userId: OWNER, permissions: ["settings:write", "system:read"] };
+/**
+ * 启动时把 OPS_OWNER_SUB 解析成主人 actor。
+ * sub 不在 users 表或已停用时直接抛错，不把假身份写进审计，也不空跑。
+ */
+function loadOwnerActor(): ActorContext {
+  const handle = openDatabase({ file: "data/app.db", migrate: false });
+  try {
+    return resolveOwnerActor(handle.db, OWNER);
+  } finally {
+    handle.close();
+  }
+}
 
 function stamp(): string {
   return new Date().toISOString().replace("T", " ").slice(0, 19);
@@ -170,12 +188,27 @@ function writeStatus(db: ReturnType<typeof openDatabase>["db"], extra: Record<st
   );
 }
 
+let tickRunning = false;
+
 async function tick(): Promise<void> {
+  if (tickRunning) {
+    console.log(stamp(), "上一轮还没结束，跳过本次");
+    return;
+  }
+  tickRunning = true;
+  try {
+    await tickOnce();
+  } finally {
+    tickRunning = false;
+  }
+}
+
+async function tickOnce(): Promise<void> {
   const handle = openDatabase({ file: "data/app.db", migrate: false });
   try {
     let synced: unknown = null;
     try {
-      const result = await syncOrders(handle.db, actor, {});
+      const result = await syncOrders(handle.db, ownerActor, {});
       synced = result;
       if (result.skipped) {
         console.log(stamp(), "订单同步跳过：", result.reason);
@@ -196,7 +229,7 @@ async function tick(): Promise<void> {
 
     let media: unknown = null;
     try {
-      const result = await runMediaTick(handle.db);
+      const result = await runMediaTick(handle.db, { actor: ownerActor });
       media = {
         approved: result.autoReview.approved,
         dispatched: result.dispatched,
@@ -208,13 +241,23 @@ async function tick(): Promise<void> {
       if (result.dispatched > 0) {
         console.log(stamp(), "自动发布期数：", result.dispatched);
       }
+      for (const outcome of result.outcomes) {
+        if (outcome.staleRetried > 0) {
+          console.log(
+            stamp(),
+            "发布超时重试：",
+            outcome.episodeId,
+            `${outcome.staleRetried} 条`,
+          );
+        }
+      }
     } catch (error) {
       console.log(stamp(), "运营循环失败：", error);
     }
 
     let comments: unknown = null;
     try {
-      const result = await collectOwnComments(handle.db, actor);
+      const result = await collectOwnComments(handle.db, ownerActor);
       comments = {
         status: result.status,
         worksScanned: result.worksScanned,
@@ -238,8 +281,15 @@ async function tick(): Promise<void> {
     }
 
     const bridge = await bridgeHealth();
+    const settings = readMediaSettings(handle.db, ownerActor.sub);
+    const autoReviewSettings = readAutoReviewSettings(handle.db, ownerActor.sub);
     tickCount += 1;
     writeStatus(handle.db, {
+      ownerSub: ownerActor.sub,
+      publishMode: settings.publishMode,
+      autoReviewEnabled: autoReviewSettings.enabled,
+      commentsEnabled: settings.commentsEnabled,
+      lastTickAt: stamp(),
       last_sync: synced,
       demand,
       media,
@@ -253,6 +303,18 @@ async function tick(): Promise<void> {
   }
 }
 
+let ownerActor: ActorContext;
+try {
+  ownerActor = loadOwnerActor();
+} catch (error) {
+  console.error(
+    stamp(),
+    "运营循环启动失败：",
+    error instanceof Error ? error.message : String(error),
+  );
+  process.exit(1);
+}
+
 mkdirSync(OPS_DIR, { recursive: true });
 writeFileSync(LOOP_PID_FILE, String(process.pid));
 process.on("exit", () => {
@@ -264,7 +326,7 @@ process.on("exit", () => {
     // pid 文件已经没了就不用管。
   }
 });
-console.log(stamp(), "运营循环启动，每 10 分钟一轮");
+console.log(stamp(), "运营循环启动，主人：", ownerActor.sub, "，每 10 分钟一轮");
 await tick();
 
 setInterval(() => {

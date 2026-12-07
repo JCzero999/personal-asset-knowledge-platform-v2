@@ -1,5 +1,6 @@
-import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt } from "drizzle-orm";
 
+import { localDateKey, localDayRange } from "@/lib/commerce";
 import { stripIdentityText } from "@/lib/identity";
 import type { MediaPlatformId } from "@/lib/media";
 import type { ActorContext } from "@/server/authz";
@@ -221,15 +222,17 @@ function recordSync(
   );
 }
 
-/** 今天是否已经跑过一轮「成功」或「环境跳过」；这两种情况不再自动重试。 */
+/** 今天是否已经跑过一轮「成功」或「环境跳过」；按本地日历切天，这两种情况不再自动重试。 */
 function ranToday(db: AppDatabase, ownerSub: string, today: string): boolean {
+  const { start, end } = localDayRange(today);
   const row = db
     .select({ id: mediaCommentSyncs.id })
     .from(mediaCommentSyncs)
     .where(
       and(
         eq(mediaCommentSyncs.ownerSub, ownerSub),
-        gte(mediaCommentSyncs.startedAt, `${today}T00:00:00.000Z`),
+        gte(mediaCommentSyncs.startedAt, start),
+        lt(mediaCommentSyncs.startedAt, end),
         inArray(mediaCommentSyncs.status, ["ok", "skipped"]),
       ),
     )
@@ -307,7 +310,7 @@ export async function collectOwnComments(
 ): Promise<CommentCollectOutcome> {
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
-  const today = nowIso.slice(0, 10);
+  const today = localDateKey(now);
   const settings = readMediaSettings(db, actor.sub);
 
   if (!settings.commentsEnabled) {

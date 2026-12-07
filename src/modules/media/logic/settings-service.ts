@@ -1,6 +1,7 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 
 import { ValidationError } from "@/domain/errors";
+import { localDayRange } from "@/lib/commerce";
 import type { MediaPublishMode, MediaPlatformId } from "@/lib/media";
 import { isMediaPublishMode } from "@/lib/media";
 import type { ActorContext } from "@/server/authz";
@@ -104,13 +105,14 @@ export function saveMediaSettings(
   return readMediaSettings(db, actor.sub);
 }
 
-/** 今天已经发到某平台的条数。跨零点按本地日期算。 */
+/** 今天已经发到某平台的条数。`today` 是本地日期 key，跨零点按本地日历切天。 */
 export function publishedToday(
   db: AppDatabase,
   ownerSub: string,
   platform: MediaPlatformId,
   today: string,
 ): number {
+  const { start, end } = localDayRange(today);
   const row = db
     .select({ n: sql<number>`count(*)` })
     .from(mediaCopies)
@@ -120,8 +122,8 @@ export function publishedToday(
         eq(mediaEpisodes.ownerSub, ownerSub),
         eq(mediaCopies.platform, platform),
         eq(mediaCopies.status, "published"),
-        gte(mediaCopies.publishedAt, `${today}T00:00:00`),
-        lt(mediaCopies.publishedAt, `${today}T23:59:59.999Z`),
+        gte(mediaCopies.publishedAt, start),
+        lt(mediaCopies.publishedAt, end),
       ),
     )
     .get();
