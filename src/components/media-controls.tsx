@@ -45,6 +45,7 @@ export function MediaSettingsForm({
   const [demandDailyAssembly, setDemandDailyAssembly] = useState(
     settings.demandDailyAssembly,
   );
+  const [leadAutoDemand, setLeadAutoDemand] = useState(settings.leadAutoDemand);
   const [autoEnabled, setAutoEnabled] = useState(autoReview.enabled);
   const [channels, setChannels] = useState<string[]>(autoReview.channels);
   const [keywordText, setKeywordText] = useState(autoReview.keywords.join("，"));
@@ -75,6 +76,7 @@ export function MediaSettingsForm({
           dailyLimit: Number(dailyLimit),
           commentsEnabled,
           demandDailyAssembly,
+          leadAutoDemand,
         }),
       });
       if (!mediaCall.ok) {
@@ -103,7 +105,7 @@ export function MediaSettingsForm({
         setError(autoCall.message);
         return;
       }
-      setMessage("已保存。自动发布只影响之后到期的期；只读评论与自动装配下一轮生效。");
+      setMessage("已保存。自动发布只影响之后到期的期；只读评论与自动装配下一轮生效；线索转需求对之后写入的线索生效。");
       router.refresh();
     } catch (cause) {
       setError(errorText(cause));
@@ -126,7 +128,8 @@ export function MediaSettingsForm({
           <p>
             默认「平台准备，你点发布」。打开自动发布后，到期的一期交给本机桥接；
             桥接没起就退回等你点，不会伪造成功。自动装配默认关闭，打开后每天最多
-            把 1 条已通过需求生成知识包并起一期，不自动发布、不打分。
+            把 1 条已通过需求生成知识包并起一期，不自动发布、不打分。线索自动转需求
+            也默认关闭，只生成待审核需求，不会自动通过。
           </p>
         </div>
       </div>
@@ -184,6 +187,17 @@ export function MediaSettingsForm({
           >
             <option value="off">关闭，仍要人点生成</option>
             <option value="on">开启，每天最多 1 条（7 天内同题不重复）</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">线索自动转待审核需求</span>
+          <select
+            className="text-input"
+            value={leadAutoDemand ? "on" : "off"}
+            onChange={(event) => setLeadAutoDemand(event.target.value === "on")}
+          >
+            <option value="off">关闭，线索只在箱里等人工转</option>
+            <option value="on">开启，合格线索自动转 pending（每天最多 3 条）</option>
           </select>
         </label>
         <label className="field">
@@ -878,6 +892,7 @@ export function MediaLeadForm() {
       duplicates: number;
       rejected: { line: number; reason: string }[];
       converted: number;
+      autoDemand?: { created: number; skipped: number; ignored: number };
     }>("/api/admin/media/leads/import", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -894,6 +909,7 @@ export function MediaLeadForm() {
       return;
     }
     const { created, duplicates, rejected, converted } = call.data;
+    const autoCreated = call.data.autoDemand?.created ?? 0;
     const rejectedText =
       rejected.length > 0
         ? `；${rejected.length} 行没通过（第 ${rejected
@@ -903,8 +919,15 @@ export function MediaLeadForm() {
         : "";
     setMessage(
       `导入 ${created} 条，重复跳过 ${duplicates} 条${rejectedText}。` +
+        (autoCreated > 0
+          ? `其中 ${autoCreated} 条已按规则自动转成待审核需求。`
+          : "") +
         (convert
-          ? `已转成 ${converted} 条待审核需求。`
+          ? converted > 0
+            ? `另手动转成 ${converted} 条待审核需求。`
+            : autoCreated > 0
+              ? "其余线索留在箱里，需要时可手动转。"
+              : "没有需要手动转换的线索。"
           : "下一步在线索箱里转成需求。"),
     );
     setText("");

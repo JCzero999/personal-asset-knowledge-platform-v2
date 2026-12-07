@@ -14,6 +14,7 @@ import {
 import { writeAudit } from "@/server/services/audit-service";
 
 import { importLeadText } from "./lead-service";
+import { maybeAutoConvertLeadToDemand } from "./lead-auto-demand";
 import { readMediaSettings } from "./settings-service";
 
 /**
@@ -480,7 +481,11 @@ export async function collectOwnComments(
         now,
       );
       if (attempt.duplicate) duplicates += 1;
-      else if (attempt.lead) leadsCreated += 1;
+      else if (attempt.lead) {
+        leadsCreated += 1;
+        // 与粘贴导入同一规则：开关打开时，合格线索同步转成 pending 需求。
+        maybeAutoConvertLeadToDemand(db, actor, attempt.lead, now);
+      }
     } catch {
       // 单条评论太长或只有账号，跳过；不打断整轮，也不把原文写进日志。
     }

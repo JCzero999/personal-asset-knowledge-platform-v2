@@ -1,3 +1,14 @@
+## 2026-12-07（线索按规则自动转待审核需求，自闭环 5b）
+
+- 新增 ADR-080：显式收紧 ADR-074「读取结果不自动转需求」这一条，只允许默认关闭、只做 `pending`、7 天同指纹去重、每天最多 3 条的线索自动转需求；ADR-074 其余边界与原文不变。
+- `media_settings` 新增 `lead_auto_demand`（页面 `leadAutoDemand`），默认 `0`；`/admin/media` 的「运营规则」可开可关。关闭时不读候选、不写业务表，行为与以前一致。
+- 新增 `src/modules/media/logic/lead-auto-demand.ts`：文本 NFKC + 收敛空白后，去掉空白 / 标点 / 符号的有效字符 ≥ 8 才处理，纯表情、纯链接、过短文本忽略；标题取规范化摘要（最多 80 字），不存评论者身份。
+- 指纹复用 `topic-fingerprint.ts` 的 `NFKC + 小写 + 去空白与标点`；近 7 天内同指纹需求主题（任何状态，含人工创建）就跳过。每天最多自动创建 3 条（本机本地日历），重复与超限写 `media_lead_demand_runs.skipped` 与原因。
+- 来源可回溯：`demand_topics.channel` 增加 `lead`，`source_topic_id = lead:<leadId>`；线索行回填 `demand_topic_id` 并转 `converted`；审计 `media.lead.auto_demand`。迁移 `0029` 同时新增运行记录表并重建 `demand_topics` 的渠道约束。
+- 接入点：`importLeads`（粘贴导入）、`collectOwnComments`（评论采集）、`addLead`（单条新增）同步调用；不新增长轮询。导入接口响应增加 `autoDemand: { created, skipped, ignored }`。
+- 只创建 `pending`：自动转出的需求不送自动审核、不自动 `approved`；自动审核渠道白名单仍只有 `manual` / `douyin` / `x`。
+- 新增 `tests/modules/media-lead-auto-demand.test.ts` 10 条：默认关闭零写入、合格线索生成 pending 且可回溯、短文本 / 纯表情 / 纯链接忽略、纯函数阈值与摘要、7 天去重与第 8 天可再建、每天 3 条上限、绝不自动 approved、单条新增与评论采集接入、直接调用关闭开关零写入。证据见 `docs/reviews/2026-12-07-self-loop-5b.md`。
+
 ## 2026-12-07（已通过需求自动装配知识包与一期，自闭环第 2 项）
 
 - 新增 ADR-079：显式取代 ADR-069「不因自动通过而自动生成」这一条，只允许默认关闭、每天最多 1 条、7 天去重、只处理 `approved` 的每日装配；ADR-069 其余边界与原文不变。

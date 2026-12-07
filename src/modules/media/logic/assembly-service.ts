@@ -14,6 +14,9 @@ import { generateKnowledgePack } from "@/shared/contracts/studio-generation";
 import { prepareCopies, type PrepareDeps } from "./copy-service";
 import { createEpisode } from "./episode-service";
 import { readMediaSettings } from "./settings-service";
+import { demandTopicFingerprint } from "./topic-fingerprint";
+
+export { demandTopicFingerprint };
 
 /**
  * 已通过需求 → 知识包 → 一期的每日自动装配（ADR-079）。
@@ -103,15 +106,9 @@ export function listRecentAssemblyRuns(
 /**
  * 题目指纹：NFKC、小写、去掉空白与标点。
  *
- * 用来判断「同一主题」是否在 7 天内装过；纯符号题目退回普通归一化，
- * 保证指纹非空且不超过数据库列长度。
+ * 实现在 `topic-fingerprint.ts`，与线索自动转需求共用同一口径；
+ * 这里保留同名再导出，旧调用方不用改。
  */
-export function demandTopicFingerprint(text: string): string {
-  const normalized = text.normalize("NFKC").toLowerCase();
-  const stripped = normalized.replace(/[\s\p{P}\p{S}]+/gu, "");
-  const value = stripped || normalized.replace(/\s+/g, " ").trim();
-  return (value || "topic").slice(0, 200);
-}
 
 function skipped(reason: string): DemandAssemblyResult {
   return {

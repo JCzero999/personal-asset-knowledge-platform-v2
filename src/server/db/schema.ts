@@ -727,7 +727,7 @@ export const demandTopics = sqliteTable(
   (table) => [
     check(
       "demand_topics_channel_check",
-      sql`channel in ('manual', 'douyin', 'x')`,
+      sql`channel in ('manual', 'douyin', 'x', 'lead')`,
     ),
     check(
       "demand_topics_status_check",
@@ -1062,6 +1062,8 @@ export const mediaSettings = sqliteTable(
     commentsEnabled: integer("comments_enabled").notNull().default(0),
     /** 1 = 允许运营循环把已通过需求自动装配成知识包与一期；默认关闭（ADR-079）。 */
     demandDailyAssembly: integer("demand_daily_assembly").notNull().default(0),
+    /** 1 = 新线索按规则自动转成待审核需求；默认关闭（ADR-080）。 */
+    leadAutoDemand: integer("lead_auto_demand").notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
@@ -1072,6 +1074,7 @@ export const mediaSettings = sqliteTable(
       "media_settings_demand_assembly_check",
       sql`demand_daily_assembly in (0, 1)`,
     ),
+    check("media_settings_lead_auto_demand_check", sql`lead_auto_demand in (0, 1)`),
   ],
 );
 
@@ -1286,6 +1289,52 @@ export const mediaLeads = sqliteTable(
 
 export type MediaLeadRow = typeof mediaLeads.$inferSelect;
 export type NewMediaLeadRow = typeof mediaLeads.$inferInsert;
+
+/**
+ * 线索自动转需求的运行记录（ADR-080）。
+ *
+ * 只记「这条线索有没有生成需求、为什么跳过」，不存评论原文或评论者身份。
+ * 同一线索只会有一条 created；skipped 用于重复、每日上限等可回溯原因。
+ */
+export const mediaLeadDemandRuns = sqliteTable(
+  "media_lead_demand_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    leadId: text("lead_id")
+      .notNull()
+      .references(() => mediaLeads.id),
+    demandTopicId: text("demand_topic_id").references(() => demandTopics.id),
+    fingerprint: text("fingerprint").notNull(),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    runAt: text("run_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check(
+      "media_lead_demand_runs_status_check",
+      sql`status in ('created', 'skipped')`,
+    ),
+    check(
+      "media_lead_demand_runs_fingerprint_check",
+      sql`length(fingerprint) >= 1 AND length(fingerprint) <= 200`,
+    ),
+    check(
+      "media_lead_demand_runs_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    index("media_lead_demand_runs_owner_run_idx").on(table.ownerSub, table.runAt),
+    index("media_lead_demand_runs_owner_fingerprint_idx").on(
+      table.ownerSub,
+      table.fingerprint,
+      table.runAt,
+    ),
+  ],
+);
+
+export type MediaLeadDemandRunRow = typeof mediaLeadDemandRuns.$inferSelect;
+export type NewMediaLeadDemandRunRow = typeof mediaLeadDemandRuns.$inferInsert;
 
 /**
  * 只读评论采集的一轮记录（ADR-074）。

@@ -4,7 +4,7 @@
  * 这里只有题目和来源说明。没有评论者、作者、头像或原始响应。
  */
 
-export const DEMAND_CHANNELS = ["manual", "douyin", "x"] as const;
+export const DEMAND_CHANNELS = ["manual", "douyin", "x", "lead"] as const;
 export const DEMAND_STATUSES = ["pending", "approved", "rejected"] as const;
 
 export type DemandChannel = (typeof DEMAND_CHANNELS)[number];
@@ -15,6 +15,7 @@ export const DEMAND_CHANNEL_LABEL: Record<DemandChannel, string> = {
   manual: "自己写的",
   douyin: "抖音",
   x: "X",
+  lead: "线索",
 };
 
 export const DEMAND_STATUS_LABEL: Record<DemandStatus, string> = {

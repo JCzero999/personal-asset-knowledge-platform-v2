@@ -1,5 +1,6 @@
 /** 需求主题公开入口。其它模块不引用这里的内部文件。 */
 export {
+  createLeadDemandTopic,
   createManualDemandTopic,
   listApprovedDemandTopics,
   listDemandTopics,

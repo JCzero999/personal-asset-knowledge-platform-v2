@@ -204,6 +204,13 @@
       "when": 1796007600000,
       "tag": "0028_demand_assembly",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1796094000000,
+      "tag": "0029_lead_auto_demand",
+      "breakpoints": true
     }
   ]
 }

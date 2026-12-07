@@ -27,6 +27,8 @@ export interface MediaSettingsView {
   commentsEnabled: boolean;
   /** 是否允许运营循环把已通过需求自动装配成知识包与一期；默认关闭（ADR-079）。 */
   demandDailyAssembly: boolean;
+  /** 是否允许新线索按规则自动转成待审核需求；默认关闭（ADR-080）。 */
+  leadAutoDemand: boolean;
   updatedAt: string | null;
 }
 
@@ -41,6 +43,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
       dailyLimit: DEFAULT_LIMIT,
       commentsEnabled: false,
       demandDailyAssembly: false,
+      leadAutoDemand: false,
       updatedAt: null,
     };
   }
@@ -50,6 +53,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
     dailyLimit: row.dailyLimit,
     commentsEnabled: row.commentsEnabled === 1,
     demandDailyAssembly: row.demandDailyAssembly === 1,
+    leadAutoDemand: row.leadAutoDemand === 1,
     updatedAt: row.updatedAt,
   };
 }
@@ -76,6 +80,10 @@ export function saveMediaSettings(
     body.demandDailyAssembly === undefined
       ? current.demandDailyAssembly
       : Boolean(body.demandDailyAssembly);
+  const leadAutoDemand =
+    body.leadAutoDemand === undefined
+      ? current.leadAutoDemand
+      : Boolean(body.leadAutoDemand);
 
   const nowIso = now.toISOString();
   db.transaction((tx) => {
@@ -88,6 +96,7 @@ export function saveMediaSettings(
         dailyLimit,
         commentsEnabled: commentsEnabled ? 1 : 0,
         demandDailyAssembly: demandDailyAssembly ? 1 : 0,
+        leadAutoDemand: leadAutoDemand ? 1 : 0,
         updatedAt: nowIso,
       })
       .onConflictDoUpdate({
@@ -97,6 +106,7 @@ export function saveMediaSettings(
           dailyLimit,
           commentsEnabled: commentsEnabled ? 1 : 0,
           demandDailyAssembly: demandDailyAssembly ? 1 : 0,
+          leadAutoDemand: leadAutoDemand ? 1 : 0,
           updatedAt: nowIso,
         },
       })
@@ -107,7 +117,7 @@ export function saveMediaSettings(
       action: "media.settings.update",
       targetType: "media_settings",
       targetId: actor.sub,
-      detail: { publishMode, dailyLimit, commentsEnabled, demandDailyAssembly },
+      detail: { publishMode, dailyLimit, commentsEnabled, demandDailyAssembly, leadAutoDemand },
       createdAt: nowIso,
     });
   });

@@ -193,6 +193,70 @@ export function createManualDemandTopic(
   return toView(row);
 }
 
+/**
+ * 线索按规则自动转成的需求主题（ADR-080）。
+ *
+ * 与手工转需求的区别只在来源：channel 写 `lead`，source_topic_id 回指
+ * `lead:<线索 id>`，方便以后从需求反查原线索。状态仍是 pending，
+ * 审批由现有审核流程负责。
+ */
+export function createLeadDemandTopic(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: { topicText: string; sourceUrl: string | null; leadId: string },
+  nowIso = new Date().toISOString(),
+): DemandTopicView {
+  const topicText = readTopicText(input.topicText);
+  const sourceUrl = readOptionalPublicUrl(input.sourceUrl ?? undefined);
+  const leadId = input.leadId.trim();
+  if (!leadId) throw new ValidationError("线索编号是空的", { field: "leadId" });
+  const sourceTopicId = `lead:${leadId}`;
+  if (sourceTopicId.length > 200) {
+    throw new ValidationError("线索编号太长", { field: "leadId" });
+  }
+
+  let createdId = "";
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    const outcome = insertRow(database, {
+      topicText,
+      channel: "lead",
+      sourceUrl,
+      sourceTopicId,
+      nowIso,
+    });
+    if (outcome === "duplicate") {
+      throw new DomainError("CONFLICT", "这条线索已经生成过需求", { field: "leadId" });
+    }
+
+    const created = database
+      .select({ id: demandTopics.id })
+      .from(demandTopics)
+      .where(
+        and(
+          eq(demandTopics.channel, "lead"),
+          eq(demandTopics.sourceTopicId, sourceTopicId),
+        ),
+      )
+      .get();
+    if (!created) throw new DomainError("INTERNAL", "题目没有写进去");
+    createdId = created.id;
+
+    writeAudit(database, {
+      actor,
+      action: "demand.topic.create",
+      targetType: "demand_topic",
+      targetId: createdId,
+      detail: { channel: "lead", leadId },
+      createdAt: nowIso,
+    });
+  });
+
+  const row = db.select().from(demandTopics).where(eq(demandTopics.id, createdId)).get();
+  if (!row) throw new DomainError("INTERNAL", "题目没有写进去");
+  return toView(row);
+}
+
 export function reviewDemandTopic(
   db: AppDatabase,
   actor: ActorContext,

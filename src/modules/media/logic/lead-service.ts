@@ -21,6 +21,7 @@ import {
   readOptionalPublicUrl,
   readQuestionText,
 } from "./fields";
+import { maybeAutoConvertLeadToDemand } from "./lead-auto-demand";
 
 /**
  * 匿名线索箱（ADR-068）。
@@ -50,6 +51,8 @@ export interface LeadImportResult {
   created: LeadView[];
   duplicates: number;
   rejected: { line: number; reason: string }[];
+  /** 导入时按规则自动转需求的结果；开关关闭时全是 0。 */
+  autoDemand: { created: number; skipped: number; ignored: number };
 }
 
 /** 单条导入：重复返回 duplicate；格式错误抛 ValidationError，由调用方按行汇总。 */
@@ -126,6 +129,7 @@ export function addLead(
     });
   });
 
+  maybeAutoConvertLeadToDemand(db, actor, { id, questionText, sourceUrl }, now);
   return getLead(db, actor.sub, id);
 }
 
@@ -226,6 +230,7 @@ export function importLeads(
 
   const created: LeadView[] = [];
   const rejected: { line: number; reason: string }[] = [];
+  const autoDemand = { created: 0, skipped: 0, ignored: 0 };
   let duplicates = 0;
 
   lines.forEach((line, index) => {
@@ -236,8 +241,22 @@ export function importLeads(
         { channel, questionText: line, sourceUrl, collectedAt },
         now,
       );
-      if (attempt.duplicate) duplicates += 1;
-      else if (attempt.lead) created.push(attempt.lead);
+      if (attempt.duplicate) {
+        duplicates += 1;
+        return;
+      }
+      if (!attempt.lead) return;
+
+      const lead = attempt.lead;
+      const auto = maybeAutoConvertLeadToDemand(db, actor, lead, now);
+      if (auto.status === "created" && auto.demandTopicId) {
+        autoDemand.created += 1;
+        created.push({ ...lead, status: "converted", demandTopicId: auto.demandTopicId });
+      } else {
+        if (auto.status === "skipped") autoDemand.skipped += 1;
+        else if (auto.status === "ignored") autoDemand.ignored += 1;
+        created.push(lead);
+      }
     } catch (error) {
       rejected.push({
         line: index + 1,
@@ -257,12 +276,13 @@ export function importLeads(
         created: created.length,
         duplicates,
         rejected: rejected.length,
+        autoDemand,
       },
       createdAt: now.toISOString(),
     });
   }
 
-  return { created, duplicates, rejected };
+  return { created, duplicates, rejected, autoDemand };
 }
 
 export function listLeads(

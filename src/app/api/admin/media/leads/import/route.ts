@@ -36,6 +36,9 @@ export async function POST(request: Request) {
     const demandTopicIds: string[] = [];
     if (convert) {
       for (const lead of imported.created) {
+        // 已经按规则自动转成 pending 的线索不再走人工转换，
+        // 也不送自动审核：自动转需求只负责生成 pending（ADR-080）。
+        if (lead.demandTopicId) continue;
         try {
           const result = convertLeadToDemand(db, actor, lead.id);
           demandTopicIds.push(result.demandTopicId);
@@ -61,6 +64,7 @@ export async function POST(request: Request) {
       rejected: imported.rejected,
       converted: demandTopicIds.length,
       demandTopicIds,
+      autoDemand: imported.autoDemand,
       autoReview,
     });
   } catch (error) {

@@ -15,6 +15,7 @@
 - 手动登记作品数据：选已发布作品与日期（默认今天，不能填未来），填阅读 / 播放、点赞、评论、分享、涨粉和备注；同一条作品同一天再记会覆盖当天值。
 - 查看近 7 天记录与合计；已发布作品今天还没登记时，`/admin/media` 顶部与工作台「今日运营」卡会提示还差几条，并跳到登记区。
 - 收评论 / 私信线索，只留题目文字；转成需求主题后走 demand 的审核。
+- 线索自动转待审核需求（默认关闭，ADR-080）：粘贴导入、评论采集或单条新增写入线索后，按同一规则同步判断；有效字符 ≥ 8、非纯表情 / 链接的新线索生成 1 条 `pending` 需求，来源记 `lead` 并回指 lead id。7 天内同指纹去重、每天最多 3 条，重复与超限写 `media_lead_demand_runs` 的 `skipped`。只做 pending，不送自动审核、不自动 approved。
 - 粘贴导入评论：一行一条，最多 100 条；入库前去掉账号、邮箱、@ 与链接，重复行跳过并计数；可勾选导入后直接转成待审核需求主题。
 - 只读读取自己作品下的评论（默认关闭）：运营循环每天最多一次，把自己已发布且有公开链接的小红书作品交给本机桥接，在 `media-publish` Space 里先从自己的主页点开笔记（直接打开笔记链接缺 `xsec_token` 会 404），再只滚动读取可见评论文字。每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒；失败退避 30 分钟。评论只进线索箱，不自动转需求。
 - 发布设置、只读评论开关与需求自动审核设置都在这里改。
@@ -66,15 +67,16 @@
 - 阅读与互动只进 `media_metrics`，不写收入看板。
 - 作品数据只来自人工登记；不用桥接抓页面统计阅读 / 点赞。只读评论是单独的窄例外，见下一条。
 - 只读评论是「采集侧不绑个人账号」的窄例外（ADR-074）：默认关闭；只读自己已发布作品；不回复、不点赞、不关注、不发私信；只接受小红书笔记链接；每次 5 条作品 / 50 条评论，作品间至少 2.5 秒，失败退避 30 分钟；桥接或登录不可用、笔记打不开都记 `skipped`，不报 500，也不把 0 条当成读取成功。
+- 线索自动转需求默认关闭（ADR-080）：只在新线索写入时同步判断，不新增长轮询；只创建 `pending`，不自动审核通过、不自动装配或发布；不存评论者身份。关闭时线索仍只在箱里等人工转。
 - 线索不保存评论者名字、账号、头像；不直接进知识库。只读采集的一轮记录也只存计数与原因，不存评论原文或桥接原始响应。
 - 生成内容仍带「生成内容」标记，不自动打分。
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql` 与 `drizzle/0028_demand_assembly.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql` 与 `drizzle/0029_lead_auto_demand.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。
