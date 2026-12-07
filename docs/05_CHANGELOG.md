@@ -1,4 +1,14 @@
-## 2026-12-07（Next.js 16.4.3 → 16.4.6，安全公告修复）
+## 2026-12-07（已通过需求自动装配知识包与一期，自闭环第 2 项）
+
+- 新增 ADR-079：显式取代 ADR-069「不因自动通过而自动生成」这一条，只允许默认关闭、每天最多 1 条、7 天去重、只处理 `approved` 的每日装配；ADR-069 其余边界与原文不变。
+- `media_settings` 新增 `demand_daily_assembly`（页面 `demandDailyAssembly`），默认 `0`；`/admin/media` 的「运营规则」可开可关，下方只读显示最近装配记录（完成 / 失败原因 / 原题目）。
+- 新增 `src/modules/media/logic/assembly-service.ts`：按本机本地日期限制每天 1 次；题目指纹为 `NFKC + 小写 + 去空白与标点`；近 7 天内同指纹已有成功记录或已生成知识包就跳过；只取 `approved`，按通过时间升序先消积压。
+- 复用人工路径 `generateKnowledgePack → createEpisode({ sourceKind: 'pack' }) → prepareCopies`；不设 `publishAt`，一期停在 `ready`，不会进入自动发布队列。`generated_packs` 新增 `generated_by`，自动装配写 `auto-assembly`，人工默认 `manual`；关联保留 `demand_topic_id`，一期用 `sourceId=packId`。
+- 新增 `demand_assembly_runs`（迁移 `0028`）：成功写 `done`，失败写 `failed` + 截断原因，当天不再重试，次日重新经 7 天去重判断；审计 `media.demand.auto_assembly`。`scripts/ops-loop.mts` 每轮调用，`status.json` 增加 `demandDailyAssembly` 与 `assembly` 结果。
+- 不自动发布、不自动打分、不写 `objects`、不排 `lifecycle_jobs`、不进内库；`pending` / `rejected` 不动。
+- 新增 `tests/modules/media-demand-assembly.test.ts` 5 条：默认关闭零写入、只处理 approved 且产物带标记、每天 1 条 + 次日换题 + 第 8 天同题可再来、同指纹跨需求去重、失败当天不重试次日可恢复。证据见 `docs/reviews/2026-12-07-self-loop-2.md`。
+
+
 
 - `npm run build` 在 16.4.3 上首次运行会以 `SecurityFatalError`（exit 1）停下，公告要求升级。npm 安全库对 16.4.3 返回 7 条 moderate，漏洞区间全部止于 `<=16.4.4`（含 root params 缓存泄漏、图片优化 SVG 绕过、Edge runtime HttpOnly Cookie 暴露等）；`16.4.5` / `16.4.6` 查询均为空。
 - 只升同一 minor 的最新补丁：`next` 与 `eslint-config-next` 从 16.4.3 升到 16.4.6（`--save-exact --ignore-scripts`），不跳大版本、不动其它依赖、不删 / 不重装 `node_modules`，避免 better-sqlite3 原生重编。锁文件只改 12 处 `@next/*` 版本行。

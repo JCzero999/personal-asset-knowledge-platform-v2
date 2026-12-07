@@ -25,6 +25,8 @@ export interface MediaSettingsView {
   dailyLimit: number;
   /** 是否允许只读读取自己作品下的评论；默认关闭（ADR-074）。 */
   commentsEnabled: boolean;
+  /** 是否允许运营循环把已通过需求自动装配成知识包与一期；默认关闭（ADR-079）。 */
+  demandDailyAssembly: boolean;
   updatedAt: string | null;
 }
 
@@ -38,6 +40,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
       publishMode: "manual",
       dailyLimit: DEFAULT_LIMIT,
       commentsEnabled: false,
+      demandDailyAssembly: false,
       updatedAt: null,
     };
   }
@@ -46,6 +49,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
     publishMode: row.publishMode as MediaPublishMode,
     dailyLimit: row.dailyLimit,
     commentsEnabled: row.commentsEnabled === 1,
+    demandDailyAssembly: row.demandDailyAssembly === 1,
     updatedAt: row.updatedAt,
   };
 }
@@ -68,6 +72,10 @@ export function saveMediaSettings(
       : readPositiveInt(body.dailyLimit, "dailyLimit", 20);
   const commentsEnabled =
     body.commentsEnabled === undefined ? current.commentsEnabled : Boolean(body.commentsEnabled);
+  const demandDailyAssembly =
+    body.demandDailyAssembly === undefined
+      ? current.demandDailyAssembly
+      : Boolean(body.demandDailyAssembly);
 
   const nowIso = now.toISOString();
   db.transaction((tx) => {
@@ -79,6 +87,7 @@ export function saveMediaSettings(
         publishMode,
         dailyLimit,
         commentsEnabled: commentsEnabled ? 1 : 0,
+        demandDailyAssembly: demandDailyAssembly ? 1 : 0,
         updatedAt: nowIso,
       })
       .onConflictDoUpdate({
@@ -87,6 +96,7 @@ export function saveMediaSettings(
           publishMode,
           dailyLimit,
           commentsEnabled: commentsEnabled ? 1 : 0,
+          demandDailyAssembly: demandDailyAssembly ? 1 : 0,
           updatedAt: nowIso,
         },
       })
@@ -97,7 +107,7 @@ export function saveMediaSettings(
       action: "media.settings.update",
       targetType: "media_settings",
       targetId: actor.sub,
-      detail: { publishMode, dailyLimit, commentsEnabled },
+      detail: { publishMode, dailyLimit, commentsEnabled, demandDailyAssembly },
       createdAt: nowIso,
     });
   });

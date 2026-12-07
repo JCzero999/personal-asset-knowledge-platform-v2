@@ -10,7 +10,8 @@
 - `logic/lead-service.ts`：线索只留题目文字，支持单条 / 批量粘贴导入，转成需求主题再走审核。
 - `logic/comment-service.ts`：只读评论采集。默认关闭；只读自己已发布的小红书作品，限速分批、失败退避；桥接从自己的主页点开笔记（直接链接缺 `xsec_token` 会 404），不可用记 skipped，不报 500。每轮记录写 `media_comment_syncs`，不存评论原文。
 - `logic/loop.ts`：一轮自媒体 tick（需求自动审核 + 到期发布）。
+- `logic/assembly-service.ts`：已通过需求每日自动装配（默认关闭，ADR-079）。只处理 approved，每天最多 1 次，7 天同指纹去重，失败写 failed 当天不重试。
 - `logic/ops-status.ts`：只读本机循环心跳（`data/ops/status.json`）与告警历史（`alerts.jsonl`），页面显示桥接在线 / 离线、保活 checks 与最近告警。
 - `logic/ops-health.ts`：保活检查、连续失败状态机与通知适配器（默认只写本机；webhook 由 `OPS_ALERT_WEBHOOK_URL` 开启）。独立看门狗入口 `scripts/ops-watchdog.mts`。
 - 入口：`/admin/media`，在「系统」目录里；工作台另有一张只读「今日运营」卡。
-- 约定见 `policy.md`，决策见 ADR-068 / ADR-069 / ADR-074，桥接见 `scripts/media-bridge.mts`。
+- 约定见 `policy.md`，决策见 ADR-068 / ADR-069 / ADR-074 / ADR-079，桥接见 `scripts/media-bridge.mts`。

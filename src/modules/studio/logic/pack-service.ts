@@ -1,7 +1,7 @@
 import { desc, eq, and } from "drizzle-orm";
 
 import { NotFoundError } from "@/domain/errors";
-import type { GeneratedPackEvidence } from "@/lib/generated-pack";
+import type { GeneratedPackEvidence, GeneratedPackOrigin } from "@/lib/generated-pack";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
 import { generatedPacks } from "@/server/db/schema";
@@ -25,6 +25,8 @@ export interface GeneratedPackView {
   evidence: GeneratedPackEvidence[];
   model: string;
   generated: true;
+  /** 谁触发的生成；自动装配为 auto-assembly（ADR-079）。 */
+  generatedBy: GeneratedPackOrigin;
   generatedAt: string;
   bodyMarkdown: string;
 }
@@ -56,6 +58,7 @@ function toView(row: typeof generatedPacks.$inferSelect): GeneratedPackView {
     evidence: parseEvidence(row.evidence),
     model: row.model,
     generated: true,
+    generatedBy: row.generatedBy as GeneratedPackOrigin,
     generatedAt: row.generatedAt,
     bodyMarkdown: row.bodyMarkdown,
   };
@@ -101,6 +104,7 @@ export interface InsertGeneratedPackInput {
   bodyMarkdown: string;
   evidence: GeneratedPackEvidence[];
   model: string;
+  generatedBy?: GeneratedPackOrigin;
   generatedAt: string;
 }
 
@@ -128,6 +132,7 @@ export function insertGeneratedPack(
         bodyMarkdown: input.bodyMarkdown,
         evidence: JSON.stringify(input.evidence),
         model: input.model,
+        generatedBy: input.generatedBy ?? "manual",
         generated: true,
         generatedAt: input.generatedAt,
         createdAt: input.generatedAt,
@@ -144,6 +149,7 @@ export function insertGeneratedPack(
         demandTopicId: input.demandTopicId,
         model: input.model,
         evidenceCount: input.evidence.length,
+        generatedBy: input.generatedBy ?? "manual",
       },
       createdAt: input.generatedAt,
     });

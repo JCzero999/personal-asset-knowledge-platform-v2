@@ -6,6 +6,17 @@ import {
 } from "@/shared/contracts/demand-auto-review";
 
 import {
+  ASSEMBLY_DEDUPE_DAYS,
+  demandTopicFingerprint,
+  listRecentAssemblyRuns,
+  runDailyDemandAssembly,
+  type DemandAssemblyDeps,
+  type DemandAssemblyOptions,
+  type DemandAssemblyResult,
+  type DemandAssemblyRunView,
+  type DemandAssemblyStatus,
+} from "./logic/assembly-service";
+import {
   listCopies,
   prepareCopies,
   readPreparePlatforms,
@@ -193,6 +204,7 @@ export interface MediaOverview {
   leads: LeadView[];
   leadCounts: ReturnType<typeof leadCounts>;
   today: TodayOperations;
+  assemblyRuns: DemandAssemblyRunView[];
 }
 
 export function mediaOverview(
@@ -215,6 +227,7 @@ export function mediaOverview(
     leads: listLeads(db, ownerSub, "pending"),
     leadCounts: leadCounts(db, ownerSub),
     today: todayOperations(db, ownerSub, localDateKey(now)),
+    assemblyRuns: listRecentAssemblyRuns(db, ownerSub, 10),
   };
 }
 
@@ -223,6 +236,7 @@ export {
   activePlatforms,
   ALERT_FAILURE_THRESHOLD,
   applyCheckResults,
+  ASSEMBLY_DEDUPE_DAYS,
   bridgeFromEnv,
   buildEpisodeVisuals,
   collectHealthChecks,
@@ -240,6 +254,7 @@ export {
   defaultAlertsFile,
   defaultOpsStatusFile,
   defaultVisualsRoot,
+  demandTopicFingerprint,
   dispatchDueEpisodes,
   emptyAlertState,
   evaluateHeartbeat,
@@ -269,6 +284,7 @@ export {
   listMetricsForEpisode,
   listMetricsWindow,
   listRecentMetrics,
+  listRecentAssemblyRuns,
   loadAlertState,
   createCollection,
   getCollectionOwned,
@@ -301,6 +317,7 @@ export {
   replaceVisualPlaceholders,
   resolveChromePath,
   resolveOwnerActor,
+  runDailyDemandAssembly,
   runHeartbeatWatchdog,
   runMediaTick,
   runOpsHealthCheck,
@@ -332,6 +349,11 @@ export type {
   CommentSyncStatus,
   CommentSyncView,
   CopyView,
+  DemandAssemblyDeps,
+  DemandAssemblyOptions,
+  DemandAssemblyResult,
+  DemandAssemblyRunView,
+  DemandAssemblyStatus,
   EpisodeView,
   EpisodeVisualGenerator,
   HeartbeatWatchdogOptions,

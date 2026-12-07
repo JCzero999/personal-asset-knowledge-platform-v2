@@ -253,6 +253,32 @@ export default async function MediaPage() {
         <p>当前账号只能看运营数据，不能改规则或起一期。</p>
       )}
 
+      <section className="panel admin-table-panel" aria-label="需求自动装配记录">
+        <div className="panel-heading">
+          <div>
+            <h2>需求自动装配</h2>
+            <p>
+              开关在上面的「运营规则」里，默认关闭。打开后每天最多 1 次：只取已通过需求，
+              7 天内同一题目不重复；失败也会记录原因，当天不重试。生成物带「生成内容」标记，
+              不自动发布、不打分、不进内库。
+            </p>
+          </div>
+        </div>
+        {overview.assemblyRuns.length === 0 ? (
+          <p className="form-hint">还没有自动装配记录。关闭开关时不会产生记录。</p>
+        ) : (
+          <ul className="form-hint">
+            {overview.assemblyRuns.map((run) => (
+              <li key={run.id}>
+                {formatLocalStamp(run.runAt) ?? run.runAt} ·{" "}
+                {run.status === "done" ? "完成" : "失败"} · {run.topicText}
+                {run.status === "failed" && run.reason ? `：${run.reason}` : ""}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className="panel admin-table-panel" aria-label="期列表">
         <div className="panel-heading">
           <div>

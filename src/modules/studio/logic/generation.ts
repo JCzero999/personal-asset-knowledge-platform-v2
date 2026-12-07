@@ -6,6 +6,7 @@ import {
   parseGeneratedPackPayload,
   renderGeneratedPackMarkdown,
   type GeneratedPackEvidence,
+  type GeneratedPackOrigin,
   type GeneratedPackPayload,
   type GeneratedPackSource,
 } from "@/lib/generated-pack";
@@ -123,6 +124,8 @@ function toEvidence(objects: readonly BusinessObject[]): GeneratedPackEvidence[]
 
 export interface GenerateKnowledgePackOptions extends AssetAiDeps {
   now?: Date;
+  /** 默认 manual；运营循环每日装配时写 auto-assembly（ADR-079）。 */
+  generatedBy?: GeneratedPackOrigin;
 }
 
 /**
@@ -188,6 +191,7 @@ export async function generateKnowledgePack(
     model: ai.model,
     generatedAt: now,
     evidence,
+    generatedBy: options.generatedBy,
   });
 
   const usedEvidence = evidence.filter((item) => payload.evidenceIds.includes(item.id));
@@ -202,6 +206,7 @@ export async function generateKnowledgePack(
     bodyMarkdown: document.markdown,
     evidence: usedEvidence,
     model: ai.model,
+    generatedBy: options.generatedBy,
     generatedAt: now.toISOString(),
   });
 }

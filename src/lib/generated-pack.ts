@@ -13,6 +13,9 @@ export const GENERATED_PACK_KIND = "generated-knowledge-pack";
 export const GENERATED_PACK_VERSION = 1;
 export const GENERATED_PACK_MARKER = "generated-content";
 
+/** 谁触发了这次生成：人工点生成，或运营循环的每日装配（ADR-079）。 */
+export type GeneratedPackOrigin = "manual" | "auto-assembly";
+
 const TITLE_MAX = 60;
 const SUMMARY_MAX = 300;
 const SECTION_ITEM_MAX = 200;
@@ -169,6 +172,8 @@ export interface GeneratedPackRenderInput {
   model: string;
   generatedAt: Date;
   evidence: readonly GeneratedPackEvidence[];
+  /** 默认 manual；运营循环自动装配时写 auto-assembly。 */
+  generatedBy?: GeneratedPackOrigin;
 }
 
 export interface GeneratedPackDocument {
@@ -182,6 +187,7 @@ export interface GeneratedPackDocument {
     demandTopicId: string;
     topicText: string;
     model: string;
+    generatedBy: GeneratedPackOrigin;
     generatedAt: string;
     evidence: GeneratedPackEvidence[];
   };
@@ -190,7 +196,7 @@ export interface GeneratedPackDocument {
 export function renderGeneratedPackMarkdown(
   input: GeneratedPackRenderInput,
 ): GeneratedPackDocument {
-  const { payload, source, model, generatedAt, evidence } = input;
+  const { payload, source, model, generatedAt, evidence, generatedBy = "manual" } = input;
   const used = evidence.filter((item) => payload.evidenceIds.includes(item.id));
 
   const metadata: GeneratedPackDocument["metadata"] = {
@@ -201,6 +207,7 @@ export function renderGeneratedPackMarkdown(
     demandTopicId: source.demandTopicId,
     topicText: source.topicText,
     model,
+    generatedBy,
     generatedAt: generatedAt.toISOString(),
     evidence: used,
   };

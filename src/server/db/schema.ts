@@ -787,6 +787,8 @@ export const generatedPacks = sqliteTable(
     /** 生成时引用的内库资产，JSON 数组 [{ id, title }]。 */
     evidence: text("evidence").notNull(),
     model: text("model").notNull(),
+    /** manual = 人点生成；auto-assembly = 运营循环每日装配（ADR-079）。 */
+    generatedBy: text("generated_by").notNull().default("manual"),
     generated: integer("generated", { mode: "boolean" }).notNull().default(true),
     generatedAt: text("generated_at").notNull(),
     createdAt: text("created_at").notNull(),
@@ -794,6 +796,10 @@ export const generatedPacks = sqliteTable(
   },
   (table) => [
     check("generated_packs_generated_check", sql`generated = 1`),
+    check(
+      "generated_packs_generated_by_check",
+      sql`generated_by in ('manual', 'auto-assembly')`,
+    ),
     check(
       "generated_packs_topic_text_check",
       sql`length(topic_text) >= 2 AND length(topic_text) <= 200`,
@@ -995,6 +1001,52 @@ export type DemandAutoReviewSettingsRow = typeof demandAutoReviewSettings.$infer
 export type NewDemandAutoReviewSettingsRow = typeof demandAutoReviewSettings.$inferInsert;
 
 /**
+ * 已通过需求 → 知识包 → 一期的每日自动装配记录（ADR-079）。
+ *
+ * 默认关闭；打开后每天最多尝试一次。成功的记录用来做 7 天内同主题去重，
+ * 失败的记录写清原因，并让当天不再重试。只写这一张表与 generated_packs /
+ * media_*，不写 objects、不排评分任务。
+ */
+export const demandAssemblyRuns = sqliteTable(
+  "demand_assembly_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    demandTopicId: text("demand_topic_id")
+      .notNull()
+      .references(() => demandTopics.id),
+    /** 题目规范化后的指纹：NFKC、小写、去空白与标点。 */
+    topicFingerprint: text("topic_fingerprint").notNull(),
+    packId: text("pack_id"),
+    episodeId: text("episode_id"),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    runAt: text("run_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check("demand_assembly_runs_status_check", sql`status in ('done', 'failed')`),
+    check(
+      "demand_assembly_runs_fingerprint_check",
+      sql`length(topic_fingerprint) >= 1 AND length(topic_fingerprint) <= 200`,
+    ),
+    check(
+      "demand_assembly_runs_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    index("demand_assembly_runs_owner_run_idx").on(table.ownerSub, table.runAt),
+    index("demand_assembly_runs_owner_fingerprint_idx").on(
+      table.ownerSub,
+      table.topicFingerprint,
+      table.runAt,
+    ),
+  ],
+);
+
+export type DemandAssemblyRunRow = typeof demandAssemblyRuns.$inferSelect;
+export type NewDemandAssemblyRunRow = typeof demandAssemblyRuns.$inferInsert;
+
+/**
  * 自媒体运营设置（ADR-068）。
  *
  * publish_mode = manual：平台只准备文案，发布由人完成；
@@ -1008,12 +1060,18 @@ export const mediaSettings = sqliteTable(
     dailyLimit: integer("daily_limit").notNull().default(3),
     /** 1 = 允许运营循环只读读取自己作品下的评论；默认关闭（ADR-074）。 */
     commentsEnabled: integer("comments_enabled").notNull().default(0),
+    /** 1 = 允许运营循环把已通过需求自动装配成知识包与一期；默认关闭（ADR-079）。 */
+    demandDailyAssembly: integer("demand_daily_assembly").notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     check("media_settings_mode_check", sql`publish_mode in ('manual', 'auto')`),
     check("media_settings_limit_check", sql`daily_limit between 1 and 20`),
     check("media_settings_comments_check", sql`comments_enabled in (0, 1)`),
+    check(
+      "media_settings_demand_assembly_check",
+      sql`demand_daily_assembly in (0, 1)`,
+    ),
   ],
 );
 

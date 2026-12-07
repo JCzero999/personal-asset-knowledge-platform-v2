@@ -42,6 +42,9 @@ export function MediaSettingsForm({
   const [publishMode, setPublishMode] = useState(settings.publishMode);
   const [dailyLimit, setDailyLimit] = useState(String(settings.dailyLimit));
   const [commentsEnabled, setCommentsEnabled] = useState(settings.commentsEnabled);
+  const [demandDailyAssembly, setDemandDailyAssembly] = useState(
+    settings.demandDailyAssembly,
+  );
   const [autoEnabled, setAutoEnabled] = useState(autoReview.enabled);
   const [channels, setChannels] = useState<string[]>(autoReview.channels);
   const [keywordText, setKeywordText] = useState(autoReview.keywords.join("，"));
@@ -71,6 +74,7 @@ export function MediaSettingsForm({
           publishMode,
           dailyLimit: Number(dailyLimit),
           commentsEnabled,
+          demandDailyAssembly,
         }),
       });
       if (!mediaCall.ok) {
@@ -99,7 +103,7 @@ export function MediaSettingsForm({
         setError(autoCall.message);
         return;
       }
-      setMessage("已保存。自动发布只影响之后到期的期；只读评论开关下一轮生效。");
+      setMessage("已保存。自动发布只影响之后到期的期；只读评论与自动装配下一轮生效。");
       router.refresh();
     } catch (cause) {
       setError(errorText(cause));
@@ -121,7 +125,8 @@ export function MediaSettingsForm({
           <h2>运营规则</h2>
           <p>
             默认「平台准备，你点发布」。打开自动发布后，到期的一期交给本机桥接；
-            桥接没起就退回等你点，不会伪造成功。
+            桥接没起就退回等你点，不会伪造成功。自动装配默认关闭，打开后每天最多
+            把 1 条已通过需求生成知识包并起一期，不自动发布、不打分。
           </p>
         </div>
       </div>
@@ -168,6 +173,17 @@ export function MediaSettingsForm({
           >
             <option value="off">关闭，仍要人点通过</option>
             <option value="on">开启，规则命中就通过</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">已通过需求自动装配</span>
+          <select
+            className="text-input"
+            value={demandDailyAssembly ? "on" : "off"}
+            onChange={(event) => setDemandDailyAssembly(event.target.value === "on")}
+          >
+            <option value="off">关闭，仍要人点生成</option>
+            <option value="on">开启，每天最多 1 条（7 天内同题不重复）</option>
           </select>
         </label>
         <label className="field">

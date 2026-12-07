@@ -18,6 +18,7 @@
 - 粘贴导入评论：一行一条，最多 100 条；入库前去掉账号、邮箱、@ 与链接，重复行跳过并计数；可勾选导入后直接转成待审核需求主题。
 - 只读读取自己作品下的评论（默认关闭）：运营循环每天最多一次，把自己已发布且有公开链接的小红书作品交给本机桥接，在 `media-publish` Space 里先从自己的主页点开笔记（直接打开笔记链接缺 `xsec_token` 会 404），再只滚动读取可见评论文字。每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒；失败退避 30 分钟。评论只进线索箱，不自动转需求。
 - 发布设置、只读评论开关与需求自动审核设置都在这里改。
+- 已通过需求自动装配（默认关闭，ADR-079）：打开后运营循环每天最多 1 次，把 1 条 `approved` 需求生成知识包并起一期，按目标平台生成文案；7 天内同一题目指纹去重，失败写 `failed` 与原因、当天不重试。生成物写 `generated_by=auto-assembly`，不自动发布、不打分、不进内库。页面「运营规则」可开可关，下方只读列出最近装配记录。
 - 本机循环心跳：`scripts/ops-loop.mts` 每轮写 `data/ops/status.json`（桥接是否在线、轮次、本轮错误数、保活 `checks`）；工作台卡片和 `/admin/media` 顶部会显示。时间按本机时区显示，底层同时保留 UTC 字段。
 
 ## 每期封面与自动配图
@@ -36,6 +37,15 @@
 - `data/ops/status.json` 在原有心跳字段之外增加 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`，直接回答「这一轮以谁的身份、用什么开关在跑」。
 - tick 有进程内重入锁：上一轮没结束时本次直接跳过并记一条日志，不排队。自动发布对文案状态 `publishing` 加 30 分钟超时（`PUBLISHING_STALE_MS`）：未超时跳过，等下一轮；超过 30 分钟视为上一轮中断，允许重试，并写审计 `media.publish.auto` 的 `staleRetried` 与 `reason` 留痕。期本身只从 `ready` / `scheduled` 调度，`publishing` 不会被重复选中。
 - 每日口径统一按本机本地日历：`publishedToday`、`ranToday`、今日运营汇总都先用 `localDateKey(now)` 取本地日期，再用 `localDayRange` 换成 UTC 区间查询。23:59 与次日 00:01 的两条记录属于不同的一天，不再出现 UTC+8 下早上 08:00 换日的问题。
+
+## 已通过需求自动装配（ADR-079）
+
+- 开关 `demandDailyAssembly` 落在 `media_settings`，默认关闭；关闭时不读候选、不写业务表，行为与以前一致。
+- 运营循环每轮调用 `runDailyDemandAssembly`。打开后：当天没有运行记录 → 取 `approved`，按通过时间升序；排除近 7 天同指纹（NFKC、小写、去空白与标点）已被装配或已生成知识包的题目 → 最多选 1 条。
+- 复用人工路径：`generateKnowledgePack` → `createEpisode({ sourceKind: 'pack' })` → `prepareCopies`。不设 `publishAt`，一期停在 `ready`，不会进入自动发布队列。
+- 产物：知识包 `generated_by = auto-assembly`、保留 `demand_topic_id`；一期 `sourceKind/sourceId = pack/<packId>`；运行记录写 `demand_assembly_runs`（`done` / `failed` + 原因），审计动作 `media.demand.auto_assembly`。
+- 失败（模型未配置、模型报错、起期或文案失败）当天不再重试，次日重新经 7 天去重判断；失败不拖垮整轮。
+- 边界：只处理 `approved`；不自动发布、不打分、不写 `objects`、不排 `lifecycle_jobs`、不上架；生成内容仍带「生成内容」标记。
 
 ## 保活与掉线提醒
 
@@ -61,10 +71,10 @@
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql` 与 `drizzle/0027_media_comment_inbox.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql` 与 `drizzle/0028_demand_assembly.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。

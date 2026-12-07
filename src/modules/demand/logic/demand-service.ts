@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 
 import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
 import type {
@@ -84,6 +84,30 @@ export function parseDemandListFilter(raw: string | null): DemandListFilter {
     throw new ValidationError("状态筛选只能是待审核、已通过、已拒绝或全部", { field: "status" });
   }
   return raw;
+}
+
+/**
+ * 已通过需求的可装配候选（ADR-079）。
+ *
+ * 只读。按通过时间升序，先消积压；同时间再按收集时间与 id 保证顺序稳定。
+ * 调用方（media 的每日装配）自己再做指纹去重与每日上限。
+ */
+export function listApprovedDemandTopics(
+  db: AppDatabase,
+  limit = 200,
+): DemandTopicView[] {
+  return db
+    .select()
+    .from(demandTopics)
+    .where(eq(demandTopics.status, "approved"))
+    .orderBy(
+      asc(demandTopics.reviewedAt),
+      asc(demandTopics.collectedAt),
+      asc(demandTopics.id),
+    )
+    .limit(Math.max(1, Math.min(limit, 500)))
+    .all()
+    .map(toView);
 }
 
 function insertRow(

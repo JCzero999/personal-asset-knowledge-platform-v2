@@ -22,6 +22,7 @@ import {
   readAutoReviewSettings,
   readMediaSettings,
   resolveOwnerActor,
+  runDailyDemandAssembly,
   runMediaTick,
   safeRunOpsHealthCheck,
 } from "../src/modules/media";
@@ -234,6 +235,28 @@ async function tickOnce(): Promise<void> {
       console.log(stamp(), "运营循环失败：", error);
     }
 
+    let assembly: unknown = null;
+    try {
+      const result = await runDailyDemandAssembly(handle.db, ownerActor);
+      assembly = result;
+      if (result.status === "done") {
+        console.log(
+          stamp(),
+          "自动装配完成：",
+          result.demandTopicId,
+          "→",
+          result.packId,
+          "→",
+          result.episodeId,
+        );
+      } else if (result.status === "failed") {
+        console.log(stamp(), "自动装配失败：", result.reason);
+      }
+    } catch (error) {
+      // 装配失败已在运行记录里留痕；这里只兜底记录本身写入失败。
+      console.log(stamp(), "自动装配异常：", error);
+    }
+
     let comments: unknown = null;
     try {
       const result = await collectOwnComments(handle.db, ownerActor);
@@ -300,10 +323,12 @@ async function tickOnce(): Promise<void> {
       publishMode: settings.publishMode,
       autoReviewEnabled: autoReviewSettings.enabled,
       commentsEnabled: settings.commentsEnabled,
+      demandDailyAssembly: settings.demandDailyAssembly,
       lastTickAt: stamp(),
       last_sync: synced,
       demand,
       media,
+      assembly,
       comments,
       bridge,
       checks: health.ok ? health.result.checks : [],
