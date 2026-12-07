@@ -6,6 +6,14 @@ import {
 } from "@/shared/contracts/demand-auto-review";
 
 import {
+  autoScheduleEpisodes,
+  nextScheduleSlot,
+  AUTO_SCHEDULE_AUDIT_ACTION,
+  type AutoScheduleItem,
+  type AutoScheduleOptions,
+  type AutoScheduleResult,
+} from "./logic/auto-schedule";
+import {
   ASSEMBLY_DEDUPE_DAYS,
   demandTopicFingerprint,
   listRecentAssemblyRuns,
@@ -189,7 +197,9 @@ import {
   type PublishResult,
 } from "./logic/publish-service";
 import {
+  DEFAULT_AUTO_SCHEDULE_TIME,
   publishedToday,
+  readAutoScheduleTime,
   readMediaSettings,
   saveMediaSettings,
   type MediaSettingsView,
@@ -275,6 +285,8 @@ export {
   ALERT_FAILURE_THRESHOLD,
   applyCheckResults,
   ASSEMBLY_DEDUPE_DAYS,
+  AUTO_SCHEDULE_AUDIT_ACTION,
+  autoScheduleEpisodes,
   bridgeFromEnv,
   buildEpisodeVisuals,
   buildPendingPublishMessage,
@@ -289,6 +301,7 @@ export {
   createEpisode,
   createOpsNotifiersFromEnv,
   DEFAULT_APP_PROBE_URL,
+  DEFAULT_AUTO_SCHEDULE_TIME,
   defaultAlertHistoryFile,
   defaultAlertsFile,
   defaultOpsStatusFile,
@@ -346,6 +359,7 @@ export {
   MEDIA_LOOP_SYSTEM_SUB,
   MEDIA_PLATFORMS,
   metricReminder,
+  nextScheduleSlot,
   notifyAll,
   OPS_CHECK_LABEL,
   parseAlertHistory,
@@ -365,6 +379,7 @@ export {
   publishEpisode,
   readAlertHistory,
   readAutoReviewSettings,
+  readAutoScheduleTime,
   readMediaSettings,
   readOpsStatus,
   readPreparePlatforms,
@@ -402,6 +417,9 @@ export {
 export type {
   ApplyAlertOptions,
   AutoReviewSettingsView,
+  AutoScheduleItem,
+  AutoScheduleOptions,
+  AutoScheduleResult,
   CollectionView,
   CommentCollectOutcome,
   CommentCollectRequest,

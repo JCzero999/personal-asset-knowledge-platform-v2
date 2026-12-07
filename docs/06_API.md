@@ -2224,8 +2224,8 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 | POST | `/api/admin/media/collections` | `settings:write` | 登记合集 `{ platform, name, description?, platformCollectionId? }`；同名 409 |
 | GET | `/api/admin/media/collections/{id}` | `system:read` | 单个合集 |
 | PATCH | `/api/admin/media/collections/{id}` | `settings:write` | 改名字、简介或平台合集 ID |
-| GET | `/api/admin/media/settings` | `system:read` | 发布模式、每日上限、只读评论开关、需求自动装配开关与线索自动转需求开关 |
-| PATCH | `/api/admin/media/settings` | `settings:write` | `{ publishMode: "manual"\|"auto", dailyLimit, commentsEnabled?, demandDailyAssembly?, leadAutoDemand? }`；上限 1–20 |
+| GET | `/api/admin/media/settings` | `system:read` | 发布模式、每日上限、只读评论开关、需求自动装配开关、线索自动转需求开关、自动排期开关与时间 |
+| PATCH | `/api/admin/media/settings` | `settings:write` | `{ publishMode: "manual"\|"auto", dailyLimit, commentsEnabled?, demandDailyAssembly?, leadAutoDemand?, autoScheduleEnabled?, autoScheduleTime? }`；上限 1–20；`autoScheduleTime` 为 `HH:mm`（00:00–23:59） |
 | GET | `/api/admin/demand-topics/auto-review` | `system:read` | 需求自动审核设置（ADR-069） |
 | PATCH | `/api/admin/demand-topics/auto-review` | `settings:write` | `{ enabled, channels, keywords, dailyLimit }`；审计 `demand.auto_review.settings` |
 | POST | `/api/admin/demand-topics/{id}/revoke` | `settings:write` | 撤回自动通过，退回待审核；只接受备注以「自动通过」开头的条目 |
@@ -2240,8 +2240,9 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 - **自动审核**：只对白名单渠道、命中关键词（没设关键词则不限）、去重后未重复、且没超每日上限的待审核题目生效。通过备注写「自动通过：命中规则」，审计动作 `demand.topic.auto_review`，任何一条可撤回。生成内容仍带「生成内容」标记，**不自动打分、不自动写进内库**。
 - **线索**：只记渠道与题目文字，不记评论者名字、账号、头像；转成需求后仍走同一套审核，不直接进知识库。粘贴导入每次最多 100 行，重复行只计数；单行太长或只有账号时返回行号与原因，不打回整批。
 - **只读评论（ADR-074）**：`commentsEnabled` 默认关闭。打开后运营循环每天最多跑一次；只把当前账号已发布且有公开链接的小红书作品交给本机桥接，每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒，失败退避 30 分钟。桥接 / 登录不可用记 `skipped`，桥接失败记 `failed`；两者都返回 200 与可读原因，不报 500，不伪造成功。采集记录只存计数与原因，不存评论原文或评论者身份。
-- **需求自动装配（ADR-079）**：`demandDailyAssembly` 默认关闭。打开后运营循环每天最多 1 次，只取 `approved`；7 天内同一题目指纹去重；生成知识包（`generatedBy=auto-assembly`）并起一期、生成平台文案，但不设 `publishAt`，不自动发布、不打分、不进内库。失败写 `demand_assembly_runs` 的 `failed` 与原因，当天不重试；`/admin/media` 只读显示最近记录。
+- **需求自动装配（ADR-079）**：`demandDailyAssembly` 默认关闭。打开后运营循环每天最多 1 次，只取 `approved`；7 天内同一题目指纹去重；生成知识包（`generatedBy=auto-assembly`）并起一期、生成平台文案；不自动发布、不打分、不进内库。装配完成后按自动排期规则补 `publishAt`（ADR-081）；自动排期关闭时不设。失败写 `demand_assembly_runs` 的 `failed` 与原因，当天不重试；`/admin/media` 只读显示最近记录。
 - **线索自动转需求（ADR-080）**：`leadAutoDemand` 默认关闭。打开后，粘贴导入、评论采集或单条新增线索写入时同步判断：有效字符 ≥ 8、非纯表情 / 链接的新线索生成 1 条 `pending` 需求，来源 `channel=lead`、`source_topic_id=lead:<leadId>`，线索行回填 `demand_topic_id`。7 天内同指纹（NFKC、小写、去空白与标点）已有需求主题就跳过；每天最多 3 条。重复与超限写 `media_lead_demand_runs.skipped`，审计 `media.lead.auto_demand`；不送自动审核、不自动 approved、不新增长轮询。
+- **内容自动排期（ADR-081）**：`autoScheduleEnabled` 默认开启、`autoScheduleTime` 默认 `20:00`（本机时区）。运营循环每轮先把 `publishAt` 为空且状态 `draft` / `ready` 的期排到下一个可用本地发布日的该时间；当天时间已过排次日；每天最多 1 期，已有 `publishAt` 不覆盖，已有排期的本地日期占位并顺延。排期后 `draft` 文案转 `queued`、期转 `scheduled`，审计 `media.episode.auto_schedule`；不直接调桥接，到期仍走既有发布。关闭时不读候选、不写业务表。
 - **数据与收入分开**：阅读、点赞、评论、涨粉只进 `media_metrics` 与「今日运营」，不写收入看板；收入看板口径不变。
 
 2026-12-06：新增 12 个 `route.ts`、19 条方法（ADR-068 / ADR-069）；随后新增轮播图与合集，补 2 个 `route.ts`、4 条方法。仓库当前 108 条能力、85 个 JSON 文件、87 个 `route.ts`。
@@ -2249,6 +2250,7 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 2026-12-07：自媒体期生成 / 发布接入自动配图，不新增 HTTP 路径；`prepare` 会写回 `images` / `coverPath`，公众号 `images` 上限改为 6（ADR-077）。
 2026-12-07：`/api/admin/media/settings` 增加 `demandDailyAssembly`；运营循环按开关自动装配，不新增 HTTP 路径（ADR-079）。
 2026-12-07：`/api/admin/media/settings` 增加 `leadAutoDemand`；`/api/admin/media/leads/import` 响应增加 `autoDemand` 计数；线索写入时按开关同步转 `pending` 需求，不新增 HTTP 路径（ADR-080）。
+2026-12-07：`/api/admin/media/settings` 增加 `autoScheduleEnabled` / `autoScheduleTime`；运营循环每轮自动排期，不新增 HTTP 路径（ADR-081）。
 
 ---
 

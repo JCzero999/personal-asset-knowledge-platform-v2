@@ -1064,6 +1064,10 @@ export const mediaSettings = sqliteTable(
     demandDailyAssembly: integer("demand_daily_assembly").notNull().default(0),
     /** 1 = 新线索按规则自动转成待审核需求；默认关闭（ADR-080）。 */
     leadAutoDemand: integer("lead_auto_demand").notNull().default(0),
+    /** 1 = 把没有 publishAt 的待发布期自动排到下一个可用发布日；默认开启（ADR-081）。 */
+    autoScheduleEnabled: integer("auto_schedule_enabled").notNull().default(1),
+    /** 每天自动排期的本地时间，`HH:mm`；默认 20:00（ADR-081）。 */
+    autoScheduleTime: text("auto_schedule_time").notNull().default("20:00"),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
@@ -1075,6 +1079,17 @@ export const mediaSettings = sqliteTable(
       sql`demand_daily_assembly in (0, 1)`,
     ),
     check("media_settings_lead_auto_demand_check", sql`lead_auto_demand in (0, 1)`),
+    check(
+      "media_settings_auto_schedule_enabled_check",
+      sql`auto_schedule_enabled in (0, 1)`,
+    ),
+    check(
+      "media_settings_auto_schedule_time_check",
+      sql`length(auto_schedule_time) = 5
+        and substr(auto_schedule_time, 3, 1) = ':'
+        and cast(substr(auto_schedule_time, 1, 2) as integer) between 0 and 23
+        and cast(substr(auto_schedule_time, 4, 2) as integer) between 0 and 59`,
+    ),
   ],
 );
 

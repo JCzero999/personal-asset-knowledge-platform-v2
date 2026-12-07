@@ -216,11 +216,21 @@ async function tickOnce(): Promise<void> {
       const result = await runMediaTick(handle.db, { actor: ownerActor });
       media = {
         approved: result.autoReview.approved,
+        scheduled: result.scheduling.scheduled.length,
         dispatched: result.dispatched,
         errors: result.errors,
       };
       if (result.autoReview.approved > 0) {
         console.log(stamp(), "自动通过需求：", result.autoReview.approved, "条");
+      }
+      if (result.scheduling.scheduled.length > 0) {
+        console.log(
+          stamp(),
+          "自动排期：",
+          result.scheduling.scheduled
+            .map((item) => `${item.episodeId} → ${item.publishAt}`)
+            .join("，"),
+        );
       }
       if (result.dispatched > 0) {
         console.log(stamp(), "自动发布期数：", result.dispatched);
@@ -355,6 +365,8 @@ async function tickOnce(): Promise<void> {
       autoReviewEnabled: autoReviewSettings.enabled,
       commentsEnabled: settings.commentsEnabled,
       demandDailyAssembly: settings.demandDailyAssembly,
+      autoScheduleEnabled: settings.autoScheduleEnabled,
+      autoScheduleTime: settings.autoScheduleTime,
       lastTickAt: stamp(),
       last_sync: synced,
       demand,

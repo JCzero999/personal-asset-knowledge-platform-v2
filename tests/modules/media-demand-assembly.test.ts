@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { localDateKey } from "../../src/lib/commerce";
 import { GENERATED_PACK_MARKER } from "../../src/lib/generated-pack";
 import { createManualDemandTopic, reviewDemandTopic } from "../../src/modules/demand";
 import {
@@ -124,12 +125,18 @@ describe("已通过需求自动装配（ADR-079）", () => {
       const episode = getEpisode(handle.db, ownerSub, result.episodeId as string);
       expect(episode.sourceKind).toBe("pack");
       expect(episode.sourceId).toBe(pack.id);
-      expect(episode.publishAt).toBeNull();
-      expect(episode.status).toBe("ready");
+      // 自动排期默认开启：装配出的期直接排到当天 20:00（本机本地时间）。
+      expect(episode.publishAt).not.toBeNull();
+      const scheduledAt = new Date(episode.publishAt as string);
+      expect(localDateKey(scheduledAt)).toBe(localDateKey(localDate(2027, 2, 1, 9)));
+      expect(scheduledAt.getHours()).toBe(20);
+      expect(scheduledAt.getMinutes()).toBe(0);
+      expect(episode.status).toBe("scheduled");
 
       const copies = listCopies(handle.db, episode.id);
       expect(copies).toHaveLength(1);
       expect(copies[0].platform).toBe("xiaohongshu");
+      expect(copies[0].status).toBe("queued");
 
       expect(topicStatus(handle, approvedId)).toBe("approved");
       expect(topicStatus(handle, pendingId)).toBe("pending");

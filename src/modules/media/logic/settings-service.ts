@@ -29,10 +29,33 @@ export interface MediaSettingsView {
   demandDailyAssembly: boolean;
   /** 是否允许新线索按规则自动转成待审核需求；默认关闭（ADR-080）。 */
   leadAutoDemand: boolean;
+  /** 是否把没有 publishAt 的待发布期自动排到下一个可用发布日；默认开启（ADR-081）。 */
+  autoScheduleEnabled: boolean;
+  /** 自动排期的本地时间，`HH:mm`；默认 20:00（ADR-081）。 */
+  autoScheduleTime: string;
   updatedAt: string | null;
 }
 
 const DEFAULT_LIMIT = 3;
+export const DEFAULT_AUTO_SCHEDULE_TIME = "20:00";
+const SCHEDULE_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * 校验并归一化自动排期时间。只接受 `HH:mm`，范围 00:00–23:59。
+ * 迁移层也有同样的 CHECK；这里防止 API 传入非法值。
+ */
+export function readAutoScheduleTime(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new ValidationError("自动排期时间要写成 HH:mm", { field: "autoScheduleTime" });
+  }
+  const value = raw.trim();
+  if (!SCHEDULE_TIME_PATTERN.test(value)) {
+    throw new ValidationError("自动排期时间要写成 HH:mm（00:00–23:59）", {
+      field: "autoScheduleTime",
+    });
+  }
+  return value;
+}
 
 export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSettingsView {
   const row = db.select().from(mediaSettings).where(eq(mediaSettings.ownerSub, ownerSub)).get();
@@ -44,6 +67,8 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
       commentsEnabled: false,
       demandDailyAssembly: false,
       leadAutoDemand: false,
+      autoScheduleEnabled: true,
+      autoScheduleTime: DEFAULT_AUTO_SCHEDULE_TIME,
       updatedAt: null,
     };
   }
@@ -54,6 +79,8 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
     commentsEnabled: row.commentsEnabled === 1,
     demandDailyAssembly: row.demandDailyAssembly === 1,
     leadAutoDemand: row.leadAutoDemand === 1,
+    autoScheduleEnabled: row.autoScheduleEnabled === 1,
+    autoScheduleTime: row.autoScheduleTime,
     updatedAt: row.updatedAt,
   };
 }
@@ -84,6 +111,14 @@ export function saveMediaSettings(
     body.leadAutoDemand === undefined
       ? current.leadAutoDemand
       : Boolean(body.leadAutoDemand);
+  const autoScheduleEnabled =
+    body.autoScheduleEnabled === undefined
+      ? current.autoScheduleEnabled
+      : Boolean(body.autoScheduleEnabled);
+  const autoScheduleTime =
+    body.autoScheduleTime === undefined
+      ? current.autoScheduleTime
+      : readAutoScheduleTime(body.autoScheduleTime);
 
   const nowIso = now.toISOString();
   db.transaction((tx) => {
@@ -97,6 +132,8 @@ export function saveMediaSettings(
         commentsEnabled: commentsEnabled ? 1 : 0,
         demandDailyAssembly: demandDailyAssembly ? 1 : 0,
         leadAutoDemand: leadAutoDemand ? 1 : 0,
+        autoScheduleEnabled: autoScheduleEnabled ? 1 : 0,
+        autoScheduleTime,
         updatedAt: nowIso,
       })
       .onConflictDoUpdate({
@@ -107,6 +144,8 @@ export function saveMediaSettings(
           commentsEnabled: commentsEnabled ? 1 : 0,
           demandDailyAssembly: demandDailyAssembly ? 1 : 0,
           leadAutoDemand: leadAutoDemand ? 1 : 0,
+          autoScheduleEnabled: autoScheduleEnabled ? 1 : 0,
+          autoScheduleTime,
           updatedAt: nowIso,
         },
       })
@@ -117,7 +156,15 @@ export function saveMediaSettings(
       action: "media.settings.update",
       targetType: "media_settings",
       targetId: actor.sub,
-      detail: { publishMode, dailyLimit, commentsEnabled, demandDailyAssembly, leadAutoDemand },
+      detail: {
+        publishMode,
+        dailyLimit,
+        commentsEnabled,
+        demandDailyAssembly,
+        leadAutoDemand,
+        autoScheduleEnabled,
+        autoScheduleTime,
+      },
       createdAt: nowIso,
     });
   });

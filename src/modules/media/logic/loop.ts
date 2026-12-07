@@ -9,6 +9,10 @@ import {
 } from "@/shared/contracts/demand-auto-review";
 
 import {
+  autoScheduleEpisodes,
+  type AutoScheduleResult,
+} from "./auto-schedule";
+import {
   dispatchDueEpisodes,
   type MediaBridge,
   type PublishOutcome,
@@ -65,6 +69,8 @@ export function resolveOwnerActor(db: AppDatabase, ownerSub: string): ActorConte
 
 export interface MediaTickResult {
   autoReview: AutoReviewResult;
+  /** 本轮自动排期的结果（ADR-081）。 */
+  scheduling: AutoScheduleResult;
   dispatched: number;
   outcomes: PublishOutcome[];
   errors: string[];
@@ -93,6 +99,21 @@ export async function runMediaTick(
 
   let dispatched = 0;
   let outcomes: PublishOutcome[] = [];
+  let scheduling: AutoScheduleResult = {
+    enabled: false,
+    scheduled: [],
+    candidates: 0,
+    reason: null,
+  };
+
+  // 先排期、再调度到期发布：否则「ready 且没有 publishAt」的期会被 auto
+  // 当成立即到期，绕过自动排期直接发走。
+  try {
+    scheduling = autoScheduleEpisodes(db, actor, { now });
+  } catch (error) {
+    errors.push(`自动排期失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+
   try {
     const result = await dispatchDueEpisodes(db, actor, {
       bridge: options.bridge,
@@ -104,5 +125,5 @@ export async function runMediaTick(
     errors.push(`发布调度失败：${error instanceof Error ? error.message : String(error)}`);
   }
 
-  return { autoReview, dispatched, outcomes, errors };
+  return { autoReview, scheduling, dispatched, outcomes, errors };
 }

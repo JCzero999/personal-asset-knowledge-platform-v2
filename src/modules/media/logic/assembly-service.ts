@@ -11,6 +11,7 @@ import type { AssetAiDeps } from "@/shared/contracts/asset-ai";
 import { listApprovedDemandTopics } from "@/shared/contracts/demand-topics";
 import { generateKnowledgePack } from "@/shared/contracts/studio-generation";
 
+import { autoScheduleEpisodes } from "./auto-schedule";
 import { prepareCopies, type PrepareDeps } from "./copy-service";
 import { createEpisode } from "./episode-service";
 import { readMediaSettings } from "./settings-service";
@@ -298,12 +299,21 @@ export async function runDailyDemandAssembly(
     );
     episodeId = episode.id;
 
-    // 不设 publishAt：一期停在 ready / 待发布，不会进入自动发布队列。
+    // 自动装配本身不直接发布；排期由 ADR-081 的自动排期规则补 publishAt，
+    // 关闭自动排期时一期停在 ready / 待发布。
     await prepareCopies(db, actor, episode.id, {
       platforms: options.deps?.platforms,
       now,
       deps: options.deps?.prepare,
     });
+
+    // 自动装配生成后立即按自动排期规则补 publishAt（ADR-081）。
+    // 排期失败不否定已经生成的知识包 / 一期：留给下一轮 tick 兜底。
+    try {
+      autoScheduleEpisodes(db, actor, { now, episodeIds: [episode.id] });
+    } catch {
+      // 内容已落库，排期是附加动作；失败不写 failed，不影响当天装配结果。
+    }
 
     const runId = recordRun(db, actor, {
       demandTopicId: chosen.topic.id,

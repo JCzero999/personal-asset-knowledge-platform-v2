@@ -46,6 +46,10 @@ export function MediaSettingsForm({
     settings.demandDailyAssembly,
   );
   const [leadAutoDemand, setLeadAutoDemand] = useState(settings.leadAutoDemand);
+  const [autoScheduleEnabled, setAutoScheduleEnabled] = useState(
+    settings.autoScheduleEnabled,
+  );
+  const [autoScheduleTime, setAutoScheduleTime] = useState(settings.autoScheduleTime);
   const [autoEnabled, setAutoEnabled] = useState(autoReview.enabled);
   const [channels, setChannels] = useState<string[]>(autoReview.channels);
   const [keywordText, setKeywordText] = useState(autoReview.keywords.join("，"));
@@ -77,6 +81,8 @@ export function MediaSettingsForm({
           commentsEnabled,
           demandDailyAssembly,
           leadAutoDemand,
+          autoScheduleEnabled,
+          autoScheduleTime,
         }),
       });
       if (!mediaCall.ok) {
@@ -105,7 +111,7 @@ export function MediaSettingsForm({
         setError(autoCall.message);
         return;
       }
-      setMessage("已保存。自动发布只影响之后到期的期；只读评论与自动装配下一轮生效；线索转需求对之后写入的线索生效。");
+      setMessage("已保存。自动发布只影响之后到期的期；自动排期与只读评论与自动装配下一轮生效；线索转需求对之后写入的线索生效。");
       router.refresh();
     } catch (cause) {
       setError(errorText(cause));
@@ -127,9 +133,10 @@ export function MediaSettingsForm({
           <h2>运营规则</h2>
           <p>
             默认「平台准备，你点发布」。打开自动发布后，到期的一期交给本机桥接；
-            桥接没起就退回等你点，不会伪造成功。自动装配默认关闭，打开后每天最多
-            把 1 条已通过需求生成知识包并起一期，不自动发布、不打分。线索自动转需求
-            也默认关闭，只生成待审核需求，不会自动通过。
+            桥接没起就退回等你点，不会伪造成功。自动排期默认开启：新一期生成后
+            排到下一个可用发布日的 20:00，每天最多 1 期，可改时间或关闭。自动装配
+            默认关闭，打开后每天最多把 1 条已通过需求生成知识包并起一期，不自动发布、
+            不打分。线索自动转需求也默认关闭，只生成待审核需求，不会自动通过。
           </p>
         </div>
       </div>
@@ -199,6 +206,26 @@ export function MediaSettingsForm({
             <option value="off">关闭，线索只在箱里等人工转</option>
             <option value="on">开启，合格线索自动转 pending（每天最多 3 条）</option>
           </select>
+        </label>
+        <label className="field">
+          <span className="field-label">内容自动排期</span>
+          <select
+            className="text-input"
+            value={autoScheduleEnabled ? "on" : "off"}
+            onChange={(event) => setAutoScheduleEnabled(event.target.value === "on")}
+          >
+            <option value="on">开启，新一期自动排到下一个发布日</option>
+            <option value="off">关闭，仍要人工设发布时间</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">自动排期时间（本机时区）</span>
+          <input
+            className="text-input"
+            type="time"
+            value={autoScheduleTime}
+            onChange={(event) => setAutoScheduleTime(event.target.value)}
+          />
         </label>
         <label className="field">
           <span className="field-label">自动通过每天最多</span>

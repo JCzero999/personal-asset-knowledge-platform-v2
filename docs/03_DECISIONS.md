@@ -4369,3 +4369,35 @@ ADR-075 已经有「HTML → 本机 Chrome 截图 → PNG」的验证，但脚�
 不做批量装配、补跑历史缺口、多平台多账号矩阵；不自动发布、不自动打分、不自动入库、不自动上架；不因装配改变需求状态；不把装配结果写进 `objects` 或内库；不改 ADR-069 的其他条款与发布边界。
 
 ---
+
+## ADR-081｜新一期自动排到每日固定时间（默认开启，可关可改）
+
+- 状态：已采纳（2026-12-07）
+- 关联：ADR-068（自媒体运营）、ADR-071（统一分发与排队）、ADR-079（已通过需求每日自动装配）、ADR-070（公众号停在发表前）、`docs/24_SELF_LOOP_AUDIT.md` 第 4 节、`docs/modules/media.md`
+
+### 背景
+
+ADR-079 已能让运营循环每天自动装配出「知识包 + 一期 + 平台文案」，但一期没有 `publishAt`，仍要人点一次发布时间。小红书到点自动发布、公众号停在发表前这两条既有能力都已经在，缺的只是「什么时候发」这一步。主人 2026-12-07 拍板：新一期生成后自动排到每天 20:00（本机时区）发布，规则要可关、可改时间。
+
+### 决策
+
+1. **两个设置项。** `media_settings` 新增 `auto_schedule_enabled`（页面 `autoScheduleEnabled`，默认 `1`）与 `auto_schedule_time`（页面 `autoScheduleTime`，默认 `20:00`，本机时区，`HH:mm`）。`/admin/media` 的「运营规则」可开关、可改时间；关闭时不读候选、不写业务表，行为回到人工设发布时间。
+2. **只排没有时间的待发布期。** 候选是本人名下 `publishAt IS NULL` 且状态为 `draft` / `ready` 的期，按创建时间升序。已有 `publishAt` 的期一律不覆盖。
+3. **下一个可用本地发布日。** 纯函数 `nextScheduleSlot(now, HH:mm, occupiedLocalDates)`：按本机本地日历计算；当天 HH:mm 未到取今天，已到或正好到取次日；跨零点与月末由 `Date` 进位。已有任何一期 `publishAt` 落在某本地日期，该日期视为占用，新期顺延，因此每天最多排 1 期，积压按天展开。
+4. **排期后走既有队列。** 期 `publishAt` 写入该时间点、状态改 `scheduled`；该期 `draft` 文案改 `queued`，与 `prepareCopies` 的排队语义一致；审计 `media.episode.auto_schedule`。不直接调用桥接。
+5. **两个接入点。** 运营循环 `runMediaTick` 每轮先自动排期、再调度到期发布；顺序不能反，否则「ready 且没有 `publishAt`」的期会被 auto 当成立即到期发走。`runDailyDemandAssembly` 在 `prepareCopies` 后只给新生一期补排期；排期失败不否定装配结果，下一轮 tick 兜底。
+6. **发布联动不变。** 排期只决定到期时间；到期后仍由既有 `dispatchDueEpisodes` / `publishEpisode` 处理。小红书在 `publish_mode=auto` 下交给本机桥接；公众号仍停在发表前等人点，不自动点「发表」，桥接不可用仍退回 `manual`。
+7. **失败与边界。** 排期只写 `media_episodes.publishAt` / 状态、`media_copies` 的 `draft → queued` 与审计；不伪造发布、不改评分、不混收入、不新增长轮询。时间格式只接受 `HH:mm`（00:00–23:59），API 非法值直接 400，迁移层也有 CHECK。
+8. **显式取代一条旧表述。** ADR-079 决策第 6 条「不设 `publishAt`」由本 ADR 在自动排期开启时取代；ADR-079 原文不改，其余边界（只处理 approved、每天最多 1 条、7 天去重、失败当天不重试、不自动打分 / 入库 / 上架）全部保留。
+
+### 后果
+
+- 闭环从「自动生成一期」推进到「自动生成并排到当天 20:00」，人工只剩公众号最后一下「发表」。
+- 默认开启意味着升级后已有的 `draft` / `ready` 且未排期的期会被排到未来日期；只改 `publishAt`，不删数据、不改正文。
+- 多期积压会按天顺延，不会在同一天连发；已有 `publishAt`（包括人工设的）优先，不被覆盖。
+- `publish_mode=manual` 时也会排期，但不会自动发布；页面显示「已排期」，到点仍由人点或保持等待。
+- 新增迁移 `0030_auto_schedule.sql`；`status.json` 增加 `autoScheduleEnabled` / `autoScheduleTime`，每轮 `media.scheduled` 计数。
+
+### 不做
+
+不自动点公众号「发表」、不改发布规则中的安全边界；不绕过既有 `prepare` / `queued` / `dispatch` 链路直接调桥接；不做多时段、工作日/周末规则、按平台分别排期；不自动改人工已设的 `publishAt`；不改评分、首页入口与收入口径。

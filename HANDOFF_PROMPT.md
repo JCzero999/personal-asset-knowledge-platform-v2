@@ -1,6 +1,6 @@
 # 交接提示词 · 个人资产与知识平台 V2（自媒体闭环）
 
-你是接手这个仓库的开发助手。仓库在 `D:\projects\Personal Asset & Knowledge PlatformV2`，分支 `master`，最新提交 `7d2df15`，已推送到 `origin/master`。下面的内容足够你独立开工；需要细节时再读仓库里的文件。
+你是接手这个仓库的开发助手。仓库在 `D:\projects\Personal Asset & Knowledge PlatformV2`，分支 `master`，最新提交见 `git log -1`，已推送到 `origin/master`。下面的内容足够你独立开工；需要细节时再读仓库里的文件。
 
 ## 0. 开工前按顺序读
 
@@ -63,9 +63,9 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 
 运营循环 `scripts/ops-loop.mts` 的主人身份从环境变量 `OPS_OWNER_SUB` 读取（默认 `gdv8t04dw4ca`）。启动时会校验该 sub 在 `users` 表存在且为 active；不满足就报错退出，不跑 tick。换账号只改这个环境变量，不改代码。
 
-已通过需求自动装配（ADR-079）默认关闭，在 `/admin/media` 的「运营规则」里打开「已通过需求自动装配」。打开后运营循环每轮检查一次：每天最多执行 1 次，只取 `approved`，7 天内同一题目指纹不重复；生成知识包（`generated_by=auto-assembly`）并起一期、按平台生成文案，但不设发布时间，不会自动发布。失败写 `demand_assembly_runs.status=failed` 与原因，当天不重试，页面下方能看到最近记录。关掉后行为与以前完全一致。
+已通过需求自动装配（ADR-079）默认关闭，在 `/admin/media` 的「运营规则」里打开「已通过需求自动装配」。打开后运营循环每轮检查一次：每天最多执行 1 次，只取 `approved`，7 天内同一题目指纹不重复；生成知识包（`generated_by=auto-assembly`）并起一期、按平台生成文案；装配后按自动排期规则补发布时间，自动排期默认开启（ADR-081），关闭时回到不设时间。失败写 `demand_assembly_runs.status=failed` 与原因，当天不重试，页面下方能看到最近记录。关掉后行为与以前完全一致。
 
-## 3. 当前状态（2026-12-06，提交 7d2df15）
+## 3. 当前状态（2026-12-07）
 
 已完成并验证：
 
@@ -81,8 +81,9 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-07 每期自动封面与配图（自闭环第 3 项，ADR-077）：`prepareCopies` 与 `publishEpisode` 会用仓库内 `visual-templates.ts` / `visuals.ts` 生成 4 张图（小红书 3:4 封面、公众号 2.35:1 封面、流程图、数据卡或金句卡），落到 `data/ops/media-assets/episodes/<episodeId>/`；内容 hash 未变时跳过重复渲染。自动发布缺封面时停在 `manual` 并写原因，不调用桥接。Chrome 不可用只降级，不崩溃。
 - 2026-12-07 订单归因（自闭环第 5a 项）：订单同步读本机工具返回的 `item_id` / `item_title`，按「平台商品 ID → 标题精确 → 短标题 ≥ 6 字符的包含」匹配本人 `listed` / `delisted` listing，唯一高置信才写 `revenue_entries.listing_id`；命中多条或低置信进待确认，不猜。历史订单用 `npm run delivery:map-orders` 回填，默认 dry-run，`-- --apply` 才写库。`/admin/delivery` 显示已归因 / 待确认 / 未匹配。收入口径不变。
 - 2026-12-07 线索按规则自动转待审核需求（自闭环第 5b 项，ADR-080）：`media_settings.lead_auto_demand` 默认关闭；打开后粘贴导入、评论采集、单条新增写入线索时同步判断，有效字符 ≥ 8 且非纯表情 / 链接的新线索生成 1 条 `pending` 需求。来源记 `channel=lead`、`source_topic_id=lead:<leadId>`，线索回填 `demand_topic_id`；7 天内同指纹去重、每天最多 3 条，重复与超限写 `media_lead_demand_runs.skipped`。只做 pending，不送自动审核、不自动 approved、不新增长轮询。`/admin/media` 的「运营规则」可开可关。
-- 2026-12-07 已通过需求自动装配（自闭环第 2 项，ADR-079）：`media_settings.demand_daily_assembly` 默认关闭；打开后运营循环每天最多 1 次，把 1 条 `approved` 需求生成知识包并起一期；7 天同指纹去重；产物 `generated_by=auto-assembly` 并保留 `demand_topic_id`；失败写 `demand_assembly_runs` 的 `failed` 与原因、当天不重试；不设 `publishAt`，不自动发布、不打分、不进内库。`/admin/media` 可开关并查看最近记录。证据 `docs/reviews/2026-12-07-self-loop-2.md`。
-- 当前测试：106 个文件 / 1284 条通过，5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error）均通过。
+- 2026-12-07 已通过需求自动装配（自闭环第 2 项，ADR-079）：`media_settings.demand_daily_assembly` 默认关闭；打开后运营循环每天最多 1 次，把 1 条 `approved` 需求生成知识包并起一期；7 天同指纹去重；产物 `generated_by=auto-assembly` 并保留 `demand_topic_id`；失败写 `demand_assembly_runs` 的 `failed` 与原因、当天不重试；不自动发布、不打分、不进内库。装配后按自动排期规则补 `publishAt`（ADR-081），自动排期关闭时不设。`/admin/media` 可开关并查看最近记录。证据 `docs/reviews/2026-12-07-self-loop-2.md`。
+- 2026-12-07 内容自动排期（ADR-081）：`media_settings.auto_schedule_enabled` 默认开启、`auto_schedule_time` 默认 `20:00`（本机时区），`/admin/media` 的「运营规则」可关可改。运营循环每轮先把 `publishAt` 为空且状态 `draft` / `ready` 的期排到下一个可用本地发布日；当天 20:00 已过排次日；每天最多 1 期，已有 `publishAt` 不覆盖。排期后文案 `draft → queued`、期 `ready → scheduled`，到期仍走既有发布：小红书 auto 交给桥接，公众号停在发表前。证据 `docs/reviews/2026-12-07-auto-schedule.md`。
+- 当前测试：109 个文件 / 1304 条通过，5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error）均通过。
 
 ## 4. 下一步做什么
 

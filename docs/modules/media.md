@@ -10,6 +10,7 @@
 - 起一期时勾选目标平台（当前为小红书 / 公众号），提交后一次生成这些平台的文案；不用先建期再逐平台生成。
 - 按平台规则生成文案：小红书截断标题、去 Markdown、抽标签；公众号正文先由已配置模型按真人语气改写，保留全部步骤、自查项和数字，失败退回原稿，再渲染成内联样式 HTML。全篇最多 2 个色条小标题，多出来的标题并进自然段；列表、自查项、引用块和分隔线都不画符号与方框。公众号默认带 1 张 6 步流程图和至少 1 张重点图：生成侧自动补 `{{flow}}` / `{{data}}` 占位，并由仓库内配图管线生成本地图片、替换成真实路径；图片由发布侧上传到编辑器，不在正文里留占位词。重新生成沿用这一期已有文案的平台，不把未选的平台建出来。
 - 排期进入队列：有 `publishAt` 的期，文案状态为 `queued`（排队中）、期为 `scheduled`（已排期）；没有排期时文案为 `draft`（文案已备）、期为 `ready`（待发布）。手动点「发布」或运营循环 auto 调度都从这份队列走。
+- 内容自动排期（默认开启，ADR-081）：新一期生成后，把 `publishAt` 为空且状态为 `draft` / `ready` 的期排到下一个可用本地发布日的指定时间（默认 20:00）。当天时间已过排次日；每天最多排 1 期，已有 `publishAt` 不覆盖，已有排期的本地日期会占位、积压按天顺延。排期后文案从 `draft` 转 `queued`、期转 `scheduled`，之后仍走既有到期发布；关闭开关时行为回到「人工设发布时间」。
 - 一期可带多张轮播图（小红书最多 18 张），按顺序保存和发布；合集 / 系列单独登记，文案可挂到某个合集。公众号已接入同一套合集：新文案默认继承本期其它平台的同名合集，没有同名且该平台只有一个合集时直接用它，多个合集又不撞名时留给人选；已发布登记会把合集名写进审计。
 - 排期与发布：`manual` 只准备，`auto` 交给本机桥接，按平台每日上限限流。公众号缺官方凭据时，桥接会把内容填进已登录的编辑器，停在发表前，仍算 `manual`。发布前若公众号文案还没有合集、而该平台只有一个合集，会先补写回文案再下发工单。
 - 手动登记作品数据：选已发布作品与日期（默认今天，不能填未来），填阅读 / 播放、点赞、评论、分享、涨粉和备注；同一条作品同一天再记会覆盖当天值。
@@ -18,7 +19,7 @@
 - 线索自动转待审核需求（默认关闭，ADR-080）：粘贴导入、评论采集或单条新增写入线索后，按同一规则同步判断；有效字符 ≥ 8、非纯表情 / 链接的新线索生成 1 条 `pending` 需求，来源记 `lead` 并回指 lead id。7 天内同指纹去重、每天最多 3 条，重复与超限写 `media_lead_demand_runs` 的 `skipped`。只做 pending，不送自动审核、不自动 approved。
 - 粘贴导入评论：一行一条，最多 100 条；入库前去掉账号、邮箱、@ 与链接，重复行跳过并计数；可勾选导入后直接转成待审核需求主题。
 - 只读读取自己作品下的评论（默认关闭）：运营循环每天最多一次，把自己已发布且有公开链接的小红书作品交给本机桥接，在 `media-publish` Space 里先从自己的主页点开笔记（直接打开笔记链接缺 `xsec_token` 会 404），再只滚动读取可见评论文字。每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒；失败退避 30 分钟。评论只进线索箱，不自动转需求。
-- 发布设置、只读评论开关与需求自动审核设置都在这里改。
+- 发布设置、只读评论开关、需求自动审核设置、自动排期开关与时间都在这里改。
 - 已通过需求自动装配（默认关闭，ADR-079）：打开后运营循环每天最多 1 次，把 1 条 `approved` 需求生成知识包并起一期，按目标平台生成文案；7 天内同一题目指纹去重，失败写 `failed` 与原因、当天不重试。生成物写 `generated_by=auto-assembly`，不自动发布、不打分、不进内库。页面「运营规则」可开可关，下方只读列出最近装配记录。
 - 本机循环心跳：`scripts/ops-loop.mts` 每轮写 `data/ops/status.json`（桥接是否在线、轮次、本轮错误数、保活 `checks`）；工作台卡片和 `/admin/media` 顶部会显示。时间按本机时区显示，底层同时保留 UTC 字段。
 - 公众号待发表提醒：文案停在「等你点发布」时，运营循环每份文案每个本地日最多弹一次本机汇总提醒；`/admin/media` 显示「待发表 N 篇」清单，登记已发布后自动消失。见下方「本机弹窗与待发表提醒」。
@@ -44,10 +45,20 @@
 
 - 开关 `demandDailyAssembly` 落在 `media_settings`，默认关闭；关闭时不读候选、不写业务表，行为与以前一致。
 - 运营循环每轮调用 `runDailyDemandAssembly`。打开后：当天没有运行记录 → 取 `approved`，按通过时间升序；排除近 7 天同指纹（NFKC、小写、去空白与标点）已被装配或已生成知识包的题目 → 最多选 1 条。
-- 复用人工路径：`generateKnowledgePack` → `createEpisode({ sourceKind: 'pack' })` → `prepareCopies`。不设 `publishAt`，一期停在 `ready`，不会进入自动发布队列。
+- 复用人工路径：`generateKnowledgePack` → `createEpisode({ sourceKind: 'pack' })` → `prepareCopies`。装配完成后按自动排期规则补 `publishAt`（ADR-081）；自动排期关闭时不设，一期停在 `ready`，等人工排期或发布。
 - 产物：知识包 `generated_by = auto-assembly`、保留 `demand_topic_id`；一期 `sourceKind/sourceId = pack/<packId>`；运行记录写 `demand_assembly_runs`（`done` / `failed` + 原因），审计动作 `media.demand.auto_assembly`。
 - 失败（模型未配置、模型报错、起期或文案失败）当天不再重试，次日重新经 7 天去重判断；失败不拖垮整轮。
 - 边界：只处理 `approved`；不自动发布、不打分、不写 `objects`、不排 `lifecycle_jobs`、不上架；生成内容仍带「生成内容」标记。
+
+## 内容自动排期（ADR-081）
+
+- 设置：`media_settings.auto_schedule_enabled`（页面 `autoScheduleEnabled`，默认开启）与 `auto_schedule_time`（页面 `autoScheduleTime`，默认 `20:00`，本机时区）。`/admin/media` 的「运营规则」可改时间或关闭；关闭时不读候选、不写业务表。
+- 候选：本人名下 `publishAt IS NULL` 且状态为 `draft` / `ready` 的期，按创建时间升序。已有 `publishAt` 的期一律不覆盖。
+- 时间：`nextScheduleSlot(now, HH:mm, occupiedLocalDates)` 用本机本地日历算；当天 HH:mm 未到取今天，已到或正好到取次日；跨零点 / 月末由 `Date` 进位。已有任何一期 `publishAt` 落在某本地日期，该日期就算被占用，新期顺延到再下一天，因此每天最多排 1 期。
+- 写入：期 `publishAt` 设为该时间点、状态改 `scheduled`；该期 `draft` 文案改 `queued`，与 `prepareCopies` 的排队语义一致；审计 `media.episode.auto_schedule`。不直接调用桥接。
+- 触发点：① 运营循环 `runMediaTick` 每轮先自动排期、再调度到期发布，避免「ready 且无 `publishAt`」的期被 auto 当立即到期发走；② `runDailyDemandAssembly` 在 `prepareCopies` 后只给新生一期补排期，失败不否定装配结果，下一轮 tick 兜底。
+- 发布联动：排期只决定「什么时候到期」。到期后仍由既有 `dispatchDueEpisodes` / `publishEpisode` 处理；小红书在 auto 模式下交给桥接，公众号仍停在发表前等人点，不绕过既有发布规则。
+- 失败与边界：排期只写本模块表与审计；不伪造发布、不点发表、不改评分、不混收入。时间格式只接受 `HH:mm`（00:00–23:59），非法值 API 直接 400，迁移层也有 CHECK。
 
 ## 保活与掉线提醒
 
@@ -82,10 +93,10 @@
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql` 与 `drizzle/0029_lead_auto_demand.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql` 与 `drizzle/0030_auto_schedule.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。

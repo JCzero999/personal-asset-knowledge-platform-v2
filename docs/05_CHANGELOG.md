@@ -1,3 +1,13 @@
+## 2026-12-07（内容自动排期：ready 期自动排到每天 20:00）
+
+- 新增 ADR-081：新一期生成后自动排到每天 20:00（本机时区）；规则默认开启、页面可关可改时间。只排 `publishAt` 为空且状态 `draft` / `ready` 的期，已有排期不覆盖。
+- `media_settings` 新增 `auto_schedule_enabled`（默认 `1`）与 `auto_schedule_time`（默认 `20:00`），迁移 `0030_auto_schedule.sql`；时间格式 `HH:mm`（00:00–23:59），API 与迁移层双重校验。
+- 新增 `src/modules/media/logic/auto-schedule.ts`：纯函数 `nextScheduleSlot(now, HH:mm, occupiedLocalDates)` 按本机本地日历算下一个可用发布日；当天时间已过取次日；已有任何一期 `publishAt` 落在某本地日期就占位并顺延，因此每天最多排 1 期。
+- 排期写入：期 `publishAt` + 状态 `scheduled`，该期 `draft` 文案改 `queued`，审计 `media.episode.auto_schedule`；不直接调桥接，到期仍走既有 `dispatchDueEpisodes` / `publishEpisode`。
+- 接入：`runMediaTick` 先自动排期、再调度到期发布，避免 ready 且无 `publishAt` 的期被 auto 立即发走；`runDailyDemandAssembly` 生成一期并 `prepareCopies` 后补排期，失败不否定装配结果、下一轮 tick 兜底。`scripts/ops-loop.mts` 的 `status.json` 增加 `autoScheduleEnabled` / `autoScheduleTime` 与本轮排期数。
+- `/admin/media` 的「运营规则」新增「内容自动排期」开关与时间；关闭后行为回到人工设发布时间。
+- 新增 `tests/modules/media-auto-schedule.test.ts` 9 条：默认值、非法时间、纯函数当天/次日/跨零点/占用日期顺延、关闭零写入、开启后 `scheduled` + `queued`、每天 1 期、已有 `publishAt` 不覆盖、tick 先排期后发布的联动；`media-demand-assembly` 的断言同步改为装配后自动排期。证据见 `docs/reviews/2026-12-07-auto-schedule.md`。
+
 ## 2026-12-07（本机弹窗 + 公众号待发表提醒，自闭环 4 收尾）
 
 - 主人选定通知渠道为本机弹窗。`src/modules/media/logic/ops-health.ts` 新增 `LocalToastNotifier`（实现 `OpsNotifier`）：Windows 上用 `powershell.exe -EncodedCommand` 调 WinRT toast，失败回退托盘气泡；默认启用，`OPS_TOAST_DISABLED=1` 关闭；spawn 同步抛错和子进程 `error` 都吞掉，不影响主 tick，日志不打印通知正文。
