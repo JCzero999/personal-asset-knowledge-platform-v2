@@ -45,7 +45,7 @@ U2 已拍板（2026-12-07）：允许本机桥接用使用者自己的登录态�
 
 ## 五、其它未完成项（不属于上面四档）
 
-- Next.js 安全升级：工作树 `D:/projects/pakp-security-upgrade`，分支 `security-upgrade`，提交 `b62e48c`（16.4.3 → 16.5.0），**尚未合并**。
+- Next.js 安全升级：已完成（2026-12-07）。`next` 与 `eslint-config-next` 从 16.4.3 升到 16.4.6，四道闸门与冒烟通过，已合回 `master`；证据见 `docs/reviews/2026-12-07-next-security.md`。旧 worktree `D:/projects/pakp-security-upgrade`（`b62e48c`，16.5.0）未合并、未删除，已被取代。
 - 闲管家官方上架接口（ADR-056）未在真实凭据上实测；当前上架走本机开源工具。
 - 公众号官方发布接口（ADR-068 的 API 分支）未实测，等 U3。
 

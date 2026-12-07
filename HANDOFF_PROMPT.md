@@ -34,7 +34,7 @@
 
 ## 2. 技术栈与运行
 
-- Next.js 16.4.3 App Router、React 19、TypeScript、better-sqlite3 + drizzle ORM。
+- Next.js 16.4.6 App Router、React 19、TypeScript、better-sqlite3 + drizzle ORM。
 - 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0026`。
 - 登录：Logto（`.env.local` 里 `AUTH_MODE=logto`）；管理员靠 `ADMIN_SUBS` 白名单。
 - 页面：工作台 `/workspace`，系统管理 `/admin`，自媒体 `/admin/media`，需求主题 `/admin/demand-topics`，收入 `/admin/revenue`，生成知识包 `/admin/generated-packs`，交付与经营 `/admin/delivery`。
@@ -75,7 +75,7 @@ npm run ops:watchdog   # 独立保活看门狗，每 10 分钟检查运营循环
 - 保活与掉线提醒（2026-12-07，ADR-078）：运营循环每轮检查心跳 / 桥接 `/health` / 平台登录态 / 应用 3000 端口，结果写 `status.json` 的 `checks`；连续 2 次失败才发一次告警，恢复发一次并清零，状态与历史在 `data/ops/alerts.json` / `alerts.jsonl`。独立看门狗 `npm run ops:watchdog` 负责发现运营循环停掉，`autostart.ps1` 会拉起；默认只写本机、`/admin/media` 可见。外部通知渠道要主人选定后配 `OPS_ALERT_WEBHOOK_URL`，仓库没有默认 URL。
 - 2026-12-07 每期自动封面与配图（自闭环第 3 项，ADR-077）：`prepareCopies` 与 `publishEpisode` 会用仓库内 `visual-templates.ts` / `visuals.ts` 生成 4 张图（小红书 3:4 封面、公众号 2.35:1 封面、流程图、数据卡或金句卡），落到 `data/ops/media-assets/episodes/<episodeId>/`；内容 hash 未变时跳过重复渲染。自动发布缺封面时停在 `manual` 并写原因，不调用桥接。Chrome 不可用只降级，不崩溃。
 - 2026-12-07 订单归因（自闭环第 5a 项）：订单同步读本机工具返回的 `item_id` / `item_title`，按「平台商品 ID → 标题精确 → 短标题 ≥ 6 字符的包含」匹配本人 `listed` / `delisted` listing，唯一高置信才写 `revenue_entries.listing_id`；命中多条或低置信进待确认，不猜。历史订单用 `npm run delivery:map-orders` 回填，默认 dry-run，`-- --apply` 才写库。`/admin/delivery` 显示已归因 / 待确认 / 未匹配。收入口径不变。
-- 当前测试：101 个文件 / 1242 条通过，5 条跳过；`npm run build`（安全提示后重试）、`typecheck`、`lint`（0 error）均通过。
+- 当前测试：104 个文件 / 1269 条通过，5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error）均通过。
 
 ## 4. 下一步做什么
 
@@ -120,7 +120,7 @@ npm run ops:watchdog   # 独立保活看门狗，每 10 分钟检查运营循环
 - 小红书图片是追加不是替换；换图前先删旧图。发布按钮在 closed shadow DOM 里，用 `xhs-publish-btn._onPublish()`，先看 `submit-disabled`。
 - 小红书正文 1000 字是**连标签一起算**的，工单里先算 `body + 标签`。
 - 公众号官方 `freepublish/submit` 只返回 `publish_id`，不立刻给文章 URL；IP 白名单没配会报 `40164`，看起来像密钥错。
-- `next build` 在 16.4.3 上可能因安全公告停下，重试同一命令即可；升级工作树在 `D:/projects/pakp-security-upgrade`（分支 `security-upgrade`，提交 `b62e48c`，未合并）。
+- Next.js 已从 16.4.3 升到 16.4.6（2026-12-07 安全公告修复），`next build` 不再以 SecurityFatalError 退出；旧的安全升级 worktree `D:/projects/pakp-security-upgrade`（分支 `security-upgrade`，提交 `b62e48c`，16.5.0）未合并，已被本次升级取代。
 - 运营循环的 pid 文件是 `data/ops/loop.pid`；判活要用进程号，不要只看文件存在。
 - ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
 - 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。

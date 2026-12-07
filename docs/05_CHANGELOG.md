@@ -1,3 +1,11 @@
+## 2026-12-07（Next.js 16.4.3 → 16.4.6，安全公告修复）
+
+- `npm run build` 在 16.4.3 上首次运行会以 `SecurityFatalError`（exit 1）停下，公告要求升级。npm 安全库对 16.4.3 返回 7 条 moderate，漏洞区间全部止于 `<=16.4.4`（含 root params 缓存泄漏、图片优化 SVG 绕过、Edge runtime HttpOnly Cookie 暴露等）；`16.4.5` / `16.4.6` 查询均为空。
+- 只升同一 minor 的最新补丁：`next` 与 `eslint-config-next` 从 16.4.3 升到 16.4.6（`--save-exact --ignore-scripts`），不跳大版本、不动其它依赖、不删 / 不重装 `node_modules`，避免 better-sqlite3 原生重编。锁文件只改 12 处 `@next/*` 版本行。
+- 验证：`npm run typecheck` exit 0；`npm run lint` 0 error / 19 条既有 warning；`npm run build` 首次运行 exit 0，无 SecurityFatalError；全量 Vitest 104 文件通过 / 3 跳过，1269 条通过 / 5 跳过。
+- 冒烟：`AUTH_MODE=mock`、临时端口 3100、独立构建目录 `.next-smoke`，`/`、`/admin/media`、`/admin/delivery` 均 200，服务端无报错；未操作 ego lite、未做真实发布。冒烟产物已清理。
+- 已合回 `master` 并复跑 typecheck 与全量测试；未 push。`npm audit` 余下 12 条均来自既有 dev 传递依赖（`eslint` → `cross-spawn`、`drizzle-kit` → `esbuild` 等），不在本次范围。证据见 `docs/reviews/2026-12-07-next-security.md`。
+
 ## 2026-12-07（订单按商品映射回填 listingId，自闭环 5a）
 
 - 新增 `src/modules/delivery/logic/order-mapping.ts`：纯函数三级匹配——平台商品 ID → 规范化标题精确 → 较短标题 ≥ 6 字符的包含。同级命中多条、或只满足低置信包含，返回 `pending`，不做模糊 / 概率匹配；备注能区分本机工具同步与手工记账。
