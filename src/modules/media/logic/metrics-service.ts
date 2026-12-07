@@ -25,9 +25,12 @@ import {
 /**
  * 每期每平台的数据快照。
  *
- * 数据来源只有两个：本机桥接导入，或人工登记。平台自己不抓页面。
+ * 数据来源只有两个：本机桥接只读采集自己作品的公开页（ADR-084），或人工登记。
+ * 平台自己不采集他人作品。
  * 同一天同一平台再写一次就覆盖当天值，不累加。
  */
+
+export type MetricSource = "manual" | "auto";
 
 export interface MetricView {
   id: string;
@@ -38,9 +41,11 @@ export interface MetricView {
   views: number;
   likes: number;
   comments: number;
+  collects: number;
   shares: number;
   followersDelta: number;
   note: string | null;
+  source: MetricSource;
 }
 
 function toView(row: typeof mediaMetrics.$inferSelect, platform: string): MetricView {
@@ -53,10 +58,101 @@ function toView(row: typeof mediaMetrics.$inferSelect, platform: string): Metric
     views: row.views,
     likes: row.likes,
     comments: row.comments,
+    collects: row.collects,
     shares: row.shares,
     followersDelta: row.followersDelta,
     note: row.note,
+    source: row.source as MetricSource,
   };
+}
+
+interface WriteMetricInput {
+  copyId: string;
+  collectedAt: string;
+  views: number;
+  likes: number;
+  comments: number;
+  collects: number;
+  shares: number;
+  followersDelta: number;
+  note: string | null;
+  source: MetricSource;
+}
+
+/** 人工登记与自动采集共用这一条写入路径：同表同字段，唯一键仍是作品 + 日期。 */
+function writeMetric(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: WriteMetricInput,
+  now: Date,
+): MetricView {
+  const copy = getCopyOwned(db, actor.sub, input.copyId);
+  const nowIso = now.toISOString();
+
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .insert(mediaMetrics)
+      .values({
+        id: ulid(),
+        copyId: copy.id,
+        collectedAt: input.collectedAt,
+        views: input.views,
+        likes: input.likes,
+        comments: input.comments,
+        collects: input.collects,
+        shares: input.shares,
+        followersDelta: input.followersDelta,
+        note: input.note,
+        source: input.source,
+        createdAt: nowIso,
+      })
+      .onConflictDoUpdate({
+        target: [mediaMetrics.copyId, mediaMetrics.collectedAt],
+        set: {
+          views: input.views,
+          likes: input.likes,
+          comments: input.comments,
+          collects: input.collects,
+          shares: input.shares,
+          followersDelta: input.followersDelta,
+          note: input.note,
+          source: input.source,
+        },
+      })
+      .run();
+
+    writeAudit(database, {
+      actor,
+      action: input.source === "auto" ? "media.metric.auto_collect" : "media.metric.record",
+      targetType: "media_copy",
+      targetId: copy.id,
+      detail: {
+        collectedAt: input.collectedAt,
+        source: input.source,
+        views: input.views,
+        likes: input.likes,
+        comments: input.comments,
+        collects: input.collects,
+        shares: input.shares,
+        followersDelta: input.followersDelta,
+      },
+      createdAt: nowIso,
+    });
+  });
+
+  const row = db
+    .select()
+    .from(mediaMetrics)
+    .where(
+      and(
+        eq(mediaMetrics.copyId, copy.id),
+        eq(mediaMetrics.collectedAt, input.collectedAt),
+      ),
+    )
+    .get();
+  if (!row) throw new ValidationError("数据没有写进去");
+  return toView(row, copy.platform);
 }
 
 export function recordMetric(
@@ -69,55 +165,72 @@ export function recordMetric(
   if (typeof body.copyId !== "string" || !body.copyId.trim()) {
     throw new ValidationError("请选择一条平台文案", { field: "copyId" });
   }
-  const copy = getCopyOwned(db, actor.sub, body.copyId.trim());
   const collectedAt = readDateKey(body.collectedAt, "collectedAt");
   const views = readNonNegativeInt(body.views, "views");
   const likes = readNonNegativeInt(body.likes, "likes");
   const comments = readNonNegativeInt(body.comments, "comments");
+  const collects = readNonNegativeInt(body.collects, "collects");
   const shares = readNonNegativeInt(body.shares, "shares");
   const followersDelta = readNonNegativeInt(body.followersDelta, "followersDelta");
   const note = readOptionalText(body.note, "note", 200);
-  const nowIso = now.toISOString();
 
-  db.transaction((tx) => {
-    const database = tx as unknown as AppDatabase;
-    database
-      .insert(mediaMetrics)
-      .values({
-        id: ulid(),
-        copyId: copy.id,
-        collectedAt,
-        views,
-        likes,
-        comments,
-        shares,
-        followersDelta,
-        note,
-        createdAt: nowIso,
-      })
-      .onConflictDoUpdate({
-        target: [mediaMetrics.copyId, mediaMetrics.collectedAt],
-        set: { views, likes, comments, shares, followersDelta, note },
-      })
-      .run();
+  return writeMetric(
+    db,
+    actor,
+    {
+      copyId: body.copyId.trim(),
+      collectedAt,
+      views,
+      likes,
+      comments,
+      collects,
+      shares,
+      followersDelta,
+      note,
+      source: "manual",
+    },
+    now,
+  );
+}
 
-    writeAudit(database, {
-      actor,
-      action: "media.metric.record",
-      targetType: "media_copy",
-      targetId: copy.id,
-      detail: { collectedAt, views, likes, comments, shares, followersDelta },
-      createdAt: nowIso,
-    });
-  });
+export interface AutoMetricInput {
+  copyId: string;
+  collectedAt: string;
+  views: number;
+  likes: number;
+  comments: number;
+  collects: number;
+  shares: number;
+  note?: string | null;
+}
 
-  const row = db
-    .select()
-    .from(mediaMetrics)
-    .where(and(eq(mediaMetrics.copyId, copy.id), eq(mediaMetrics.collectedAt, collectedAt)))
-    .get();
-  if (!row) throw new ValidationError("数据没有写进去");
-  return toView(row, copy.platform);
+/**
+ * 自动采集写库：来源固定 `auto`，涨粉不读、记 0。
+ * 调用方要保证当天还没有任何数据行，避免覆盖人工补录。
+ */
+export function recordAutoMetric(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: AutoMetricInput,
+  now: Date = new Date(),
+): MetricView {
+  return writeMetric(
+    db,
+    actor,
+    {
+      copyId: input.copyId,
+      collectedAt: input.collectedAt,
+      views: input.views,
+      likes: input.likes,
+      comments: input.comments,
+      collects: input.collects,
+      shares: input.shares,
+      followersDelta: 0,
+      note: input.note ?? null,
+      source: "auto",
+    },
+    now,
+  );
 }
 
 export function listMetricsForEpisode(
@@ -166,9 +279,11 @@ export interface MetricWindowRow {
   views: number;
   likes: number;
   comments: number;
+  collects: number;
   shares: number;
   followersDelta: number;
   note: string | null;
+  source: MetricSource;
 }
 
 /** 日期键加减天数；只用 UTC 解析，避免本地时区把日期挪一天。 */
@@ -222,9 +337,11 @@ export function listMetricsWindow(
     views: row.metric.views,
     likes: row.metric.likes,
     comments: row.metric.comments,
+    collects: row.metric.collects,
     shares: row.metric.shares,
     followersDelta: row.metric.followersDelta,
     note: row.metric.note,
+    source: row.metric.source as MetricSource,
   }));
 }
 
@@ -312,6 +429,7 @@ export interface TodayOperations {
   views: number;
   likes: number;
   comments: number;
+  collects: number;
   shares: number;
   followersDelta: number;
   pendingLeads: number;
@@ -328,6 +446,7 @@ export function todayOperations(
       views: sql<number>`coalesce(sum(${mediaMetrics.views}), 0)`,
       likes: sql<number>`coalesce(sum(${mediaMetrics.likes}), 0)`,
       comments: sql<number>`coalesce(sum(${mediaMetrics.comments}), 0)`,
+      collects: sql<number>`coalesce(sum(${mediaMetrics.collects}), 0)`,
       shares: sql<number>`coalesce(sum(${mediaMetrics.shares}), 0)`,
       followersDelta: sql<number>`coalesce(sum(${mediaMetrics.followersDelta}), 0)`,
     })
@@ -370,6 +489,7 @@ export function todayOperations(
     views: Number(metric?.views ?? 0),
     likes: Number(metric?.likes ?? 0),
     comments: Number(metric?.comments ?? 0),
+    collects: Number(metric?.collects ?? 0),
     shares: Number(metric?.shares ?? 0),
     followersDelta: Number(metric?.followersDelta ?? 0),
     pendingLeads: Number(leads?.n ?? 0),

@@ -13,7 +13,8 @@
 - 内容自动排期（默认开启，ADR-081）：新一期生成后，把 `publishAt` 为空且状态为 `draft` / `ready` 的期排到下一个可用本地发布日的指定时间（默认 20:00）。当天时间已过排次日；每天最多排 1 期，已有 `publishAt` 不覆盖，已有排期的本地日期会占位、积压按天顺延。排期后文案从 `draft` 转 `queued`、期转 `scheduled`，之后仍走既有到期发布；关闭开关时行为回到「人工设发布时间」。
 - 一期可带多张轮播图（小红书最多 18 张，抖音图文最多 12 张、至少 1 张），按顺序保存和发布；合集 / 系列单独登记，文案可挂到某个合集。公众号已接入同一套合集：新文案默认继承本期其它平台的同名合集，没有同名且该平台只有一个合集时直接用它，多个合集又不撞名时留给人选；已发布登记会把合集名写进审计。
 - 排期与发布：`manual` 只准备，`auto` 交给本机桥接，按平台每日上限限流。小红书和抖音图文到点交给桥接，缺封面或正文图时停在 `manual`；公众号缺官方凭据时，桥接会把内容填进已登录的编辑器，停在发表前，仍算 `manual`。发布前若公众号文案还没有合集、而该平台只有一个合集，会先补写回文案再下发工单。
-- 手动登记作品数据：选已发布作品与日期（默认今天，不能填未来），填阅读 / 播放、点赞、评论、分享、涨粉和备注；同一条作品同一天再记会覆盖当天值。
+- 手动登记作品数据：选已发布作品与日期（默认今天，不能填未来），填阅读 / 播放、点赞、收藏、评论、分享、涨粉和备注；同一条作品同一天再记会覆盖当天值。人工登记来源记 `manual`。
+- 作品数据自动采集（默认开启，ADR-084）：运营循环每天固定窗口（默认本地 `05:20` 后）只读自己已发布、有公开链接的小红书作品公开页，每次最多 5 个，每个作品每天最多一次；读点赞 / 收藏 / 评论数，浏览能读就读、读不到不猜。写进同一张 `media_metrics`，来源记 `auto`；当天已有人工登记时不覆盖。失败 / 跳过写运行记录与 `status.json`，页面可见。
 - 查看近 7 天记录与合计；已发布作品今天还没登记时，`/admin/media` 顶部与工作台「今日运营」卡会提示还差几条，并跳到登记区。
 - 收评论 / 私信线索，只留题目文字；转成需求主题后走 demand 的审核。
 - 线索自动转待审核需求（默认关闭，ADR-080）：粘贴导入、评论采集或单条新增写入线索后，按同一规则同步判断；有效字符 ≥ 8、非纯表情 / 链接的新线索生成 1 条 `pending` 需求，来源记 `lead` 并回指 lead id。7 天内同指纹去重、每天最多 3 条，重复与超限写 `media_lead_demand_runs` 的 `skipped`。只做 pending，不送自动审核、不自动 approved。
@@ -86,6 +87,18 @@
 - 登录：首次需要在本机 ego lite 的 `media-publish` Space 扫码一次（`npm run media:login` 会同时打开小红书、公众号和抖音创作中心）。登录态只留在这个 Space，平台数据库不存账号密码或 Cookie。
 - 边界：只发布本系统生成的文案与图片；不批量、不多账号、不改平台资料；每轮沿用桥接既有节奏，一个工单一次；不做视频、不采集抖音数据。
 
+## 作品数据自动采集（ADR-084）
+
+- 范围：只取本人 `media_copies` 里 `platform=xiaohongshu`、状态 `published`、有 `external_url` 的作品；不读他人作品、不读创作后台、不读私信。本轮只做小红书，公众号 / 抖音后续单独立项。
+- 开关：`media_settings.metrics_auto_enabled`（页面 `metricsAutoEnabled`，默认开启，主人 2026-12-07 已批）。`/admin/media` 的「运营规则」可关；关闭后不调用桥接、不写业务表，人工登记照常。
+- 调度：沿用每日判定，运营循环在本地时间过了 `05:20`（`METRICS_COLLECT_HOUR` 可改小时）且当天没跑过时跑一轮；每轮最多 5 个作品，按「最久没读」排序，因此积压作品按天轮转。每个作品每天最多尝试一次，成功 / 跳过 / 失败都写 `media_metric_collect_runs`。
+- 候选排除：当天已有任何数据（人工或自动）的作品、当天已经试过的作品。自动采集不会覆盖人工值；人工在同一天后登记会覆盖自动值并把来源改回 `manual`。
+- 桥接：`POST /metrics/collect` 只接受 1–5 条小红书公开笔记链接，用同一个 `media-publish` Space 从自己的主页点开笔记（直接打开链接缺 `xsec_token` 会 404），只滚动与读取，不点赞、不收藏、不评论、不关注。
+- 字段映射：点赞 → `likes`；收藏 → `collects`（迁移 `0032` 新增）；评论 → `comments`。浏览优先读 `.view-count` 或正文「N 浏览」，读不到桥接返回 `null`，平台写 `views=0` 并在 `note` 写「浏览未公开」，不填猜测值；分享与涨粉公开页不提供，记 0。
+- 失败与降级：点赞 / 收藏 / 评论任一读不到，整条记 `failed`，不把 0 当真实值；登录态缺失、桥接没起、页面打不开、页面改版都记 `skipped` / `failed` 并写原因，不报 500、不伪造成功。
+- 可见性：`status.json` 的 `metricsCollect` 记录本轮状态、尝试 / 成功 / 跳过 / 失败与原因；`/admin/media` 的「作品数据自动采集」区列出最近 12 条尝试，作品数据表增加「收藏」与「来源」列。
+- 幂等：仍以 `(copy_id, collected_at)` 为唯一键，同一天同一作品只保留一行；自动与人工共用 `media_metrics` 与同一写入路径。
+
 ## 边界
 
 - 平台不存账号密码、不存 Cookie、不存会话令牌。
@@ -95,7 +108,7 @@
 - 抖音图文（ADR-082）用同一个 `media-publish` Space：打开创作中心「发布图文」，上传本系统生成的 3:4 封面与正文图，填短标题、口语正文和 3–5 个话题，再点发布。登录态失效、找不到图片入口 / 标题 / 正文编辑框、找不到可点的发布按钮，都返回 `manual` 并说明原因，不点发布、不写假 URL；ego lite 没返回结果也按「等你点发布」降级，不伪造成功。只做图文，不做视频、不多账号、不批量；一个工单一次。
 - 视频号在注册表里标 `planned`，本轮不发布。抖音的「视频」形态也不做。
 - 阅读与互动只进 `media_metrics`，不写收入看板。
-- 作品数据只来自人工登记；不用桥接抓页面统计阅读 / 点赞。只读评论是单独的窄例外，见下一条。
+- 作品数据来自人工登记与只读自动采集（ADR-084）：自动采集只读自己已发布的小红书作品公开页，每次最多 5 个、每个作品每天一次，默认开启、可一键关；不采集他人作品、不绕过验证码、不写假数据。只读评论是另一条窄例外，见下一条。
 - 只读评论是「采集侧不绑个人账号」的窄例外（ADR-074）：默认关闭；只读自己已发布作品；不回复、不点赞、不关注、不发私信；只接受小红书笔记链接；每次 5 条作品 / 50 条评论，作品间至少 2.5 秒，失败退避 30 分钟；桥接或登录不可用、笔记打不开都记 `skipped`，不报 500，也不把 0 条当成读取成功。
 - 线索自动转需求默认关闭（ADR-080）：只在新线索写入时同步判断，不新增长轮询；只创建 `pending`，不自动审核通过、不自动装配或发布；不存评论者身份。关闭时线索仍只在箱里等人工转。
 - 线索不保存评论者名字、账号、头像；不直接进知识库。只读采集的一轮记录也只存计数与原因，不存评论原文或桥接原始响应。
@@ -103,10 +116,10 @@
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql` 与 `drizzle/0030_auto_schedule.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql` 与 `drizzle/0032_metrics_auto.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082、ADR-084。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。

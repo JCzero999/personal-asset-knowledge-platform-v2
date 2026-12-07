@@ -1,3 +1,15 @@
+## 2026-12-07（作品数据自动采集 v1：只读自己已发布的小红书作品公开页）
+
+- 新增 ADR-084：主人要求作品数据不再人工登记，用 ego lite 定时读取自己已发布作品的公开页，写进现有 `media_metrics`，人工补录保留为兜底；先只做小红书。只读自己作品、不采集他人、不绕过验证码、不写假数据。
+- 新增迁移 `0032_metrics_auto.sql`：`media_metrics` 增加 `collects`（收藏数）与 `source`（`manual` / `auto`）；`media_settings` 增加 `metrics_auto_enabled`（默认 `1`）；新表 `media_metric_collect_runs` 记录每个作品每天的采集尝试（成功 / 跳过 / 失败与原因）。
+- 新增 `src/modules/media/logic/metrics-auto.ts`：候选只取本人已发布、有公开链接的小红书作品；每次最多 5 个，按最久没读排序，每个作品每天最多试一次；当天已有数据（人工或自动）不覆盖；同表同字段写入，唯一键仍是作品 + 日期。开关关闭、桥接 / 登录不可用、页面改版都不写假数据。
+- 指标映射：点赞 → `likes`，收藏 → `collects`，评论 → `comments`；浏览能读就读，读不到桥接返回 `null`、库内记 0 并在 `note` 写「浏览未公开」；分享 / 涨粉公开页不提供，记 0。
+- 桥接 `scripts/media-bridge.mts` 新增 `POST /metrics/collect`：只接受 1–5 条小红书公开笔记链接，复用 `media-publish` Space 从自己的主页点开笔记，只滚动与读取点赞 / 收藏 / 评论数；不点赞、不收藏、不评论、不关注。`--check` / `/health` 增加 `metricsReadOnly` / `metricsMaxWorks`。
+- 调度与开关：运营循环每天固定窗口（默认 `05:20` 后，`METRICS_COLLECT_HOUR` 可改）跑一轮，`status.json` 增加 `metricsAutoEnabled` 与 `metricsCollect`；`/admin/media` 的「运营规则」可开关，页面列出最近采集记录。
+- 页面：作品数据表增加「收藏」与「来源」列，手动登记表单增加收藏字段；自动采集失败 / 跳过可在「作品数据自动采集」区看到原因。
+- 新增 `tests/modules/media-metrics-auto.test.ts` 11 条与 `tests/server/metrics-migration.test.ts`；`tests/server/import-migration.test.ts` 迁移数更新为 33。
+- 文档：`docs/modules/media.md`、`docs/06_API.md` 7.13、`HANDOFF_PROMPT.md`、`plan.md`、`docs/22_TODO.md` P0-3；证据见 `docs/reviews/2026-12-07-metrics-auto.md`。真实抓取未在本轮执行，需要主人保持小红书登录态后跑一轮验证。
+
 ## 2026-12-07（选题雷达 v1：只读公开列表 / 热点页，候选进待审核需求）
 
 - 新增 ADR-083：允许 ego lite 只读抓公开页面做选题雷达；只存标题、公开链接、列表信号与 ≤120 字摘要，不搬正文、不下图、不存作者账号；限速为每源每轮 1 次列表页、同源间隔 ≥30 秒、每源每天 ≤3 轮；登录缺失或页面异常一律 `skipped` 并记原因；总开关可一键关。

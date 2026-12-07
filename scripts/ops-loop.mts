@@ -25,6 +25,7 @@ import {
   readMediaSettings,
   resolveOwnerActor,
   runDailyDemandAssembly,
+  runAutoMetricCollectTick,
   runMediaTick,
   runPendingPublishReminder,
   safeRunOpsHealthCheck,
@@ -308,6 +309,41 @@ async function tickOnce(): Promise<void> {
       console.log(stamp(), "评论读取失败：", error);
     }
 
+    // 作品数据自动采集（ADR-084）：每天固定窗口跑一轮，最多 5 个作品；
+    // 每个作品每天最多一次，已有人工登记的不覆盖。
+    let metricsCollect: unknown = null;
+    try {
+      const result = await runAutoMetricCollectTick(handle.db, ownerActor);
+      if (result) {
+        metricsCollect = {
+          status: result.status,
+          attempted: result.attempted,
+          collected: result.collected,
+          skipped: result.skipped,
+          failed: result.failed,
+          reason: result.reason,
+          works: result.works.slice(0, 10),
+        };
+        if (result.collected > 0) {
+          console.log(stamp(), "作品数据自动采集：", result.collected, "条");
+        } else if (result.status === "skipped" && result.reason) {
+          console.log(stamp(), "作品数据自动采集跳过：", result.reason);
+        }
+      }
+    } catch (error) {
+      // 自动采集失败不能拖垮主 tick；人工登记与其它运营动作照常。
+      console.log(stamp(), "作品数据自动采集失败：", error);
+      metricsCollect = {
+        status: "failed",
+        attempted: 0,
+        collected: 0,
+        skipped: 0,
+        failed: 0,
+        reason: String(error).slice(0, 200),
+        works: [],
+      };
+    }
+
     // 公众号永远停在「发表」前由人点；每份文案每个本地日最多弹一次汇总。
     let pendingPublish: unknown = null;
     try {
@@ -385,6 +421,7 @@ async function tickOnce(): Promise<void> {
       demandDailyAssembly: settings.demandDailyAssembly,
       autoScheduleEnabled: settings.autoScheduleEnabled,
       autoScheduleTime: settings.autoScheduleTime,
+      metricsAutoEnabled: settings.metricsAutoEnabled,
       lastTickAt: stamp(),
       last_sync: synced,
       demand,
@@ -392,6 +429,7 @@ async function tickOnce(): Promise<void> {
       media,
       assembly,
       comments,
+      metricsCollect,
       pendingPublish,
       bridge,
       checks: health.ok ? health.result.checks : [],

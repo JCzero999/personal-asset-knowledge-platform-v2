@@ -50,6 +50,9 @@ export function MediaSettingsForm({
     settings.autoScheduleEnabled,
   );
   const [autoScheduleTime, setAutoScheduleTime] = useState(settings.autoScheduleTime);
+  const [metricsAutoEnabled, setMetricsAutoEnabled] = useState(
+    settings.metricsAutoEnabled,
+  );
   const [autoEnabled, setAutoEnabled] = useState(autoReview.enabled);
   const [channels, setChannels] = useState<string[]>(autoReview.channels);
   const [keywordText, setKeywordText] = useState(autoReview.keywords.join("，"));
@@ -83,6 +86,7 @@ export function MediaSettingsForm({
           leadAutoDemand,
           autoScheduleEnabled,
           autoScheduleTime,
+          metricsAutoEnabled,
         }),
       });
       if (!mediaCall.ok) {
@@ -137,6 +141,8 @@ export function MediaSettingsForm({
             排到下一个可用发布日的 20:00，每天最多 1 期，可改时间或关闭。自动装配
             默认关闭，打开后每天最多把 1 条已通过需求生成知识包并起一期，不自动发布、
             不打分。线索自动转需求也默认关闭，只生成待审核需求，不会自动通过。
+            作品数据自动采集默认开启：每天固定窗口只读自己已发布的小红书作品公开页，
+            每次最多 5 个，每个作品每天一次；当天已人工登记的不覆盖。
           </p>
         </div>
       </div>
@@ -216,6 +222,17 @@ export function MediaSettingsForm({
           >
             <option value="on">开启，新一期自动排到下一个发布日</option>
             <option value="off">关闭，仍要人工设发布时间</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">作品数据自动采集</span>
+          <select
+            className="text-input"
+            value={metricsAutoEnabled ? "on" : "off"}
+            onChange={(event) => setMetricsAutoEnabled(event.target.value === "on")}
+          >
+            <option value="on">开启，每天只读自己小红书作品的公开数据</option>
+            <option value="off">关闭，只用手动登记</option>
           </select>
         </label>
         <label className="field">
@@ -740,6 +757,7 @@ export function MediaMetricForm({
   const [collectedAt, setCollectedAt] = useState(defaultDate);
   const [views, setViews] = useState("0");
   const [likes, setLikes] = useState("0");
+  const [collects, setCollects] = useState("0");
   const [comments, setComments] = useState("0");
   const [shares, setShares] = useState("0");
   const [followersDelta, setFollowersDelta] = useState("0");
@@ -769,6 +787,7 @@ export function MediaMetricForm({
         collectedAt,
         views: Number(views || 0),
         likes: Number(likes || 0),
+        collects: Number(collects || 0),
         comments: Number(comments || 0),
         shares: Number(shares || 0),
         followersDelta: Number(followersDelta || 0),
@@ -795,7 +814,10 @@ export function MediaMetricForm({
       <div className="panel-heading">
         <div>
           <h2>登记作品数据</h2>
-          <p>手动填平台页面上看到的数字，平台本身不抓页面。日期默认今天，同一天重复登记会覆盖。</p>
+          <p>
+            手动填平台页面上看到的数字；小红书已发布作品的公开数据也会每天自动采一次，
+            同一天再记会覆盖当天值（人工优先）。
+          </p>
         </div>
       </div>
       <div className="llm-fields">
@@ -843,6 +865,17 @@ export function MediaMetricForm({
             step={1}
             value={likes}
             onChange={(event) => setLikes(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">收藏</span>
+          <input
+            className="text-input"
+            type="number"
+            min={0}
+            step={1}
+            value={collects}
+            onChange={(event) => setCollects(event.target.value)}
           />
         </label>
         <label className="field">

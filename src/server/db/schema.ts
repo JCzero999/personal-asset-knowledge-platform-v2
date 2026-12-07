@@ -1068,6 +1068,8 @@ export const mediaSettings = sqliteTable(
     autoScheduleEnabled: integer("auto_schedule_enabled").notNull().default(1),
     /** 每天自动排期的本地时间，`HH:mm`；默认 20:00（ADR-081）。 */
     autoScheduleTime: text("auto_schedule_time").notNull().default("20:00"),
+    /** 1 = 运营循环每天只读采集自己已发布作品的公开数据；默认开启（ADR-084）。 */
+    metricsAutoEnabled: integer("metrics_auto_enabled").notNull().default(1),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
@@ -1089,6 +1091,10 @@ export const mediaSettings = sqliteTable(
         and substr(auto_schedule_time, 3, 1) = ':'
         and cast(substr(auto_schedule_time, 1, 2) as integer) between 0 and 23
         and cast(substr(auto_schedule_time, 4, 2) as integer) between 0 and 59`,
+    ),
+    check(
+      "media_settings_metrics_auto_enabled_check",
+      sql`metrics_auto_enabled in (0, 1)`,
     ),
   ],
 );
@@ -1228,8 +1234,9 @@ export type MediaCollectionRow = typeof mediaCollections.$inferSelect;
 export type NewMediaCollectionRow = typeof mediaCollections.$inferInsert;
 
 /**
- * 每期每平台每天一条数据快照（ADR-068）。
- * 平台数据由本机桥接导入或人工登记；平台本身不抓页面。
+ * 每期每平台每天一条数据快照（ADR-068 / ADR-084）。
+ * 平台数据来自本机桥接只读采集自己作品的公开页（ADR-084）或人工登记。
+ * 平台本身不抓页面，也不采集他人作品。
  */
 export const mediaMetrics = sqliteTable(
   "media_metrics",
@@ -1242,24 +1249,88 @@ export const mediaMetrics = sqliteTable(
     views: integer("views").notNull().default(0),
     likes: integer("likes").notNull().default(0),
     comments: integer("comments").notNull().default(0),
+    /** 小红书「收藏」数；其他平台或人工没填时为 0。 */
+    collects: integer("collects").notNull().default(0),
     shares: integer("shares").notNull().default(0),
     followersDelta: integer("followers_delta").notNull().default(0),
     note: text("note"),
+    /** manual = 人工登记；auto = 本机桥接只读采集（ADR-084）。 */
+    source: text("source").notNull().default("manual"),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
     check("media_metrics_date_check", sql`length(collected_at) = 10`),
     check(
       "media_metrics_values_check",
-      sql`views >= 0 AND likes >= 0 AND comments >= 0 AND shares >= 0`,
+      sql`views >= 0 AND likes >= 0 AND comments >= 0 AND collects >= 0 AND shares >= 0`,
     ),
     check("media_metrics_note_check", sql`note IS NULL OR length(note) <= 200`),
+    check("media_metrics_source_check", sql`source in ('manual', 'auto')`),
     uniqueIndex("media_metrics_copy_date_uq").on(table.copyId, table.collectedAt),
   ],
 );
 
 export type MediaMetricRow = typeof mediaMetrics.$inferSelect;
 export type NewMediaMetricRow = typeof mediaMetrics.$inferInsert;
+
+/**
+ * 作品数据自动采集的尝试记录（ADR-084）。
+ *
+ * 每条记录对应「今天已经试过一次某个作品」，成功 / 跳过 / 失败都写，
+ * 用来保证每个作品每天最多读一次；只存计数与原因，不存 Cookie、页面内容
+ * 或他人公开信息。采集失败不写 media_metrics，不伪造数字。
+ */
+export const mediaMetricCollectRuns = sqliteTable(
+  "media_metric_collect_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    copyId: text("copy_id")
+      .notNull()
+      .references(() => mediaCopies.id),
+    platform: text("platform").notNull(),
+    status: text("status").notNull(),
+    views: integer("views"),
+    likes: integer("likes"),
+    comments: integer("comments"),
+    collects: integer("collects"),
+    shares: integer("shares"),
+    reason: text("reason"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check("media_metric_collect_runs_platform_check", sql`platform in ('xiaohongshu')`),
+    check(
+      "media_metric_collect_runs_status_check",
+      sql`status in ('ok', 'skipped', 'failed')`,
+    ),
+    check(
+      "media_metric_collect_runs_values_check",
+      sql`(views IS NULL OR views >= 0)
+        AND (likes IS NULL OR likes >= 0)
+        AND (comments IS NULL OR comments >= 0)
+        AND (collects IS NULL OR collects >= 0)
+        AND (shares IS NULL OR shares >= 0)`,
+    ),
+    check(
+      "media_metric_collect_runs_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    index("media_metric_collect_runs_owner_started_idx").on(
+      table.ownerSub,
+      table.startedAt,
+    ),
+    index("media_metric_collect_runs_owner_copy_idx").on(
+      table.ownerSub,
+      table.copyId,
+      table.startedAt,
+    ),
+  ],
+);
+
+export type MediaMetricCollectRunRow = typeof mediaMetricCollectRuns.$inferSelect;
+export type NewMediaMetricCollectRunRow = typeof mediaMetricCollectRuns.$inferInsert;
 
 /**
  * 匿名线索（ADR-068）：自媒体评论/私信里出现的问题。

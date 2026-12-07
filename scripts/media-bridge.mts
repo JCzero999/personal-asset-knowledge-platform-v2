@@ -8,6 +8,8 @@
  * - 视频号：视频后置，先返回未接入；
  * - 只读评论：用同一个 Space 打开使用者自己已发布的小红书作品，读取可见评论文字。
  *   不回复、不点赞、不关注、不发私信，只滚动和读取。
+ * - 只读作品数据（ADR-084）：用同一个 Space 打开自己已发布的小红书笔记公开页，
+ *   读取点赞 / 收藏 / 评论数；不点赞、不收藏、不评论，读不到就返回 null / skipped。
  *
  * 边界：
  * - 不存平台密码，不使用 Cookie 文件；登录态留在 ego lite 自己的 Space/配置里；
@@ -91,6 +93,31 @@ interface CommentCollectResult {
   comments?: { text: string; work?: string | null }[];
   worksScanned?: number;
   message?: string;
+}
+
+/** 只读作品数据采集工单（ADR-084）：只带自己已发布作品的公开链接。 */
+interface MetricCollectJob {
+  platform: "xiaohongshu";
+  works: { id: string; url: string }[];
+  minGapMs: number;
+}
+
+interface MetricCollectItem {
+  id: string;
+  status: "ok" | "skipped" | "failed";
+  views?: number | null;
+  likes?: number | null;
+  comments?: number | null;
+  collects?: number | null;
+  shares?: number | null;
+  reason?: string | null;
+}
+
+interface MetricCollectResult {
+  ok: boolean;
+  skipped?: boolean;
+  message?: string;
+  results?: MetricCollectItem[];
 }
 
 /** 选题雷达的只读采集工单：一个来源一次，只带平台名，不接任意 URL。 */
@@ -1391,6 +1418,244 @@ async function collectXiaohongshuComments(job: CommentCollectJob): Promise<Comme
   };
 }
 
+/* ---------------- 只读作品数据采集（ADR-084） ---------------- */
+
+/**
+ * 只读自己已发布的小红书笔记公开页，读点赞 / 收藏 / 评论数。
+ * 浏览能读到就读，读不到返回 null，不猜；分享与涨粉不在公开页读。
+ * 不点赞、不收藏、不评论、不关注，只滚动与读取。
+ */
+const METRICS_SCRIPT = (works: { id: string; url: string }[], minGapMs: number) => `
+const works = ${JSON.stringify(works)};
+const minGapMs = ${minGapMs};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+  const spaces = await listTaskSpaces();
+  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
+  if (!entry) {
+    task = await taskSpace(${JSON.stringify(SPACE)});
+  } else if (entry.ownership === "agent") {
+    task = await taskSpace(entry.id);
+  } else if (entry.ownership === "agentDelegatedToUser") {
+    task = await takeOverTaskSpace(entry.id);
+  } else {
+    emit({ ok: false, skipped: true, message: "发布空间在你手里，先处理完再读作品数据。" });
+    process.exit(0);
+  }
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  const results = [];
+  let profileUrl = null;
+  let loginRequired = false;
+
+  const loginVisible = async () => {
+    const current = await page.url();
+    if (/\\/login|passport|website-login/i.test(current)) return true;
+    return page.evaluate(() =>
+      Boolean(document.querySelector(
+        '.login-modal, [class*="login-modal"], [class*="login-container"], [class*="loginDialog"]',
+      )),
+    );
+  };
+
+  const findOwnProfile = async () =>
+    page.evaluate(() => {
+      const me = [...document.querySelectorAll("a")].find(
+        (a) => (a.textContent || "").trim() === "我" && a.href.includes("/user/profile/"),
+      );
+      return me ? me.href : null;
+    });
+
+  for (let i = 0; i < works.length; i += 1) {
+    const work = works[i];
+    const noteId = (work.url.match(/\\/(?:explore|discovery\\/item)\\/([A-Za-z0-9]+)/) || [])[1];
+    if (loginRequired) {
+      results.push({ id: work.id, status: "skipped", reason: "小红书登录态失效了" });
+      continue;
+    }
+    try {
+      // 直接打开笔记链接缺 xsec_token 会 404，先从自己的主页点进去。
+      if (!profileUrl) {
+        await page.goto("https://www.xiaohongshu.com/explore", { timeout: 60000 }).catch(() => {});
+        await page.waitForLoadState("load").catch(() => {});
+        if (await loginVisible()) {
+          loginRequired = true;
+          results.push({ id: work.id, status: "skipped", reason: "小红书登录态失效了，先运行 npm run media:login 扫码" });
+          continue;
+        }
+        profileUrl = await findOwnProfile();
+        if (!profileUrl) {
+          loginRequired = true;
+          results.push({ id: work.id, status: "skipped", reason: "找不到自己的主页，可能登录态失效了" });
+          continue;
+        }
+      }
+      if (!noteId) {
+        results.push({ id: work.id, status: "skipped", reason: "作品链接里没有笔记 ID" });
+        continue;
+      }
+      await page.goto(profileUrl, { timeout: 60000 });
+      await page.waitForLoadState("load").catch(() => {});
+      await page.waitForTimeout(1200);
+      if (await loginVisible()) {
+        loginRequired = true;
+        results.push({ id: work.id, status: "skipped", reason: "小红书登录态失效了" });
+        continue;
+      }
+      let box = null;
+      for (let round = 0; round < 5 && !box; round += 1) {
+        box = await page.evaluate((id) => {
+          const anchor = [...document.querySelectorAll("a[href*='" + id + "']")].find((a) =>
+            /\\/(explore|discovery\\/item)\\//.test(a.getAttribute("href") || ""),
+          );
+          const item = anchor ? anchor.closest("section.note-item, .note-item") || anchor : null;
+          if (!item) return null;
+          item.scrollIntoView({ block: "center" });
+          const rect = item.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) return null;
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }, noteId);
+        if (!box) {
+          await page.evaluate(() => window.scrollBy(0, Math.max(600, window.innerHeight)));
+          await page.waitForTimeout(900);
+        }
+      }
+      if (!box) {
+        results.push({ id: work.id, status: "skipped", reason: "自己的主页上找不到这条作品（可能改版或已删除）" });
+        continue;
+      }
+      // 只打开阅读，不点赞、不收藏、不评论、不关注。
+      await page.mouse.click(box.x, box.y, { label: "打开自己的笔记" });
+      await page.waitForTimeout(3000);
+      const current = await page.url();
+      const blocked = await page.evaluate(() =>
+        /当前笔记暂时无法浏览|你访问的页面不见了|笔记不存在/.test(document.body.innerText || ""),
+      );
+      if (blocked || /\\/404/.test(current)) {
+        results.push({ id: work.id, status: "skipped", reason: "笔记打不开（可能已删除或需要验证）" });
+        continue;
+      }
+      if (await loginVisible()) {
+        loginRequired = true;
+        results.push({ id: work.id, status: "skipped", reason: "小红书登录态失效了" });
+        continue;
+      }
+      await page.waitForTimeout(1200);
+      const counts = await page.evaluate(() => {
+        const read = (selectors) => {
+          for (const selector of selectors) {
+            let el = null;
+            try {
+              el = document.querySelector(selector);
+            } catch {
+              el = null;
+            }
+            if (el) return (el.innerText || el.textContent || "").trim();
+          }
+          return null;
+        };
+        const parse = (text) => {
+          if (text === null) return null;
+          const cleaned = String(text).replace(/\\s+/g, "").replace(/,/g, "");
+          if (!cleaned) return 0;
+          if (/^(赞|点赞|收藏|评论|分享)$/.test(cleaned)) return 0;
+          const match = cleaned.match(/([\\d.]+)\\s*([万亿wW])?/);
+          if (!match) return null;
+          let value = Number(match[1]);
+          if (!Number.isFinite(value)) return null;
+          if (match[2] === "万" || match[2] === "w" || match[2] === "W") value *= 10000;
+          if (match[2] === "亿") value *= 100000000;
+          return Math.max(0, Math.round(value));
+        };
+
+        const likes = parse(read([
+          ".engage-bar .like-wrapper .count",
+          ".interact-container .like-wrapper .count",
+          ".like-wrapper .count",
+          '[class*="like-wrapper"] .count',
+          ".like-detail .count",
+        ]));
+        const collects = parse(read([
+          ".engage-bar .collect-wrapper .count",
+          ".interact-container .collect-wrapper .count",
+          ".collect-wrapper .count",
+          '[class*="collect-wrapper"] .count',
+        ]));
+        const comments = parse(read([
+          ".engage-bar .chat-wrapper .count",
+          ".interact-container .chat-wrapper .count",
+          ".chat-wrapper .count",
+          ".comment-wrapper .count",
+          '[class*="chat-wrapper"] .count',
+        ]));
+
+        let views = parse(read([".view-count", '[class*="view-count"]']));
+        if (views === null) {
+          const text = document.body.innerText || "";
+          const match = text.match(/([\\d.]+)\\s*([万亿])?\\s*(?:次)?浏览/);
+          if (match) {
+            let value = Number(match[1]);
+            if (match[2] === "万") value *= 10000;
+            if (match[2] === "亿") value *= 100000000;
+            views = Number.isFinite(value) ? Math.max(0, Math.round(value)) : null;
+          }
+        }
+        return { likes, collects, comments, views };
+      });
+
+      if (counts.likes === null && counts.collects === null && counts.comments === null) {
+        results.push({ id: work.id, status: "skipped", reason: "页面没有读到点赞 / 收藏 / 评论数（可能改版）" });
+      } else {
+        results.push({
+          id: work.id,
+          status: "ok",
+          likes: counts.likes,
+          collects: counts.collects,
+          comments: counts.comments,
+          views: counts.views,
+          shares: null,
+        });
+      }
+    } catch (error) {
+      results.push({
+        id: work.id,
+        status: "failed",
+        reason: "读取作品数据失败：" + String(error).slice(0, 160),
+      });
+    }
+    if (i < works.length - 1) await page.waitForTimeout(minGapMs);
+  }
+
+  await task.finish({ keep: "all" });
+  if (results.length === 0) {
+    emit({ ok: false, skipped: true, message: loginRequired ? "小红书登录态失效了" : "没有读到作品数据" });
+  } else {
+    emit({ ok: true, results });
+  }
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, message: "读取作品数据失败：" + String(error).slice(0, 240) });
+  process.exit(0);
+}
+`;
+
+async function collectXiaohongshuMetrics(job: MetricCollectJob): Promise<MetricCollectResult> {
+  const scriptPath = writeNamedScript(
+    `metrics-${Date.now()}`,
+    METRICS_SCRIPT(job.works, job.minGapMs),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<MetricCollectResult>(result.stdout, result.stderr);
+  if (parsed) return parsed;
+  return {
+    ok: false,
+    message:
+      `ego lite 没有返回作品数据结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
 /* ---------------- 选题雷达只读采集（ADR-083） ---------------- */
 
 /**
@@ -1569,6 +1834,8 @@ async function main(): Promise<void> {
           commentsReadOnly: true,
           commentsMaxWorks: 5,
           commentsMaxComments: 50,
+          metricsReadOnly: true,
+          metricsMaxWorks: 5,
           radarReadOnly: true,
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
@@ -1632,6 +1899,8 @@ await task.handOff();
           douyinMode: "image-text",
           commentsReadOnly: true,
           radarReadOnly: true,
+          metricsReadOnly: true,
+          metricsMaxWorks: 5,
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
             public: source.publiclyAccessible,
@@ -1710,6 +1979,55 @@ await task.handOff();
           minGapMs,
         });
         log("评论采集结果", result.ok, result.skipped ?? false, result.comments?.length ?? 0);
+        return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
+      }
+
+      if (req.method === "POST" && req.url === "/metrics/collect") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as Partial<MetricCollectJob>;
+        if (body.platform !== "xiaohongshu") {
+          return sendJson(res, 400, { ok: false, message: "作品数据采集目前只支持小红书" });
+        }
+        const incoming = Array.isArray(body.works) ? body.works : [];
+        if (incoming.length === 0 || incoming.length > 5) {
+          return sendJson(res, 400, { ok: false, message: "一次只能读 1 到 5 条作品" });
+        }
+        const works: { id: string; url: string }[] = [];
+        let invalid = 0;
+        for (const item of incoming) {
+          if (!item || typeof item.id !== "string") {
+            invalid += 1;
+            continue;
+          }
+          const url = readXhsNoteUrl(item.url);
+          if (!url) {
+            invalid += 1;
+            continue;
+          }
+          works.push({ id: item.id.slice(0, 80), url });
+        }
+        if (works.length === 0) {
+          return sendJson(res, 200, {
+            ok: false,
+            skipped: true,
+            message: "没有可读的小红书公开笔记链接",
+          });
+        }
+        const minGapMs = Number.isInteger(body.minGapMs)
+          ? Math.min(10_000, Math.max(1_000, Number(body.minGapMs)))
+          : 2500;
+        log("收到作品数据采集", works.length, "条作品", invalid > 0 ? `跳过 ${invalid} 条` : "");
+        const result = await collectXiaohongshuMetrics({
+          platform: "xiaohongshu",
+          works,
+          minGapMs,
+        });
+        log(
+          "作品数据采集结果",
+          result.ok,
+          result.skipped ?? false,
+          result.results?.filter((item) => item.status === "ok").length ?? 0,
+        );
         return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
       }
 

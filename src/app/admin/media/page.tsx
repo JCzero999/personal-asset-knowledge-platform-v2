@@ -28,6 +28,7 @@ import {
   latestCommentSync,
   listCollections,
   listEpisodeSources,
+  listMetricCollectRuns,
   listMetricsWindow,
   listPendingWechatCopies,
   mediaOverview,
@@ -73,22 +74,27 @@ export default async function MediaPage() {
   const commentSync = latestCommentSync(db, session.sub);
   const pendingPublish = listPendingWechatCopies(db, session.sub);
   const metricsWindow = listMetricsWindow(db, session.sub, { today, days: 7 });
+  const metricCollectRuns = listMetricCollectRuns(db, session.sub, 12);
   const metricTotals = metricsWindow.reduce(
     (total, row) => ({
       views: total.views + row.views,
       likes: total.likes + row.likes,
       comments: total.comments + row.comments,
+      collects: total.collects + row.collects,
       shares: total.shares + row.shares,
       followersDelta: total.followersDelta + row.followersDelta,
     }),
-    { views: 0, likes: 0, comments: 0, shares: 0, followersDelta: 0 },
+    { views: 0, likes: 0, comments: 0, collects: 0, shares: 0, followersDelta: 0 },
   );
   const targetPlatforms = overview.platforms
     .filter((platform) => platform.state === "active" && platform.contentKind === "image-text")
     .map((platform) => ({ id: platform.id, name: platform.name }));
 
   const interactions =
-    overview.today.likes + overview.today.comments + overview.today.shares;
+    overview.today.likes +
+    overview.today.comments +
+    overview.today.collects +
+    overview.today.shares;
 
   const stats = [
     {
@@ -422,8 +428,8 @@ export default async function MediaPage() {
               <h2>作品数据 · 近 7 天</h2>
               <p>
                 共 {metricsWindow.length} 条记录。阅读 {metricTotals.views}、点赞{" "}
-                {metricTotals.likes}、评论 {metricTotals.comments}、分享 {metricTotals.shares}、
-                涨粉 {metricTotals.followersDelta}。
+                {metricTotals.likes}、收藏 {metricTotals.collects}、评论 {metricTotals.comments}、
+                分享 {metricTotals.shares}、涨粉 {metricTotals.followersDelta}。
                 {reminder.pendingCount > 0
                   ? ` 今天还有 ${reminder.pendingCount} 条已发布作品没登记。`
                   : reminder.publishedCount > 0
@@ -436,7 +442,10 @@ export default async function MediaPage() {
             <div className="empty-state">
               <div className="empty-copy">
                 <strong>近 7 天还没有数据</strong>
-                <p>发布后在平台页面看数字，回到上面手动登记。平台不抓页面。</p>
+                <p>
+                  发布后可以自动采集小红书公开页数据，也可以手动登记其他平台或补录。
+                  自动采集默认开启，每天固定窗口跑一轮。
+                </p>
               </div>
             </div>
           ) : (
@@ -449,9 +458,11 @@ export default async function MediaPage() {
                     <th scope="col">平台</th>
                     <th scope="col">阅读</th>
                     <th scope="col">点赞</th>
+                    <th scope="col">收藏</th>
                     <th scope="col">评论</th>
                     <th scope="col">分享</th>
                     <th scope="col">涨粉</th>
+                    <th scope="col">来源</th>
                     <th scope="col">备注</th>
                   </tr>
                 </thead>
@@ -463,15 +474,49 @@ export default async function MediaPage() {
                       <td>{MEDIA_PLATFORM_LABEL[row.platform]}</td>
                       <td>{row.views}</td>
                       <td>{row.likes}</td>
+                      <td>{row.collects}</td>
                       <td>{row.comments}</td>
                       <td>{row.shares}</td>
                       <td>{row.followersDelta}</td>
+                      <td>{row.source === "auto" ? "自动" : "人工"}</td>
                       <td>{row.note ?? "—"}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+          )}
+        </section>
+        <section className="panel admin-table-panel" aria-label="作品数据自动采集记录">
+          <div className="panel-heading">
+            <div>
+              <h2>作品数据自动采集</h2>
+              <p>
+                每天固定窗口只读自己已发布的小红书作品公开页，每次最多 5 个，每个作品
+                每天最多读一次；当天已人工登记的不覆盖。失败和跳过也会留记录，不写假数据。
+              </p>
+            </div>
+          </div>
+          {metricCollectRuns.length === 0 ? (
+            <p className="form-hint">
+              还没有自动采集记录。开关在「运营规则」里，默认开启；桥接不可用或没有已发布
+              小红书作品时不会产生数据。
+            </p>
+          ) : (
+            <ul className="form-hint">
+              {metricCollectRuns.map((run) => (
+                <li key={run.id}>
+                  {formatLocalStamp(run.startedAt) ?? run.startedAt} · {run.title} ·{" "}
+                  {run.status === "ok"
+                    ? `已采：赞 ${run.likes ?? "—"} / 藏 ${run.collects ?? "—"} / 评 ${
+                        run.comments ?? "—"
+                      }`
+                    : run.status === "skipped"
+                      ? `跳过：${run.reason ?? "环境不可用"}`
+                      : `失败：${run.reason ?? "页面没读到"}`}
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       </div>

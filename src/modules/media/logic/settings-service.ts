@@ -33,6 +33,8 @@ export interface MediaSettingsView {
   autoScheduleEnabled: boolean;
   /** 自动排期的本地时间，`HH:mm`；默认 20:00（ADR-081）。 */
   autoScheduleTime: string;
+  /** 是否允许运营循环每天只读采集自己作品的公开数据；默认开启（ADR-084）。 */
+  metricsAutoEnabled: boolean;
   updatedAt: string | null;
 }
 
@@ -69,6 +71,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
       leadAutoDemand: false,
       autoScheduleEnabled: true,
       autoScheduleTime: DEFAULT_AUTO_SCHEDULE_TIME,
+      metricsAutoEnabled: true,
       updatedAt: null,
     };
   }
@@ -81,6 +84,7 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
     leadAutoDemand: row.leadAutoDemand === 1,
     autoScheduleEnabled: row.autoScheduleEnabled === 1,
     autoScheduleTime: row.autoScheduleTime,
+    metricsAutoEnabled: row.metricsAutoEnabled === 1,
     updatedAt: row.updatedAt,
   };
 }
@@ -119,6 +123,10 @@ export function saveMediaSettings(
     body.autoScheduleTime === undefined
       ? current.autoScheduleTime
       : readAutoScheduleTime(body.autoScheduleTime);
+  const metricsAutoEnabled =
+    body.metricsAutoEnabled === undefined
+      ? current.metricsAutoEnabled
+      : Boolean(body.metricsAutoEnabled);
 
   const nowIso = now.toISOString();
   db.transaction((tx) => {
@@ -134,6 +142,7 @@ export function saveMediaSettings(
         leadAutoDemand: leadAutoDemand ? 1 : 0,
         autoScheduleEnabled: autoScheduleEnabled ? 1 : 0,
         autoScheduleTime,
+        metricsAutoEnabled: metricsAutoEnabled ? 1 : 0,
         updatedAt: nowIso,
       })
       .onConflictDoUpdate({
@@ -146,6 +155,7 @@ export function saveMediaSettings(
           leadAutoDemand: leadAutoDemand ? 1 : 0,
           autoScheduleEnabled: autoScheduleEnabled ? 1 : 0,
           autoScheduleTime,
+          metricsAutoEnabled: metricsAutoEnabled ? 1 : 0,
           updatedAt: nowIso,
         },
       })
@@ -164,6 +174,7 @@ export function saveMediaSettings(
         leadAutoDemand,
         autoScheduleEnabled,
         autoScheduleTime,
+        metricsAutoEnabled,
       },
       createdAt: nowIso,
     });
