@@ -24,6 +24,10 @@ import {
   generateWechatArticle,
   type WechatArticleInput,
 } from "./wechat-article";
+import {
+  runEpisodeVisuals,
+  type EpisodeVisualGenerator,
+} from "./visuals";
 
 /**
  * 一期内容 → 各平台文案。
@@ -246,6 +250,11 @@ export interface PrepareDeps {
    * 不传时调用 `generateWechatArticle`，没配模型或失败会退回原稿。
    */
   wechatArticle?: (input: WechatArticleInput) => Promise<string>;
+  /**
+   * 自动配图。不传时按生产路径生成（测试运行器内自动 skipped）；
+   * 传 false 关闭；单测可注入假生成器。
+   */
+  visuals?: EpisodeVisualGenerator | false;
 }
 
 export interface PrepareOptions {
@@ -437,6 +446,10 @@ export async function prepareCopies(
       createdAt: nowIso,
     });
   });
+
+  // 文案落库后再生成配图：Chrome 截图可能要几秒，不占用写事务。
+  // 找不到 Chrome 只记 manual，不影响文案本身；页面刷新后仍能看到文案。
+  await runEpisodeVisuals(options.deps?.visuals, db, actor, episodeId, { now });
 
   return {
     episodeId,

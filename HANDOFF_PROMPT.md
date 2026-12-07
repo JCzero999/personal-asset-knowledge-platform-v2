@@ -51,6 +51,7 @@ npm run test           # vitest 全量
 npm run build          # next build
 npm run media:check    # 桥接配置自检
 npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 公众号登录页
+npm run media:visuals -- --episode <id>   # 重画一期封面与正文图；加 --force 忽略内容 hash，CHROME_PATH 可指定 Chrome
 ```
 
 本机跑单测用 `node node_modules/vitest/vitest.mjs run <file>`；这台机器上 `npx` 会跑到上级目录找包。
@@ -68,7 +69,8 @@ npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 
 - 运营循环 `scripts/ops-loop.mts` 每 10 分钟一轮：订单同步、需求采集、自媒体 tick、每日排名快照，并探一次桥接写心跳。tick 以 `OPS_OWNER_SUB` 对应的主人身份执行（启动时校验用户存在），有进程内重入锁；自动发布跳过 30 分钟内的 `publishing` 文案，超时重试；每日口径按本机本地日期。
 - `scripts/autostart.ps1` 开机拉起桥接与运营循环，`install-autostart.ps1` 创建的启动快捷方式带 `-App`，应用也一起起。
 - 心跳写在 `data/ops/status.json`（`bridge.up`、`tick_count`、`loop_started_at`，以及 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`），工作台「今日运营」卡与 `/admin/media` 顶部可见。
-- 当前测试：98 个文件 / 1215 条通过，5 条跳过；`npm run build`（安全提示后重试）、`typecheck`、`lint`（0 error）均通过。
+- 2026-12-07 每期自动封面与配图（自闭环第 3 项，ADR-077）：`prepareCopies` 与 `publishEpisode` 会用仓库内 `visual-templates.ts` / `visuals.ts` 生成 4 张图（小红书 3:4 封面、公众号 2.35:1 封面、流程图、数据卡或金句卡），落到 `data/ops/media-assets/episodes/<episodeId>/`；内容 hash 未变时跳过重复渲染。自动发布缺封面时停在 `manual` 并写原因，不调用桥接。Chrome 不可用只降级，不崩溃。
+- 当前测试：101 个文件 / 1242 条通过，5 条跳过；`npm run build`（安全提示后重试）、`typecheck`、`lint`（0 error）均通过。
 
 ## 4. 下一步做什么
 
@@ -116,6 +118,7 @@ npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 
 - `next build` 在 16.4.3 上可能因安全公告停下，重试同一命令即可；升级工作树在 `D:/projects/pakp-security-upgrade`（分支 `security-upgrade`，提交 `b62e48c`，未合并）。
 - 运营循环的 pid 文件是 `data/ops/loop.pid`；判活要用进程号，不要只看文件存在。
 - ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
+- 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。
 
 ## 9. 卡住时
 

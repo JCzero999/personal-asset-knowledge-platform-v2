@@ -1,3 +1,12 @@
+## 2026-12-07（每期自动封面与配图）
+
+- 新增 `src/modules/media/logic/visual-templates.ts`：深色底 + 橙色重点的 HTML 模板，固定产出小红书 3:4 封面 1080×1440、公众号封面 1080×460、流程图 1080×1620、数据卡 / 金句卡 1080×1080。流程图从「第 N 步」标题、列表或自然段抽步骤；数据卡按标点切短句取数字附近的文字，避免四个格子写同一句话。模板自检不含 Markdown 记号、方块字符，`<h2>` 不超过 2 个。
+- 新增 `src/modules/media/logic/visuals.ts`：本机 Chrome headless 截图、manifest 内容 hash 幂等、写回各平台文案、Chrome 缺失降级。产物落在 `data/ops/media-assets/episodes/<episodeId>/`，`data/` 不入库。公众号封面文件名带 hash 前缀，避免编辑器图片库命中旧图。
+- 接入点：`prepareCopies` 落库后生成；`publishEpisode` 发布前再确认。自动模式缺封面、小红书缺正文图、公众号正文残留图片占位或配图失败时，文案改记 `manual` 并写原因，不调用桥接。小红书 `images = [封面, 流程图, 数据/金句]`；公众号 `images = [流程图, 数据/金句]`、`coverPath` 用 2.35:1 封面，正文占位替换成真实本地路径。
+- 新增命令行 `scripts/build-episode-visuals.mts` 与 `npm run media:visuals -- --episode <id> [--force] [--chrome <path>]`；支持 `CHROME_PATH`。公众号平台登记的最多图片数从 1 改为 6（前两张正文图）。
+- 新增 `tests/modules/media-visuals.test.ts` 8 条：模板自检、去 Markdown / 方块、占位替换、Chrome 缺失降级、内容 hash 幂等、写回两个平台、自动发布缺图停 manual，以及本机 Chrome 真实渲染尺寸。`media-episode` 的公众号图片上限断言同步改为 6。
+- 真实一期 `01M95BNJCGDTFNE03SRH5XDD9G` 生成 4 张图：1080×1440 / 1080×460 / 1080×1620 / 1080×1080；第二次运行 `unchanged`、`rendered=0`。证据见 `docs/reviews/2026-12-07-self-loop-3.md`，决策见 ADR-077。
+
 ## 2026-12-07（运营循环身份与幂等）
 
 - `scripts/ops-loop.mts` 启动时用 `OPS_OWNER_SUB`（默认 `gdv8t04dw4ca`）校验 `users` 表；sub 不存在或停用就报错退出，不跑 tick。每轮 `runMediaTick` 显式传主人 actor，自动审核与到期发布不再回落到 `system:media-loop`。

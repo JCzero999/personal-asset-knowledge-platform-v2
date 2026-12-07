@@ -18,6 +18,11 @@ import { getCollectionOwned, listCollections } from "./collection-service";
 import { getEpisode } from "./episode-service";
 import { platformById } from "./platforms";
 import { publishedToday, readMediaSettings } from "./settings-service";
+import {
+  runEpisodeVisuals,
+  visualFileExists,
+  type EpisodeVisualGenerator,
+} from "./visuals";
 
 /**
  * 发布执行（ADR-068）。
@@ -187,6 +192,8 @@ export async function publishEpisode(
     bridge?: MediaBridge | null;
     mode?: MediaPublishMode;
     now?: Date;
+    /** 自动配图；不传走生产路径，false 关闭，单测可注入假生成器。 */
+    visuals?: EpisodeVisualGenerator | false;
   } = {},
 ): Promise<PublishOutcome> {
   const now = options.now ?? new Date();
@@ -203,15 +210,25 @@ export async function publishEpisode(
   const effectiveMode = options.mode ?? settings.publishMode;
   const bridge = options.bridge === undefined ? bridgeFromEnv() : options.bridge;
 
+  // 发布前补齐封面和正文图。命中缓存时只读 manifest，不重复截图。
+  // Chrome 缺失 / 失败会返回 manual 或 failed，下面把它降级成「等你点发布」。
+  const visual = await runEpisodeVisuals(options.visuals, db, actor, episodeId, { now });
+  copies = listCopies(db, episodeId);
+  const visualReason =
+    visual && (visual.status === "manual" || visual.status === "failed")
+      ? visual.reason
+      : null;
+
   if (effectiveMode === "manual" || !bridge) {
     const reason = effectiveMode === "manual" ? null : "没有配置本机桥接，已退回等你点发布";
+    const displayReason = visualReason ?? reason;
     db.transaction((tx) => {
       const database = tx as unknown as AppDatabase;
       for (const copy of copies) {
         if (copy.status === "published" || copy.status === "publishing") continue;
         setCopyStatus(database, copy.id, {
           status: "manual",
-          error: reason,
+          error: displayReason,
           updatedAt: nowIso,
         });
       }
@@ -221,7 +238,7 @@ export async function publishEpisode(
         action: "media.publish.manual",
         targetType: "media_episode",
         targetId: episodeId,
-        detail: { reason },
+        detail: { reason: displayReason },
         createdAt: nowIso,
       });
     });
@@ -234,7 +251,7 @@ export async function publishEpisode(
       failed: 0,
       skipped: 0,
       staleRetried: 0,
-      reason,
+      reason: displayReason,
       copies: listCopies(db, episodeId),
     };
   }
@@ -276,6 +293,36 @@ export async function publishEpisode(
       skipped += 1;
       reason = reason ?? `${platform.name}今天已到每日上限 ${settings.dailyLimit} 条`;
       continue;
+    }
+
+    // 自动发布必须有封面：图没生成出来就停在「等你点发布」，不把没图的内容交给桥接。
+    // `skipped` 只在测试运行器 / 显式关闭时出现，保持旧行为不拦。
+    if (
+      visual !== null &&
+      visual.status !== "skipped" &&
+      (copy.platform === "xiaohongshu" || copy.platform === "wechat_mp")
+    ) {
+      const missingVisual =
+        visual.status === "manual" || visual.status === "failed"
+          ? visual.reason ?? "自动配图没有产出封面"
+          : !copy.coverPath || !visualFileExists(copy.coverPath)
+            ? `缺封面图：${platform.name}没有可用的 coverPath`
+            : copy.platform === "xiaohongshu" && copy.images.length === 0
+              ? "缺正文图：小红书至少需要一张图"
+              : copy.platform === "wechat_mp" &&
+                  /\{\{(?:visual:)?(flow|data|quote)\}\}/.test(copy.body)
+                ? "正文还有未解析的图片占位"
+                : null;
+      if (missingVisual) {
+        setCopyStatus(db, copy.id, {
+          status: "manual",
+          error: missingVisual.slice(0, 300),
+          updatedAt: nowIso,
+        });
+        manual += 1;
+        reason = reason ?? missingVisual;
+        continue;
+      }
     }
 
     setCopyStatus(db, copy.id, {

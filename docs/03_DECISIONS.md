@@ -4237,3 +4237,34 @@ ADR-072 / ADR-073 之后，公众号正文已经是自然段和少量小标题�
 1. 已采纳决策不删除，只追加新 ADR 或更新状态。
 2. 若要推翻已有决策，必须新增 ADR，说明原因，并同步修改 00_SCOPE 与 01_ARCHITECTURE。
 3. 每次新增或变更 ADR 后，在 05_CHANGELOG.md 留下记录。
+---
+
+## ADR-077｜每期自动封面与正文图进仓库，自动发布先查封面
+
+- 状态：已采纳（2026-12-07）
+- 关联：ADR-068（自媒体运营）、ADR-075（公众号流程图与配图）、`docs/24_SELF_LOOP_AUDIT.md` 第 4 节第 3 项、`docs/modules/media.md`
+
+### 背景
+
+ADR-075 已经有「HTML → 本机 Chrome 截图 → PNG」的验证，但脚本放在 `data/ops/media-assets/build-wechat-visuals.mjs`，不在仓库、不参与测试，也不写回 `media_copies`。结果是小红书和公众号自动发布时仍然缺封面：小红书没有图直接失败，公众号只能停在 `manual`。审计把「每期自动封面 / 配图」列为 P0 第 3 项，并要求图片缺失时明确降级而不是崩溃。
+
+### 决策
+
+1. **生成管线进仓库。** 新增纯模板 `src/modules/media/logic/visual-templates.ts`、文件与 Chrome 层 `visuals.ts`，以及命令行 `scripts/build-episode-visuals.mts`（`npm run media:visuals`）。产物固定落在 `data/ops/media-assets/episodes/<episodeId>/`，`data/` 已在 `.gitignore`，不提交二进制。
+2. **每期至少封面 + 一张正文图。** 固定生成 4 张：小红书 3:4 封面 1080×1440、公众号 2.35:1 封面 1080×460、6 步流程图 1080×1620、以及按内容选的数字卡或金句卡 1080×1080。模板不用装饰性小方框、不出现 Markdown 记号、`<h2>` 不超过 2 个。
+3. **两个接入点。** `prepareCopies` 落库后生成并写回；`publishEpisode` 发布前再确认一次（命中 manifest 时只读、不截图）。运营循环的到期发布走 `publishEpisode`，因此 tick 也覆盖。
+4. **自动发布先查封面。** 自动模式下，小红书 / 公众号没有可用 `coverPath`、小红书没有正文图、公众号正文还残留 `{{flow}}` / `{{data}}` 占位，或自动配图返回 `manual` / `failed`，都不交给桥接：文案改记 `manual` 并写入可读原因。手动模式仍只准备，但会把配图失败原因记在 `error`。
+5. **幂等按内容 hash。** manifest 记录标题、主题、正文与模板版本算出的 hash。hash 不变且文件都在就返回 `unchanged`；内容变了才整组重画。公众号封面在编辑器「图片库」里按文件名查找，所以文件名带 hash 前缀（`cover-wechat-<hash8>.png`），避免内容更新后仍选中旧图。
+6. **写回各平台文案。** 小红书 `images = [封面, 流程图, 数据/金句]`；公众号 `images = [流程图, 数据/金句]`、`coverPath` 用 2.35:1 封面，正文占位替换成真实本地路径，不再留占位词。人工换成自己图片的文案保留原 `images` / `coverPath`，不硬覆盖。
+7. **降级不崩溃。** 找不到 Chrome 返回 `manual` 并提示用 `CHROME_PATH`；截图失败返回 `failed`；两者都只记录原因。测试运行器内默认不启动 Chrome，真实渲染测试自己注入 runner；运维可用 `MEDIA_VISUALS_DISABLED=1` 临时关闭。
+
+### 后果
+
+- 公众号平台登记从「最多 1 张图」改为「最多 6 张」：前两张是正文图，封面单独走 `coverPath`。旧文案仍可用单图。
+- 内容变更会留下旧 hash 的封面文件，不做删除；`data/` 是本地产物目录，按铁律不清理用户数据。
+- 公众号官方 API 分支仍只上传封面，正文图目前只在页面填写路径上传；这一点与 ADR-075 一致，未在本轮扩大。
+- 真实一期验证：`01M95BNJCGDTFNE03SRH5XDD9G` 生成 4 张图，尺寸分别 1080×1440、1080×460、1080×1620、1080×1080；第二次运行返回 `unchanged`、`rendered=0`。
+
+### 不做
+
+不接外部图片生成服务或图库；不自动点「发表」；不改小红书 / 公众号文案生成规则、不改评分、首页入口、收入口径；不把图片写进知识包、资产或 git；不删除已有图片文件。

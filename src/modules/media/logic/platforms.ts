@@ -52,9 +52,10 @@ export const MEDIA_PLATFORMS: readonly MediaPlatform[] = [
     titleMax: 64,
     bodyMax: 20000,
     tagMax: 3,
-    imageMax: 1,
+    /** 前两张是正文图（流程图 / 数据卡）；封面单独走 coverPath。 */
+    imageMax: 6,
     coverRatio: "2.35:1",
-    note: "图文；有 appid/secret 时走官方草稿与发布接口，没有就退回本机桥接。",
+    note: "图文；前两张正文图由桥接按占位上传，封面单独用 coverPath；有 appid/secret 时走官方接口，没有就退回本机桥接。",
   },
   {
     id: "douyin",

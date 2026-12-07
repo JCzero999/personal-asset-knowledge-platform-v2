@@ -189,3 +189,10 @@
 - **方案**：只接受 `xiaohongshu.com` 的 `/explore/`、`/discovery/item/` 链接；检测登录跳转与登录框后返回 `skipped`；读不到评论不伪造成功，粘贴导入始终可用。真实读取要在登录后点一次「立即读一次」验证。
 - **直接打开笔记链接会 404。** 2026-12-07 实测：`https://www.xiaohongshu.com/explore/<id>` 在网页端返回「当前笔记暂时无法浏览」，地址跳到 `/404`；从自己的主页点开同一篇笔记，链接会带上 `xsec_token` 并正常显示。桥接要先取导航里的「我」主页链接，再从主页点笔记卡片进入，不能只 `goto` 数据库里的公开链接。打不开时记 `skipped`，不要返回 `ok` + 0 条。
 - **`task.finish` 的 keep 参数只收 `"all"` 或 Page label 数组。** 写 `finish({ keep: true })` 会报 `TypeError: task.finish keep must be "all" or an array...`，被服务层记成 `failed`。只读评论脚本用 `await task.finish({ keep: "all" });`。
+
+## 自动配图：Chrome、文件名和数据卡标签（2026-12-07）
+
+- **Chrome 不在 PATH 里。** 本机 Chrome 在 `C:\Program Files\Google\Chrome\Application\chrome.exe`，但 `chrome` 命令不可用。管线默认按系统路径找，找不到就记 `manual`；换机器或便携版用 `CHROME_PATH`。不要改成 `npx` 或下载 Chromium。
+- **公众号封面按文件名命中图片库。** 桥接在「从图片库选择」里找同名文件；如果封面固定叫 `cover-wechat.png`，内容更新后会选中旧图。文件名带内容 hash（`cover-wechat-<hash8>.png`），hash 变了就上传新图。正文图片走本地上传，不需要 hash。
+- **数据卡标签不能按整行取。** 一段里出现多个数字时，用整行减去数字会得到四格一模一样的说明。按标点切短句，再取数字前后的短语；同标签去重。单位词表要包含「类 / 行 / 段」这类中文量词，否则会漏掉真实数字。
+- **单测不要启动 Chrome。** `defaultEpisodeVisualsGenerator` 在 `VITEST` 下返回 `skipped`；幂等和真实渲染测试自己注入 runner 或直接调 `buildEpisodeVisuals`，避免全量测试每期都截图。

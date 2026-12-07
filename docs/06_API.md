@@ -2206,9 +2206,9 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 | POST | `/api/admin/media/episodes` | `settings:write` | 起一期 `{ sourceKind: "pack"\|"asset"\|"free", sourceId?, title?, topicText?, bodyMarkdown?, publishAt?, platforms?, prepare? }`。默认按 `platforms`（目标平台，缺省用全部已接入图文平台）一次生成文案；`prepare: false` 只起期。成功 201，响应带 `prepare` 摘要 |
 | GET | `/api/admin/media/episodes/{id}` | `system:read` | 一期详情，含各平台文案 |
 | PATCH | `/api/admin/media/episodes/{id}` | `settings:write` | 改标题、正文、排期或状态；已发布的期不能倒回 |
-| POST | `/api/admin/media/episodes/{id}/prepare` | `settings:write` | `{ platforms?: ["xiaohongshu"\|"wechat_mp"] }`。按平台规则生成或刷新文案；公众号会先等一次模型改写，失败退回原稿，其余平台即时生成。不带 `platforms` 时沿用已有文案的平台。有 `publishAt` 时新文案 `queued`、期 `scheduled`，否则 `draft` / `ready` |
-| POST | `/api/admin/media/episodes/{id}/publish` | `settings:write` | `{ publishMode?: "manual"\|"auto" }`。手动只标成待你发；自动交给本机桥接，失败只记 `failed` |
-| PATCH | `/api/admin/media/copies/{id}` | `settings:write` | 改单平台文案（标题 / 正文 / 标签 / `images` 轮播图 / `collectionId`）；超出平台字数 400，已发布 409 |
+| POST | `/api/admin/media/episodes/{id}/prepare` | `settings:write` | `{ platforms?: ["xiaohongshu"\|"wechat_mp"] }`。按平台规则生成或刷新文案；公众号会先等一次模型改写，失败退回原稿，其余平台即时生成。不带 `platforms` 时沿用已有文案的平台。有 `publishAt` 时新文案 `queued`、期 `scheduled`，否则 `draft` / `ready`。落库后自动生成这一期封面与正文图，写回 `images` / `coverPath` 并替换正文占位（ADR-077） |
+| POST | `/api/admin/media/episodes/{id}/publish` | `settings:write` | `{ publishMode?: "manual"\|"auto" }`。手动只标成待你发；自动先确认封面与正文图存在，缺图改记 `manual` 并写入原因，正常才交给本机桥接，失败只记 `failed` |
+| PATCH | `/api/admin/media/copies/{id}` | `settings:write` | 改单平台文案（标题 / 正文 / 标签 / `images` 轮播图 / `collectionId`）；小红书最多 18 张，公众号最多 6 张（前两张为正文图，封面单独走 `coverPath`）；超出平台字数 400，已发布 409 |
 | POST | `/api/admin/media/copies/{id}` | `settings:write` | 标记已发布 `{ externalUrl? }`；URL 先清洗，非法值不落库 |
 | GET | `/api/admin/media/metrics` | `system:read` | 近期数据；`?episodeId=` |
 | POST | `/api/admin/media/metrics` | `settings:write` | 记一条 `{ copyId, collectedAt?, views?, likes?, comments?, shares?, followersDelta? }`；同文案同时间幂等更新 |
@@ -2233,6 +2233,7 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 - **平台状态机**：期 `draft → ready → scheduled → publishing → published`，异常为 `partial` / `failed` / `paused`；单平台文案 `draft → queued → publishing → published`，退回人工或失败为 `manual` / `failed` / `paused`。有排期时生成文案直接进 `queued`、期进 `scheduled`；没有排期时是 `draft` / `ready`。已发布文案冻结，改内容要新起一期。
 - **统一分发**：起一期时勾选目标平台，一次生成这些平台的文案；目标平台只接受已接入的图文平台（小红书、公众号），空数组或抖音 / 视频号返回 400。重新生成沿用已有平台，不悄悄补建未选的平台。公众号正文先由模型按真人语气改写并做结构检查，缺步骤 / 缺自查项或调用失败时退回原稿，不阻塞生成。
 - **发布执行**：小红书走 ego lite 的 `media-publish` TaskSpace（一次 `npm run media:login` 登录后复用）；公众号有 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时走官方 `draft/add` + `freepublish/submit`，没配就在已登录的 `mp.weixin.qq.com` 编辑器里填好标题 / 正文 / 封面，停在「发表」前并返回 `manual`，不点发表、不写假 URL。抖音、视频号只在注册表里标 `planned`，当前不发布。
+- **自动配图（ADR-077）**：`prepare` 与 `publish` 都会检查这一期配图，同一期按内容 hash 只画一次。产物在 `data/ops/media-assets/episodes/<episodeId>/`，不通过 HTTP 暴露；小红书 `images` 顺序为封面 / 流程图 / 数据或金句，公众号 `images` 为流程图 / 数据或金句、`coverPath` 为 2.35:1 封面。找不到 Chrome 时只降级为 `manual` 并写原因，接口不返回 500。手工重画用 `npm run media:visuals -- --episode <id>`。
 - **每日上限**：自动模式按「每个平台当天已发布条数」计算，到达上限就跳过并说明原因，不连发。
 - **自动审核**：只对白名单渠道、命中关键词（没设关键词则不限）、去重后未重复、且没超每日上限的待审核题目生效。通过备注写「自动通过：命中规则」，审计动作 `demand.topic.auto_review`，任何一条可撤回。生成内容仍带「生成内容」标记，**不自动打分、不自动写进内库**。
 - **线索**：只记渠道与题目文字，不记评论者名字、账号、头像；转成需求后仍走同一套审核，不直接进知识库。粘贴导入每次最多 100 行，重复行只计数；单行太长或只有账号时返回行号与原因，不打回整批。
@@ -2241,6 +2242,7 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 
 2026-12-06：新增 12 个 `route.ts`、19 条方法（ADR-068 / ADR-069）；随后新增轮播图与合集，补 2 个 `route.ts`、4 条方法。仓库当前 108 条能力、85 个 JSON 文件、87 个 `route.ts`。
 2026-12-07：新增评论导入与只读采集 3 个 `route.ts`、3 条方法（ADR-074）。
+2026-12-07：自媒体期生成 / 发布接入自动配图，不新增 HTTP 路径；`prepare` 会写回 `images` / `coverPath`，公众号 `images` 上限改为 6（ADR-077）。
 
 ---
 

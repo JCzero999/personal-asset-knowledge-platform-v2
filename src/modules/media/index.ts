@@ -101,6 +101,26 @@ import {
   type MediaSettingsView,
 } from "./logic/settings-service";
 import {
+  buildEpisodeVisuals,
+  defaultVisualsRoot,
+  generateEpisodeVisuals,
+  replaceVisualPlaceholders,
+  resolveChromePath,
+  visualContentHash,
+  visualFileExists,
+  type EpisodeVisualGenerator,
+  type VisualBuildResult,
+  type VisualGenerateOptions,
+} from "./logic/visuals";
+import {
+  extractDataPoints,
+  extractFlowSteps,
+  planVisuals,
+  renderVisualHtml,
+  visualHtmlProblems,
+  type VisualContent,
+} from "./logic/visual-templates";
+import {
   MEDIA_LOOP_SYSTEM_SUB,
   resolveOwnerActor,
   runMediaTick,
@@ -157,6 +177,7 @@ export {
   addLead,
   activePlatforms,
   bridgeFromEnv,
+  buildEpisodeVisuals,
   collectOwnComments,
   commentBridgeFromEnv,
   CommentBridgeUnavailableError,
@@ -166,7 +187,11 @@ export {
   convertLeadToDemand,
   createEpisode,
   defaultOpsStatusFile,
+  defaultVisualsRoot,
   dispatchDueEpisodes,
+  extractDataPoints,
+  extractFlowSteps,
+  generateEpisodeVisuals,
   getEpisode,
   getLead,
   HttpMediaBridge,
@@ -194,6 +219,7 @@ export {
   parseOpsStatus,
   parsePublishMode,
   plannedPlatforms,
+  planVisuals,
   prepareCopies,
   PUBLISHING_STALE_MS,
   publishedToday,
@@ -204,6 +230,9 @@ export {
   readPreparePlatforms,
   recordMetric,
   refreshEpisodeStatus,
+  renderVisualHtml,
+  replaceVisualPlaceholders,
+  resolveChromePath,
   resolveOwnerActor,
   runMediaTick,
   saveMediaSettings,
@@ -214,6 +243,9 @@ export {
   updateCollection,
   updateCopy,
   updateEpisode,
+  visualContentHash,
+  visualFileExists,
+  visualHtmlProblems,
 };
 
 export type {
@@ -226,6 +258,7 @@ export type {
   CommentSyncView,
   CopyView,
   EpisodeView,
+  EpisodeVisualGenerator,
   LeadImportAttempt,
   LeadImportResult,
   LeadView,
@@ -242,4 +275,7 @@ export type {
   PublishOutcome,
   PublishResult,
   TodayOperations,
+  VisualBuildResult,
+  VisualContent,
+  VisualGenerateOptions,
 };

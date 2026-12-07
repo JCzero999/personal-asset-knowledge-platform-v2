@@ -201,9 +201,16 @@ describe("自媒体运营：期与平台文案", () => {
     ).toBe(collection.id);
 
     const mp = copies.find((item) => item.platform === "wechat_mp")!;
+    // 公众号前两张是正文图（流程图 / 数据卡），封面单独走 coverPath。
+    updateCopy(handle.db, actor, mp.id, { images: ["flow.png", "data.png"] });
+    expect(
+      listCopies(handle.db, episode.id).find((item) => item.id === mp.id)?.images,
+    ).toEqual(["flow.png", "data.png"]);
     expect(() =>
-      updateCopy(handle.db, actor, mp.id, { images: ["a.png", "b.png"] }),
-    ).toThrow(/最多 1 张/);
+      updateCopy(handle.db, actor, mp.id, {
+        images: ["1.png", "2.png", "3.png", "4.png", "5.png", "6.png", "7.png"],
+      }),
+    ).toThrow(/最多 6 张/);
   });
 
   it("公众号新文案默认归入同名合集", async () => {
