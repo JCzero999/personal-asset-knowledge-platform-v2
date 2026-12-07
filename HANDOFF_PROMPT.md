@@ -86,6 +86,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-07 抖音图文接入（ADR-082）：`douyin` 从 `planned` 改为可发布的图文平台（不做视频）。限制按保守值——标题 20 字、正文 1000 字、话题最多 5 个、图片最多 12 张且至少 1 张、封面 3:4，复用每期 1080×1440 封面与正文图。`prepareCopies` 走去 AI 味改写，生成短标题、口语正文和 3–5 个话题；模型不可用时退回纯文本。发布走本机桥接 `media-bridge.mts` 的抖音图文分支（同一个 `media-publish` Space），登录态失效 / 页面改版 / ego 无结果返回 `manual` 并写原因，不点发布、不写假 URL。自动排期到点与小红书同规则，缺封面或正文图停在 `manual`；公众号待发表提醒只针对公众号，不受影响。真实发布未验证，需要主人先在 ego lite 的 `media-publish` Space 扫码登录抖音。证据 `docs/reviews/2026-12-07-douyin.md`。
 - 2026-12-07 选题雷达 v1（ADR-083）：允许 ego lite 只读抓公开列表 / 热点页，给需求主题提供候选。迁移 `0031_radar.sql` 新增 `radar_settings` / `radar_candidates` / `radar_collect_runs`，并扩展 `demand_topics.channel`。小红书公开发现页、抖音公开热点页、B站公开热门页尝试采集；公众号与视频号没有公开的列表 / 热点 / 搜索页，固定 `skipped` 并写明原因。只存标题、公开链接、列表信号与 ≤120 字摘要，不搬正文、不下图、不存作者账号。每源每轮 1 次列表页、同源间隔 ≥30 秒、每源每天 ≤3 轮；运营循环每天 04:40 后触发（`RADAR_COLLECT_HOUR` 可改），总开关与每源开关默认开启、可一键关。审核区嵌在 `/admin/demand-topics`，通过只生成 `pending` 需求主题，不自动 approved、不自动装配。真实抓取未验证，需要主人保持小红书 / 抖音登录态。证据 `docs/reviews/2026-12-07-radar.md`。
 - 2026-12-07 作品数据自动采集（ADR-084）：`media_settings.metrics_auto_enabled` 默认开启，`/admin/media` 的「运营规则」可关。运营循环每天固定窗口（本地 `05:20` 后，`METRICS_COLLECT_HOUR` 可改）跑一轮：只取本人已发布、有公开链接的小红书作品，每次最多 5 个、每个作品每天最多一次；桥接 `POST /metrics/collect` 只读公开页的点赞 / 收藏 / 评论数，浏览读不到返回 `null`，不猜。写进同一张 `media_metrics`，新增 `collects` 与 `source`（`manual` / `auto`）；同天已有人工登记时自动跳过，人工后记会覆盖自动值。失败 / 跳过写 `media_metric_collect_runs` 与 `status.json`，页面可见；不写假数据、不采集他人作品。真实抓取未验证，需要主人保持小红书登录态后跑一轮。证据 `docs/reviews/2026-12-07-metrics-auto.md`。
+- 2026-12-07 桥接接管空闲空间 + 跳过不耗额度（ADR-085，自闭环关键修复）：ego lite 的 `task.finish()` 后 `media-publish` Space ownership 回到 `user`（空闲），桥接六处分支统一改为 `claimTaskSpace(entry.id)` 接管后继续，不再把「空闲」当成「主人正在用」；未知 ownership 才跳过并写明实际值。被跳过的一轮不再消耗当天额度：作品数据整轮 skipped 释放 `metrics:last_run`，skipped 行不算今天已尝试（30 分钟后可重试、每作品每天最多 3 次含 skipped）；评论 skipped 只退避 30 分钟；雷达每日 3 轮只统计 ok / failed，整轮 skipped 释放 `radar:last_run`。分支与脚本片段共用 `src/modules/media/logic/space-ownership.ts`。改完需重启桥接与运营循环。证据 `docs/reviews/2026-12-07-bridge-claim.md`。
 - 当前测试：114 个文件 / 1336 条通过，3 个文件 / 5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，20 条既有 warning）均通过。
 
 ## 4. 下一步做什么
@@ -138,6 +139,8 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。
 - 选题雷达的选择器只在 `src/modules/radar/logic/adapters.ts` 里改，不要在桥接脚本里另写一套。公众号与视频号没有公开发现页，固定 `skipped`，不要为了「抓满」去读登录后台或接第三方搜索。小红书 / 抖音读到登录 / 验证提示时只记 `skipped`；不要循环重试、不要绕过验证。
 - 小红书作品数据采集与评论读取一样：直接打开笔记链接缺 `xsec_token` 会 404，必须先打开自己的主页再点开笔记。公开页通常不显示浏览数，桥接返回 `null`，库里记 0 并写备注；不要为了「填满」去猜或用创作后台的数字冒充公开数据。点赞 / 收藏 / 评论选择器失效时整条记 `failed`，不要把 0 写成真实值。
+- ego lite 的 Space `ownership === "user"` 是**空闲**，不是主人正在用。`task.finish()` 后它自然会回到 user；下一次要干活必须 `claimTaskSpace`。桥接六处分支共用 `src/modules/media/logic/space-ownership.ts`，不要只改其中一处。只有未知 ownership 才跳过。
+- 自动采集 / 雷达 / 评论的 skipped 行是历史原因记录，不再拿来判定「今天已尝试 / 已消耗额度」。作品数据同一作品 skipped 后 30 分钟内不重试、每天最多 3 次；雷达每日 3 轮只数 ok / failed；评论 failed / skipped 统一退避 30 分钟。改这些计数时不要把 skipped 又算回额度里。
 
 ## 9. 卡住时
 

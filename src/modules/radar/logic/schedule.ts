@@ -11,11 +11,13 @@ import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { settings } from "@/server/db/schema";
 
+import { RADAR_SOURCES } from "./adapters";
 import {
   collectRadar,
   type RadarBridge,
   type RadarCollectTrigger,
 } from "./collect";
+import { isRadarSourceEnabled, readRadarSettings } from "./settings";
 
 /**
  * 选题雷达每天在固定窗口触发（ADR-083），沿用需求采集的每日判定：
@@ -117,8 +119,39 @@ export interface RadarTickOptions {
 }
 
 /**
+ * 整轮都没有真正尝试过（全部 skipped，且不是「今天已抓满」）时，这一轮不算
+ * 当天的调度额度：放开 `radar:last_run`，下一轮运营循环还能再试。
+ * 公众号 / 视频号这类没有公开入口的来源、以及已达到每日 3 轮的来源不触发重试，
+ * 避免每 10 分钟空转写库。
+ */
+function reportWorthRetry(
+  db: AppDatabase,
+  ownerSub: string,
+  report: RadarCollectReport,
+): boolean {
+  const settingsView = readRadarSettings(db, ownerSub);
+  const enabledPublic = RADAR_SOURCES.filter(
+    (source) =>
+      source.publiclyAccessible &&
+      isRadarSourceEnabled(settingsView, source.platform),
+  );
+  if (enabledPublic.length === 0) return false;
+
+  const byPlatform = new Map(report.platforms.map((item) => [item.platform, item]));
+  let sawSkipped = false;
+  for (const source of enabledPublic) {
+    const item = byPlatform.get(source.platform);
+    if (!item) continue;
+    if (item.status === "ok" || item.status === "failed") return false;
+    if (item.reason && item.reason.includes("今天这个来源已经抓过")) return false;
+    sawSkipped = true;
+  }
+  return sawSkipped;
+}
+
+/**
  * 到点才跑。没到点或今天已经跑过返回 null，不访问外网。
- * 数据库失败放开当天标记，下一轮还能再试。
+ * 数据库失败放开当天标记，下一轮还能再试；整轮 skipped 不占当天额度。
  */
 export async function runRadarCollectTick(
   db: AppDatabase,
@@ -140,11 +173,15 @@ export async function runRadarCollectTick(
   if (!claimRadarRun(db, claim)) return null;
 
   try {
-    return await collectRadar(db, actor, {
+    const report = await collectRadar(db, actor, {
       bridge: options.bridge,
       now,
       trigger: options.trigger ?? "schedule",
     });
+    if (reportWorthRetry(db, actor.sub, report)) {
+      releaseRadarRun(db, { ...claim, previous: lastRun });
+    }
+    return report;
   } catch (error) {
     releaseRadarRun(db, { ...claim, previous: lastRun });
     throw error;

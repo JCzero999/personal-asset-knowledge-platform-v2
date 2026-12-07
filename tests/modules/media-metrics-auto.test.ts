@@ -8,10 +8,12 @@ import {
   listMetricsWindow,
   markCopyPublished,
   prepareCopies,
+  readMetricsLastRun,
   recordAutoMetric,
   recordMetric,
   saveMediaSettings,
   runAutoMetricCollectTick,
+  METRICS_SKIP_RETRY_MS,
   type MediaMetricsBridge,
   type MetricsCollectItem,
   type MetricsCollectRequest,
@@ -241,6 +243,91 @@ describe("作品数据自动采集（ADR-084）", () => {
     expect(second.reason).toContain("没有需要采集");
     expect(bridge.calls).toHaveLength(1);
     expect(listMetricsWindow(handle.db, actor.sub, { today: "2026-12-07" })).toHaveLength(1);
+  });
+
+  it("skipped 行不算今天已尝试：间隔不足 30 分钟不重试，超过后可以重试", async () => {
+    const copyId = await seedPublished(handle, "跳过重试");
+    const bridge = new FakeMetricsBridge();
+    bridge.result = { ok: false, skipped: true, message: "发布空间状态异常" };
+
+    const first = await collectAutoMetrics(handle.db, actor, { bridge, now });
+    expect(first.status).toBe("skipped");
+    expect(listMetricCollectRuns(handle.db, actor.sub)).toHaveLength(1);
+
+    const tooSoon = await collectAutoMetrics(handle.db, actor, {
+      bridge,
+      now: new Date(now.getTime() + 10 * 60_000),
+    });
+    expect(tooSoon.status).toBe("skipped");
+    expect(tooSoon.reason).toContain("没有需要采集");
+    expect(bridge.calls).toHaveLength(1);
+    // 跳过行保留作历史，不删除。
+    expect(listMetricCollectRuns(handle.db, actor.sub)).toHaveLength(1);
+
+    bridge.result = { ok: true, results: [okItem(copyId)] };
+    const retried = await collectAutoMetrics(handle.db, actor, {
+      bridge,
+      now: new Date(now.getTime() + METRICS_SKIP_RETRY_MS + 60_000),
+    });
+    expect(retried.status).toBe("ok");
+    expect(bridge.calls).toHaveLength(2);
+    expect(listMetricCollectRuns(handle.db, actor.sub)).toHaveLength(2);
+    expect(listMetricsWindow(handle.db, actor.sub, { today: "2026-12-07" })).toHaveLength(1);
+  });
+
+  it("每个作品每天最多尝试 3 次（跳过也算一次），超过后不再开页面", async () => {
+    await seedPublished(handle, "尝试上限");
+    const bridge = new FakeMetricsBridge();
+    bridge.result = { ok: false, skipped: true, message: "登录态失效" };
+
+    for (let round = 0; round < 3; round += 1) {
+      const outcome = await collectAutoMetrics(handle.db, actor, {
+        bridge,
+        now: new Date(now.getTime() + round * (METRICS_SKIP_RETRY_MS + 60_000)),
+      });
+      expect(outcome.status).toBe("skipped");
+      expect(bridge.calls).toHaveLength(round + 1);
+    }
+
+    const capped = await collectAutoMetrics(handle.db, actor, {
+      bridge,
+      now: new Date(now.getTime() + 3 * (METRICS_SKIP_RETRY_MS + 60_000)),
+    });
+    expect(capped.status).toBe("skipped");
+    expect(capped.reason).toContain("没有需要采集");
+    expect(bridge.calls).toHaveLength(3);
+    expect(listMetricCollectRuns(handle.db, actor.sub)).toHaveLength(3);
+  });
+
+  it("整轮 skipped 不占当天额度：放开 last_run 后下一轮可重试", async () => {
+    const copyId = await seedPublished(handle, "额度释放");
+    const bridge = new FakeMetricsBridge();
+    bridge.result = { ok: false, skipped: true, message: "发布空间状态异常" };
+
+    const first = await runAutoMetricCollectTick(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 6, 0, 0),
+      hour: 5,
+    });
+    expect(first?.status).toBe("skipped");
+    expect(readMetricsLastRun(handle.db)).toBeNull();
+
+    bridge.result = { ok: true, results: [okItem(copyId)] };
+    const second = await runAutoMetricCollectTick(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 6, 31, 0),
+      hour: 5,
+    });
+    expect(second?.status).toBe("ok");
+    expect(readMetricsLastRun(handle.db)).toBe("2026-12-07");
+
+    const third = await runAutoMetricCollectTick(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 7, 30, 0),
+      hour: 5,
+    });
+    expect(third).toBeNull();
+    expect(bridge.calls).toHaveLength(2);
   });
 
   it("一次最多 5 个作品", async () => {

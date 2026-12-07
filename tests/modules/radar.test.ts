@@ -8,7 +8,9 @@ import {
   normalizeRadarCandidate,
   RADAR_DAILY_ROUNDS,
   RADAR_MIN_GAP_MS,
+  readRadarLastRun,
   readRadarSettings,
+  runRadarCollectTick,
   saveRadarSettings,
   shouldCollectRadar,
   type RadarBridge,
@@ -169,6 +171,78 @@ describe("选题雷达", () => {
     expect(capped.platforms[0]?.status).toBe("skipped");
     expect(capped.platforms[0]?.reason).toContain(`${RADAR_DAILY_ROUNDS} 轮`);
     expect(bridge.calls).toHaveLength(RADAR_DAILY_ROUNDS);
+  });
+
+  it("skipped 轮不消耗每天 3 轮额度：30 秒后可重试，仍能正常抓取", async () => {
+    onlyXiaohongshu(handle);
+    const base = new Date(2026, 11, 7, 5, 0, 0).getTime();
+    const bridge = new FakeRadarBridge();
+    bridge.result = {
+      ok: false,
+      skipped: true,
+      reason: "页面要求登录或验证，先扫码 / 完成验证后再抓",
+    };
+
+    // 连续 4 轮都 skipped：如果跳过消耗额度，第 4 轮会被「今天 3 轮」挡住。
+    for (let round = 0; round < 4; round += 1) {
+      const report = await collectRadar(handle.db, actor, {
+        bridge,
+        now: new Date(base + round * (RADAR_MIN_GAP_MS + 1_000)),
+        trigger: "manual",
+      });
+      expect(report.platforms[0]?.status).toBe("skipped");
+      expect(report.platforms[0]?.reason).toContain("登录");
+    }
+    expect(bridge.calls).toHaveLength(4);
+
+    // 跳过后的两轮仍要隔 30 秒；限速跳过本身不算一次打开页面。
+    const lastReal = base + 3 * (RADAR_MIN_GAP_MS + 1_000);
+    const tooSoonAt = lastReal + 10_000;
+    const tooSoon = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(tooSoonAt),
+      trigger: "manual",
+    });
+    expect(tooSoon.platforms[0]?.status).toBe("skipped");
+    expect(tooSoon.platforms[0]?.reason).toContain("30 秒");
+    expect(bridge.calls).toHaveLength(4);
+
+    bridge.result = { ok: true, items: [xhsItem("重新尝试成功", "retry001")] };
+    const retried = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(tooSoonAt + RADAR_MIN_GAP_MS + 1_000),
+      trigger: "manual",
+    });
+    expect(retried.platforms[0]?.status).toBe("ok");
+    expect(bridge.calls).toHaveLength(5);
+  });
+
+  it("整轮 skipped 不占当天调度额度：放开 radar:last_run 后当天可再试", async () => {
+    onlyXiaohongshu(handle);
+    const bridge = new FakeRadarBridge();
+    bridge.result = {
+      ok: false,
+      skipped: true,
+      reason: "页面要求登录或验证，先扫码 / 完成验证后再抓",
+    };
+
+    const first = await runRadarCollectTick(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 5, 0, 0),
+      hour: 4,
+    });
+    expect(first?.platforms[0]?.status).toBe("skipped");
+    expect(readRadarLastRun(handle.db)).toBeNull();
+
+    bridge.result = { ok: true, items: [xhsItem("当天第二轮成功", "retry002")] };
+    const second = await runRadarCollectTick(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 5, 1, 0),
+      hour: 4,
+    });
+    expect(second?.platforms[0]?.status).toBe("ok");
+    expect(readRadarLastRun(handle.db)).toBe("2026-12-07");
+    expect(bridge.calls).toHaveLength(2);
   });
 
   it("开关关闭时不调用桥接、不写候选", async () => {

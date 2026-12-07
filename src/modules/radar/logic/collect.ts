@@ -131,7 +131,7 @@ export function listRadarRuns(
     .map(toRunView);
 }
 
-/** 只把真正尝试过的轮次算进每日上限；限速跳过本身不消耗轮次。 */
+/** 只把真正尝试过的轮次算进每日上限；跳过的轮次不消耗额度。 */
 function roundsToday(
   db: AppDatabase,
   ownerSub: string,
@@ -155,6 +155,11 @@ function roundsToday(
   return Number(row?.n ?? 0);
 }
 
+/**
+ * 最近一次真正尝试的时间：成功 / 失败 / 桥接侧跳过都算，只有「不到 30 秒」
+ * 这条限速跳过不算（它没有打开页面，不该反过来延长冷却）。用来强制同源
+ * 两次尝试至少隔 30 秒。
+ */
 function lastAttemptAt(
   db: AppDatabase,
   ownerSub: string,
@@ -167,7 +172,14 @@ function lastAttemptAt(
       and(
         eq(radarCollectRuns.ownerSub, ownerSub),
         eq(radarCollectRuns.platform, platform),
-        inArray(radarCollectRuns.status, ["ok", "failed"]),
+        sql`(
+          ${radarCollectRuns.status} in ('ok', 'failed')
+          or (
+            ${radarCollectRuns.status} = 'skipped'
+            and (${radarCollectRuns.reason} is null
+              or ${radarCollectRuns.reason} not like '距上次抓取不到 30 秒%')
+          )
+        )`,
       ),
     )
     .orderBy(desc(radarCollectRuns.startedAt), desc(radarCollectRuns.id))

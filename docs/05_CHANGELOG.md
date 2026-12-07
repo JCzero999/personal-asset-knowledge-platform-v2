@@ -1,3 +1,13 @@
+## 2026-12-07（桥接接管空闲空间 + 跳过不耗额度，自闭环关键修复）
+
+- 新增 ADR-085：ego lite 的 `task.finish()` 后 `media-publish` Space 回到 `user`（空闲）不是「主人正在用」；桥接必须 `claimTaskSpace` 接管，否则每次自动运行结束都会锁死下一次自动运行。被跳过的一轮也不再消耗当天额度。
+- `scripts/media-bridge.mts` 六处 ownership 分支统一：无 Space → `taskSpace(SPACE)`；`agent` → `taskSpace(entry.id)`；`agentDelegatedToUser` → `takeOverTaskSpace(entry.id)`（保留公众号 / 小红书编辑区忙保护）；`user` → `claimTaskSpace(entry.id)` 接管后继续；未知值才跳过并写明实际 ownership。分支判定与脚本片段抽到 `src/modules/media/logic/space-ownership.ts`，六处共用，新增单测覆盖 user → claim。
+- 作品数据（ADR-084 修订）：整轮 `skipped` 时 `releaseMetricsRun`，不占 `metrics:last_run`；`eligibleWorks()` 只把 `status != 'skipped'` 的行视为「今天已尝试」，skipped 行保留作历史；同一作品 skipped 后至少隔 30 分钟再试，每天最多尝试 3 次（含 skipped）。解决「今天 15:24 / 21:21 两次跳过后唯一一条小红书作品当天再也采不到」。
+- 选题雷达（ADR-083 修订）：每日 ≤3 轮只统计 `ok` / `failed`；整轮没有真正尝试（且不是已达上限 / 只有无公开入口来源）时释放 `radar:last_run`，当天后续循环可重试；同源 30 秒间隔从最近一次真正尝试算起，限速跳过本身不计入冷却。
+- 评论读取（ADR-074 修订）：`ranToday` 只把 `ok` 当作「今天已经读过」；failed / skipped 统一退避 30 分钟后可再试，不再因为一次 skipped 停摆整天。
+- 测试：新增 `tests/modules/media-space-ownership.test.ts` 6 条；`media-metrics-auto` 增加 skipped 不计当天已尝试、30 分钟冷却、每天 3 次上限、整轮 skipped 释放 last_run 4 条；`radar` 增加 skipped 不耗 3 轮额度与整轮 skipped 释放调度标记 2 条；`media-comments` 增加 skipped 只退避 30 分钟、当天可重试 1 条。真实抓取 / 发布不在测试里跑。
+- 文档：`docs/modules/media.md`、`docs/modules/radar.md`、`docs/03_DECISIONS.md` ADR-085、`HANDOFF_PROMPT.md`、`plan.md`；证据 `docs/reviews/2026-12-07-bridge-claim.md`。改完需重启桥接与运营循环才生效。
+
 ## 2026-12-07（作品数据自动采集 v1：只读自己已发布的小红书作品公开页）
 
 - 新增 ADR-084：主人要求作品数据不再人工登记，用 ego lite 定时读取自己已发布作品的公开页，写进现有 `media_metrics`，人工补录保留为兜底；先只做小红书。只读自己作品、不采集他人、不绕过验证码、不写假数据。

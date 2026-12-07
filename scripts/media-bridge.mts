@@ -32,6 +32,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
 import {
   markdownToWechatHtml,
   markdownToWechatPlainText,
@@ -213,20 +214,14 @@ const job = ${JSON.stringify({
   autoClick: job.autoClick,
 })};
 job.images = images.length > 0 ? images : job.coverPath ? [job.coverPath] : [];
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 
-const spaces = await listTaskSpaces();
-const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
-let task;
-if (!entry) {
-  task = await taskSpace(${JSON.stringify(SPACE)});
-} else if (entry.ownership === "agent") {
-  task = await taskSpace(entry.id);
-} else if (entry.ownership === "agentDelegatedToUser") {
-  task = await takeOverTaskSpace(entry.id);
-} else {
-  console.log("MEDIA_RESULT:" + JSON.stringify({ ok: false, manual: true, message: "发布空间在你手里，先处理完再发小红书。" }));
-  process.exit(0);
-}
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "发小红书",
+  skipKind: "manual",
+})}
 
 if (entry && entry.ownership === "agentDelegatedToUser") {
   const tabs = await task.tabs();
@@ -378,18 +373,13 @@ const finish = async (payload) => {
   process.exit(0);
 };
 try {
-  const spaces = await listTaskSpaces();
-  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
-  if (!entry) {
-    task = await taskSpace(${JSON.stringify(SPACE)});
-  } else if (entry.ownership === "agent") {
-    task = await taskSpace(entry.id);
-  } else if (entry.ownership === "agentDelegatedToUser") {
-    task = await takeOverTaskSpace(entry.id);
-  } else {
-    emit({ ok: false, manual: true, message: "发布空间在你手里，先处理完再发抖音。" });
-    process.exit(0);
-  }
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "发抖音",
+  skipKind: "manual",
+  declareTask: false,
+})}
 
   const page = (await task.pages())[0] ?? (await task.newPage());
   await page.goto("https://creator.douyin.com/creator-micro/content/upload", { timeout: 60000 });
@@ -599,18 +589,13 @@ const job = ${JSON.stringify({
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 try {
-  const spaces = await listTaskSpaces();
-  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
-  if (!entry) {
-    task = await taskSpace(${JSON.stringify(SPACE)});
-  } else if (entry.ownership === "agent") {
-    task = await taskSpace(entry.id);
-  } else if (entry.ownership === "agentDelegatedToUser") {
-    task = await takeOverTaskSpace(entry.id);
-  } else {
-    emit({ ok: false, manual: true, message: "公众号编辑窗口在你手里，先把那一篇处理完再发新的。" });
-    process.exit(0);
-  }
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "发公众号",
+  skipKind: "manual",
+  declareTask: false,
+})}
 
   // 上一条还没发完时不要覆盖。只看有没有人写过的编辑页。
   if (entry && entry.ownership === "agentDelegatedToUser") {
@@ -1246,18 +1231,13 @@ const minGapMs = ${minGapMs};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 try {
-  const spaces = await listTaskSpaces();
-  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
-  if (!entry) {
-    task = await taskSpace(${JSON.stringify(SPACE)});
-  } else if (entry.ownership === "agent") {
-    task = await taskSpace(entry.id);
-  } else if (entry.ownership === "agentDelegatedToUser") {
-    task = await takeOverTaskSpace(entry.id);
-  } else {
-    emit({ ok: false, skipped: true, message: "发布空间在你手里，先处理完再读评论。" });
-    process.exit(0);
-  }
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "读评论",
+  skipKind: "skipped",
+  declareTask: false,
+})}
 
   const page = (await task.pages())[0] ?? (await task.newPage());
   const comments = [];
@@ -1431,18 +1411,13 @@ const minGapMs = ${minGapMs};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 try {
-  const spaces = await listTaskSpaces();
-  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
-  if (!entry) {
-    task = await taskSpace(${JSON.stringify(SPACE)});
-  } else if (entry.ownership === "agent") {
-    task = await taskSpace(entry.id);
-  } else if (entry.ownership === "agentDelegatedToUser") {
-    task = await takeOverTaskSpace(entry.id);
-  } else {
-    emit({ ok: false, skipped: true, message: "发布空间在你手里，先处理完再读作品数据。" });
-    process.exit(0);
-  }
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "读作品数据",
+  skipKind: "skipped",
+  declareTask: false,
+})}
 
   const page = (await task.pages())[0] ?? (await task.newPage());
   const results = [];
@@ -1667,18 +1642,14 @@ const cfg = ${JSON.stringify(source)};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 try {
-  const spaces = await listTaskSpaces();
-  const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
-  if (!entry) {
-    task = await taskSpace(${JSON.stringify(SPACE)});
-  } else if (entry.ownership === "agent") {
-    task = await taskSpace(entry.id);
-  } else if (entry.ownership === "agentDelegatedToUser") {
-    task = await takeOverTaskSpace(entry.id);
-  } else {
-    emit({ ok: false, skipped: true, reason: "发布空间在你手里，先处理完再抓选题。" });
-    process.exit(0);
-  }
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "抓选题",
+  skipKind: "skipped",
+  field: "reason",
+  declareTask: false,
+})}
 
   const page = (await task.pages())[0] ?? (await task.newPage());
   await page.goto(cfg.entryUrl, { timeout: 60000 });

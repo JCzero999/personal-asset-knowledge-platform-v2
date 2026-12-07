@@ -216,6 +216,55 @@ describe("只读评论采集", () => {
     }
   });
 
+  it("skipped 不占整天：30 分钟内退避，超过后自动重试", async () => {
+    const other = openDatabase({ file: ":memory:" });
+    try {
+      saveMediaSettings(other.db, actor, {
+        publishMode: "manual",
+        dailyLimit: 3,
+        commentsEnabled: true,
+      });
+      await seedPublishedWork(other, "https://www.xiaohongshu.com/explore/skip123");
+      const bridge = new FakeCommentBridge();
+      bridge.error = new CommentBridgeUnavailableError("fetch failed");
+
+      const first = await collectOwnComments(other.db, actor, {
+        bridge,
+        now: new Date("2026-12-07T08:00:00.000Z"),
+        force: true,
+      });
+      expect(first.status).toBe("skipped");
+      expect(listCommentSyncs(other.db, actor.sub)[0]?.status).toBe("skipped");
+
+      const tooSoon = await collectOwnComments(other.db, actor, {
+        bridge,
+        now: new Date("2026-12-07T08:10:00.000Z"),
+      });
+      expect(tooSoon.status).toBe("skipped");
+      expect(tooSoon.reason).toContain("30 分钟");
+      expect(bridge.calls).toHaveLength(1);
+
+      bridge.error = null;
+      bridge.result = { ok: true, worksScanned: 1, comments: [] };
+      const retried = await collectOwnComments(other.db, actor, {
+        bridge,
+        now: new Date("2026-12-07T08:31:00.000Z"),
+      });
+      expect(retried.status).toBe("ok");
+      expect(bridge.calls).toHaveLength(2);
+
+      // 成功后当天不再自动重读，和原来的每日一次一致。
+      const again = await collectOwnComments(other.db, actor, {
+        bridge,
+        now: new Date("2026-12-07T09:00:00.000Z"),
+      });
+      expect(again.status).toBe("skipped");
+      expect(again.reason).toContain("今天已经读过");
+    } finally {
+      other.close();
+    }
+  });
+
   it("桥接抛错记 failed，30 分钟内退避", async () => {
     const bridge = new FakeCommentBridge();
     bridge.error = new Error("ego 挂了 Bearer secret-token");

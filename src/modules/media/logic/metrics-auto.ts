@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import { localDateKey, localDayRange } from "@/lib/commerce";
 import { stripIdentityText } from "@/lib/identity";
@@ -23,12 +23,13 @@ import { recordAutoMetric } from "./metrics-service";
 import { readMediaSettings } from "./settings-service";
 
 /**
- * 作品数据自动采集（ADR-084）。
+ * 作品数据自动采集（ADR-084 / ADR-085）。
  *
  * 只读自己已发布的小红书作品公开页：点赞、收藏、评论数；浏览能读就读，
- * 读不到由桥接返回 null，不猜数字。每次最多 5 个作品，每个作品每天最多读
- * 一次；同一天已有人工登记时不覆盖人工值。开关关闭、桥接 / 登录不可用、
- * 页面改版都记 skipped / failed，不写假数据、不抛 500。
+ * 读不到由桥接返回 null，不猜数字。每次最多 5 个作品；当天成功 / 失败过的
+ * 作品不再自动重读，跳过（skipped）不算「今天已尝试」——同一作品跳过 30 分钟后
+ * 可以重试，每天最多尝试 3 次。同一天已有人工登记时不覆盖人工值。开关关闭、
+ * 桥接 / 登录不可用、页面改版都记 skipped / failed，不写假数据、不抛 500。
  */
 
 export const METRICS_AUTO_MAX_WORKS = 5;
@@ -36,6 +37,10 @@ export const METRICS_AUTO_MIN_GAP_MS = 2500;
 export const DEFAULT_METRICS_COLLECT_HOUR = 5;
 export const METRICS_COLLECT_MINUTE = 20;
 export const METRICS_LAST_RUN_KEY = "metrics:last_run";
+/** 跳过后的最小重试间隔；少于这个时间不再为同一作品开浏览器。 */
+export const METRICS_SKIP_RETRY_MS = 30 * 60 * 1000;
+/** 每个作品每天最多尝试次数（含跳过的尝试），防止反复开页面。 */
+export const METRICS_AUTO_MAX_ATTEMPTS_PER_DAY = 3;
 
 export type MetricCollectStatus = "ok" | "skipped" | "failed";
 
@@ -213,12 +218,16 @@ interface CandidateWork {
 
 /**
  * 候选：本人已发布、有公开链接的小红书作品。
- * 排除今天已有数据（人工或自动）和今天已经试过的作品，再按「最久没读」排序。
+ *
+ * 排除今天已有数据（人工或自动）、今天已经成功 / 失败试过的作品，以及
+ * 跳过不足 30 分钟或今天已试满 3 次的作品，再按「最久没读」排序。
+ * 跳过的运行记录保留作历史，但不当作「今天已尝试」。
  */
 function eligibleWorks(
   db: AppDatabase,
   ownerSub: string,
   today: string,
+  now: Date,
   limit = METRICS_AUTO_MAX_WORKS,
 ): CandidateWork[] {
   const copies = db
@@ -267,27 +276,15 @@ function eligibleWorks(
   );
 
   const { start, end } = localDayRange(today);
-  const attemptedToday = new Set(
-    db
-      .select({ copyId: mediaMetricCollectRuns.copyId })
-      .from(mediaMetricCollectRuns)
-      .where(
-        and(
-          eq(mediaMetricCollectRuns.ownerSub, ownerSub),
-          inArray(mediaMetricCollectRuns.copyId, copyIds),
-          gte(mediaMetricCollectRuns.startedAt, start),
-          lt(mediaMetricCollectRuns.startedAt, end),
-        ),
-      )
-      .all()
-      .map((row) => row.copyId),
-  );
+  const attemptedToday = new Set<string>();
+  const attemptsToday = new Map<string, number>();
+  const latestRun = new Map<string, { startedAt: string; status: string }>();
 
-  const lastCollected = new Map<string, string>();
   for (const row of db
     .select({
       copyId: mediaMetricCollectRuns.copyId,
       startedAt: mediaMetricCollectRuns.startedAt,
+      status: mediaMetricCollectRuns.status,
     })
     .from(mediaMetricCollectRuns)
     .where(
@@ -298,15 +295,33 @@ function eligibleWorks(
     )
     .orderBy(desc(mediaMetricCollectRuns.startedAt))
     .all()) {
-    if (!lastCollected.has(row.copyId)) lastCollected.set(row.copyId, row.startedAt);
+    if (!latestRun.has(row.copyId)) {
+      latestRun.set(row.copyId, { startedAt: row.startedAt, status: row.status });
+    }
+    if (row.startedAt >= start && row.startedAt < end) {
+      attemptsToday.set(row.copyId, (attemptsToday.get(row.copyId) ?? 0) + 1);
+      if (row.status !== "skipped") attemptedToday.add(row.copyId);
+    }
   }
 
   return copies
     .filter((copy) => !withMetricToday.has(copy.copyId))
     .filter((copy) => !attemptedToday.has(copy.copyId))
+    .filter(
+      (copy) =>
+        (attemptsToday.get(copy.copyId) ?? 0) < METRICS_AUTO_MAX_ATTEMPTS_PER_DAY,
+    )
+    .filter((copy) => {
+      // 只对「最近一次是跳过」加冷却；成功 / 失败已在 attemptedToday 里排除。
+      const latest = latestRun.get(copy.copyId);
+      if (!latest || latest.status !== "skipped") return true;
+      const time = new Date(latest.startedAt).getTime();
+      if (Number.isNaN(time)) return true;
+      return now.getTime() - time >= METRICS_SKIP_RETRY_MS;
+    })
     .map((copy) => ({
       ...copy,
-      lastCollectedAt: lastCollected.get(copy.copyId) ?? null,
+      lastCollectedAt: latestRun.get(copy.copyId)?.startedAt ?? null,
     }))
     .sort((a, b) => {
       const left = a.lastCollectedAt ?? "";
@@ -394,7 +409,7 @@ export async function collectAutoMetrics(
     return emptyOutcome("skipped", "作品数据自动采集没有开启；需要先在运营规则里打开");
   }
 
-  const works = eligibleWorks(db, actor.sub, today);
+  const works = eligibleWorks(db, actor.sub, today, now);
   if (works.length === 0) {
     return emptyOutcome(
       "skipped",
@@ -702,8 +717,9 @@ export interface AutoMetricTickOptions {
 }
 
 /**
- * 到点才跑：默认本地 05:20 后、每天最多一次。没到点或今天已经跑过返回 null，
- * 不访问桥接；关闭开关时返回 skipped，不认领当天额度，打开后当天仍能跑。
+ * 到点才跑：默认本地 05:20 后、每天最多一次成功 / 失败轮次。没到点或今天已经
+ * 跑过返回 null，不访问桥接；关闭开关时返回 skipped，不认领当天额度，打开后
+ * 当天仍能跑。整轮 skipped 会放开当天额度，下一轮循环可重试。
  */
 export async function runAutoMetricCollectTick(
   db: AppDatabase,
@@ -730,10 +746,17 @@ export async function runAutoMetricCollectTick(
   if (!claimMetricsRun(db, claim)) return null;
 
   try {
-    return await collectAutoMetrics(db, actor, {
+    const outcome = await collectAutoMetrics(db, actor, {
       bridge: options.bridge,
       now,
     });
+    // 整轮 skipped（空间被占 / 登录失效 / 页面不可达 / 桥接没起 / 暂时没有
+    // 可读作品）不占用当天额度：放开 last_run，后面的运营循环还能再试；
+    // 同一作品的重试间隔与每天 3 次上限在 eligibleWorks 里单独限制。
+    if (outcome.status === "skipped") {
+      releaseMetricsRun(db, { ...claim, previous: lastRun });
+    }
+    return outcome;
   } catch (error) {
     releaseMetricsRun(db, { ...claim, previous: lastRun });
     throw error;

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, lt } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lt } from "drizzle-orm";
 
 import { localDateKey, localDayRange } from "@/lib/commerce";
 import { stripIdentityText } from "@/lib/identity";
@@ -223,7 +223,7 @@ function recordSync(
   );
 }
 
-/** 今天是否已经跑过一轮「成功」或「环境跳过」；按本地日历切天，这两种情况不再自动重试。 */
+/** 今天是否已经成功读过一轮；跳过不占整天，30 分钟后可重试。 */
 function ranToday(db: AppDatabase, ownerSub: string, today: string): boolean {
   const { start, end } = localDayRange(today);
   const row = db
@@ -234,7 +234,7 @@ function ranToday(db: AppDatabase, ownerSub: string, today: string): boolean {
         eq(mediaCommentSyncs.ownerSub, ownerSub),
         gte(mediaCommentSyncs.startedAt, start),
         lt(mediaCommentSyncs.startedAt, end),
-        inArray(mediaCommentSyncs.status, ["ok", "skipped"]),
+        eq(mediaCommentSyncs.status, "ok"),
       ),
     )
     .orderBy(desc(mediaCommentSyncs.startedAt))
@@ -243,6 +243,7 @@ function ranToday(db: AppDatabase, ownerSub: string, today: string): boolean {
   return Boolean(row);
 }
 
+/** 最近一轮失败或环境跳过时退避 30 分钟；成功不受影响。 */
 function inBackoff(db: AppDatabase, ownerSub: string, now: Date): boolean {
   const latest = db
     .select()
@@ -251,7 +252,9 @@ function inBackoff(db: AppDatabase, ownerSub: string, now: Date): boolean {
     .orderBy(desc(mediaCommentSyncs.startedAt), desc(mediaCommentSyncs.id))
     .limit(1)
     .get();
-  if (!latest || latest.status !== "failed") return false;
+  if (!latest || (latest.status !== "failed" && latest.status !== "skipped")) {
+    return false;
+  }
   const finished = new Date(latest.finishedAt).getTime();
   if (Number.isNaN(finished)) return false;
   return now.getTime() - finished < COMMENT_BACKOFF_MS;
@@ -322,7 +325,7 @@ export async function collectOwnComments(
       return skippedOutcome("今天已经读过一轮，明天再读");
     }
     if (inBackoff(db, actor.sub, now)) {
-      return skippedOutcome("上一轮失败，等 30 分钟后再试");
+      return skippedOutcome("上一轮失败或跳过，等 30 分钟后再试");
     }
   }
 
