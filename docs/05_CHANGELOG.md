@@ -1,4 +1,14 @@
-## 2026-12-07（保活与掉线提醒）
+## 2026-12-07（订单按商品映射回填 listingId，自闭环 5a）
+
+- 新增 `src/modules/delivery/logic/order-mapping.ts`：纯函数三级匹配——平台商品 ID → 规范化标题精确 → 较短标题 ≥ 6 字符的包含。同级命中多条、或只满足低置信包含，返回 `pending`，不做模糊 / 概率匹配；备注能区分本机工具同步与手工记账。
+- 新增 `src/modules/delivery/logic/order-attribution.ts`：只取本人 `listed` / `delisted` listing 作候选；同步时自动归因，历史订单支持一次性回填；只填空 `listing_id`，已有归因不覆盖；回填写同一事务审计 `commerce.revenue.attribution_backfill`。
+- `order-sync.ts` 现在读本机工具返回的 `item_id`，新订单按商品 ID / 标题匹配后把 `listingId` 交给 `addRevenueEntry`；返回体新增 `attributed` / `pending` / `unmatched`。金额、日期、订单号防重与收入口径不变。
+- 新增 `scripts/map-orders.mts` 与 `npm run delivery:map-orders`：默认 dry-run，只打印命中 / 实际写入 / 待确认 / 未匹配 / 已归因 / 手工跳过；`-- --apply` 才写库。
+- `/admin/delivery` 新增只读「订单归因」区：已归因 / 待确认 / 未匹配计数、待人工确认清单与最近记录；不改收入看板汇总，不新开入口。
+- 新增 `tests/modules/order-mapping.test.ts` 10 条与 `tests/modules/order-attribution.test.ts` 6 条：ID / 精确 / 包含、阈值边界、多候选不猜、已有 `listingId` 不覆盖、同步后自动映射、dry-run 不写库。
+- 真实库只读核对：`commerce_listings` 仍只有 1 条 `skipped`、`revenue_entries` 为 0，所以 dry-run 输出全 0；真实商品尚未进平台 listing 表，本次只把未匹配如实列出，不伪造归因。证据见 `docs/reviews/2026-12-07-self-loop-5a.md`。
+
+
 
 - 新增 `src/modules/media/logic/ops-health.ts`：四项检查（心跳 25 分钟、桥接 `/health`、平台登录态、应用 3000 端口）、连续 2 次失败的告警状态机、`data/ops/alerts.json` 持久化与 `alerts.jsonl` 历史。登录态只在桥接明确返回平台标志时判定，桥接不可用记 `unknown`，不误报「没登录」。
 - 新增 `OpsNotifier` 适配器：默认 `FileOpsNotifier` 只写本机；`WebhookOpsNotifier` 仅由 `OPS_ALERT_WEBHOOK_URL` 开启，仓库无默认 URL，日志不打印 URL / token；桌面通知等渠道留同一接口，待主人选定。

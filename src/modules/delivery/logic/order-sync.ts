@@ -3,6 +3,9 @@ import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { addRevenueEntry } from "@/modules/studio";
 
+import { listAttributableListings } from "./order-attribution";
+import { matchOrderToListing, orderSyncNote } from "./order-mapping";
+
 /**
  * 订单回写（ADR-067）：把本机闲鱼工具里的成交订单记成收入。
  *
@@ -30,6 +33,7 @@ export interface BridgeOrder {
   amount?: unknown;
   placed_at?: unknown;
   created_at?: unknown;
+  item_id?: unknown;
   item_title?: unknown;
 }
 
@@ -40,6 +44,12 @@ export interface OrderSyncResult {
   created: number;
   duplicated: number;
   rejected: number;
+  /** 新订单里唯一高置信命中 listing 的条数。 */
+  attributed: number;
+  /** 新订单里命中多条或低置信、留给人工确认的条数。 */
+  pending: number;
+  /** 新订单里没有任何 listing 候选的条数。 */
+  unmatched: number;
   createdOrders: string[];
 }
 
@@ -91,6 +101,9 @@ export async function syncOrders(
     created: 0,
     duplicated: 0,
     rejected: 0,
+    attributed: 0,
+    pending: 0,
+    unmatched: 0,
     createdOrders: [],
   };
 
@@ -103,6 +116,7 @@ export async function syncOrders(
 
   const today = options.today ?? new Date().toISOString().slice(0, 10);
   const result: OrderSyncResult = { ...empty, skipped: false, fetched: orders.length };
+  const listings = listAttributableListings(db, actor.sub);
 
   for (const order of orders) {
     const status = readText(order.status, 40);
@@ -116,15 +130,28 @@ export async function syncOrders(
     }
 
     const title = readText(order.item_title, 120);
+    const match = matchOrderToListing(
+      {
+        externalProductId: readText(order.item_id, 80),
+        itemTitle: title,
+      },
+      listings,
+    );
+    const listingId = match.status === "matched" ? match.listingId : null;
+
     try {
       addRevenueEntry(db, actor, {
         entryDate: dateKeyOf(order, today),
         amountFen,
+        listingId,
         externalOrderId: orderId,
-        note: title ? `${title}（本机工具同步）` : "本机工具同步",
+        note: orderSyncNote(title),
       });
       result.created += 1;
       result.createdOrders.push(orderId);
+      if (match.status === "matched") result.attributed += 1;
+      else if (match.status === "pending") result.pending += 1;
+      else result.unmatched += 1;
     } catch (error) {
       if (error instanceof ConflictError) {
         result.duplicated += 1;

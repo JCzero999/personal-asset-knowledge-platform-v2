@@ -62,6 +62,30 @@ export function deliveryOverview(
 
 export { analyzeBusiness, monthBounds } from "./logic/analysis";
 export { DEAD_ORDER_STATES, syncOrders, type OrderSyncResult } from "./logic/order-sync";
+export {
+  MIN_CONTAINMENT_TITLE_LENGTH,
+  matchOrderToListing,
+  normalizeListingTitle,
+  orderSyncNote,
+  orderTitleFromNote,
+  type ListingCandidate,
+  type MatchCandidate,
+  type MatchTier,
+  type OrderIdentity,
+  type OrderMatch,
+} from "./logic/order-mapping";
+export {
+  ATTRIBUTABLE_LISTING_STATES,
+  backfillOrderAttribution,
+  listAttributableListings,
+  orderAttributionOverview,
+  type OrderAttributionItem,
+  type OrderAttributionMatchItem,
+  type OrderAttributionOverview,
+  type OrderAttributionReason,
+  type OrderAttributionRun,
+  type OrderAttributionStatus,
+} from "./logic/order-attribution";
 export { addOperatingCost, deleteOperatingCost, listOperatingCosts, parseCostBody } from "./logic/cost-service";
 export {
   DELIVERY_CHANNELS,

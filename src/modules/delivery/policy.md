@@ -17,6 +17,14 @@
 
 在 `logic/channels.ts` 的 `DELIVERY_CHANNELS` 里加一条：`id`、`name`、`state`、`capabilities`、`mediums`、`operator`、`note`。不加新表、不改 API。
 
+## 订单归因
+
+- 候选只取本人、`listed` / `delisted` 的 listing；`skipped` / `creating` / `failed` 不参与。
+- 匹配顺序固定：平台商品 ID → 标题精确（规范化后）→ 标题包含且较短一方 ≥ 6 字符。
+- 同一级命中多条、或只满足低置信包含，一律进「待人工确认」，不写 `listing_id`；没有候选记「未匹配」。
+- 只填空的 `listing_id`，已有归因不覆盖。同步时自动匹配新订单；历史订单用 `npm run delivery:map-orders` 回填，默认 dry-run。
+- 归因只改 `revenue_entries.listing_id`，不改金额、日期、来源、订单号，也不改收入汇总与销售反馈的计算规则。
+
 ## 失败与降级
 
 - 没有开支记录时，净额等于收入，`ordersToBreakeven` 给 `null` 而不是 0。

@@ -2188,9 +2188,11 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 | POST | `/api/admin/delivery/costs` | `settings:write` | `{ spentAt?, category, label, amountFen, note? }` |
 | DELETE | `/api/admin/delivery/costs/{id}` | `settings:write` | 只删自己名下的记录 |
 | POST | `/api/admin/generated-packs/{id}/promote` | `object:write` | `{ packId, objectId, title }`；已入过库返回 409 |
-| POST | `/api/admin/delivery/orders/sync` | `settings:write` | `{ skipped, reason, fetched, created, duplicated, rejected, createdOrders }` |
+| POST | `/api/admin/delivery/orders/sync` | `settings:write` | `{ skipped, reason, fetched, created, duplicated, rejected, attributed, pending, unmatched, createdOrders }`；新订单会按商品 ID / 标题尝试归因到 listing |
 
 生成物写 `generated_packs`，不写 `objects`，不参与现有打分。闲鱼上架只走闲管家开放平台官方接口；官方没有无物流发货接口，自动发货由管家侧发送交付链接。
+
+订单归因（自闭环第 5a 项）：`attributed` 是唯一高置信命中并写入 `listing_id` 的条数，`pending` 是命中多条或低置信、留给人工确认的条数，`unmatched` 是没有任何候选的条数。`GET /api/admin/delivery` 的响应形状不变；归因状态在 `/admin/delivery` 页面直接读库展示。一次性回填用 `npm run delivery:map-orders`（默认 dry-run，`-- --apply` 才写库）。
 
 2026-12-05：新增 7 个 `route.ts`、8 条方法；当前 83 条方法、69 个 JSON 路由文件、共 71 个 `route.ts`。
 2026-12-06：新增交付与经营接口 3 个 `route.ts`、4 条方法（ADR-066）；再新增入库与订单回写 2 个 `route.ts`、2 条方法（ADR-067）。

@@ -2,7 +2,8 @@ import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import { DeliveryCostForm } from "@/components/delivery-cost-form";
 import { Icon } from "@/components/icon";
 import { formatFen, localDateKey } from "@/lib/commerce";
-import { capabilityLabel, deliveryOverview } from "@/modules/delivery";
+import { capabilityLabel, deliveryOverview, orderAttributionOverview } from "@/modules/delivery";
+import type { OrderAttributionItem } from "@/modules/delivery";
 import { COST_CATEGORY_LABELS } from "@/lib/delivery";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
@@ -18,6 +19,29 @@ const CHANNEL_STATE_LABELS = {
   paused: "暂停",
 } as const;
 
+const ATTRIBUTION_STATUS_LABELS = {
+  attributed: "已归因",
+  pending: "待确认",
+  unmatched: "未匹配",
+  manual: "手工记账",
+} as const;
+
+function attributionDetail(item: OrderAttributionItem): string {
+  if (item.status === "attributed") return item.listingTitle ?? "已关联 listing";
+  if (item.status === "manual") return "手工记账，没有订单商品信息";
+  if (item.reason === "ready_to_backfill") {
+    return `可回填：${item.candidates[0]?.title ?? "—"}（运行 npm run delivery:map-orders -- --apply）`;
+  }
+  if (item.reason === "multiple_candidates") {
+    return `命中多条：${item.candidates.map((candidate) => candidate.title).join(" / ")}`;
+  }
+  if (item.reason === "low_confidence") {
+    return `低置信候选：${item.candidates.map((candidate) => candidate.title).join(" / ")}`;
+  }
+  if (item.reason === "no_title") return "订单没有商品标题";
+  return "没有匹配的 listing";
+}
+
 export default async function DeliveryPage() {
   const session = await requireSession();
   if (!hasPermission(session, "system:read")) {
@@ -27,6 +51,7 @@ export default async function DeliveryPage() {
   const db = getDb();
   const now = new Date();
   const overview = deliveryOverview(db, session.sub, now);
+  const attribution = orderAttributionOverview(db, session.sub);
   const analysis = overview.analysis;
   const canWrite = hasPermission(session, "settings:write");
   const vocabulary = listVocabulary(db);
@@ -158,6 +183,68 @@ export default async function DeliveryPage() {
             </p>
           </div>
         </div>
+      </section>
+
+      <section className="panel admin-table-panel" aria-label="订单归因">
+        <div className="panel-heading">
+          <div>
+            <h2>订单归因</h2>
+            <p>
+              已归因 {attribution.attributed} 笔，待确认 {attribution.pending} 笔，未匹配{" "}
+              {attribution.unmatched} 笔
+              {attribution.manual > 0 ? `，手工记账 ${attribution.manual} 笔` : ""}
+              。只加归因状态，收入金额与口径不变；待确认的单不猜，留给你确认。
+            </p>
+          </div>
+        </div>
+        {attribution.pendingItems.length > 0 ? (
+          <div className="empty-copy">
+            <strong>待人工确认 {attribution.pendingItems.length} 笔</strong>
+            <ul>
+              {attribution.pendingItems.slice(0, 10).map((item) => (
+                <li key={item.entryId}>
+                  {item.entryDate} · {item.externalOrderId ?? "无订单号"} ·{" "}
+                  {item.title || "无商品标题"}：{attributionDetail(item)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {attribution.items.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-copy">
+              <strong>还没有同步订单</strong>
+              <p>本机工具同步成交订单后，会在这里显示已归因 / 待确认 / 未匹配。</p>
+            </div>
+          </div>
+        ) : (
+          <div className="admin-table-scroll">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">日期</th>
+                  <th scope="col">订单号</th>
+                  <th scope="col">商品标题</th>
+                  <th scope="col">金额</th>
+                  <th scope="col">归因状态</th>
+                  <th scope="col">说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                {attribution.items.slice(0, 20).map((item) => (
+                  <tr key={item.entryId}>
+                    <td>{item.entryDate}</td>
+                    <td>{item.externalOrderId ?? "—"}</td>
+                    <td>{item.title || "—"}</td>
+                    <td>{formatFen(item.amountFen)}</td>
+                    <td>{ATTRIBUTION_STATUS_LABELS[item.status]}</td>
+                    <td>{attributionDetail(item)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {canWrite ? (
