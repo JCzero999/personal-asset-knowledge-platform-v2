@@ -219,7 +219,7 @@ export default async function DemandTopicsPage({
                   <th scope="col">最近采集</th>
                   <th scope="col">来源</th>
                   <th scope="col">结果</th>
-                  <th scope="col">读到 / 新增 / 重复</th>
+                  <th scope="col">读到 / 过滤 / 新增 / 重复</th>
                   <th scope="col">原因</th>
                 </tr>
               </thead>
@@ -229,7 +229,7 @@ export default async function DemandTopicsPage({
                     <td><time dateTime={run.finishedAt}>{formatDateTime(run.finishedAt)}</time></td>
                     <td>{RADAR_PLATFORM_LABEL[run.platform]}</td>
                     <td>{run.status}</td>
-                    <td>{run.candidatesFound} / {run.inserted} / {run.duplicates}</td>
+                    <td>{run.candidatesFound} / {run.filtered} / {run.inserted} / {run.duplicates}</td>
                     <td>{run.reason ?? "—"}</td>
                   </tr>
                 ))}

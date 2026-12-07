@@ -1,3 +1,15 @@
+## 2026-12-08（选题雷达：落库前过滤搜索页 UI 噪声 URL）
+
+- 真实一轮里混进 2 条非条目页候选（小红书「大家都在搜」指向 `https://www.xiaohongshu.com/`，抖音一条指向 `https://www.douyin.com/`）。新增 `src/modules/radar/logic/url-policy.ts`，按平台只放行条目页：
+  - 小红书 `^/explore/<id>` 或 `^/discovery/item/<id>`；
+  - 抖音 `^/video/<id>` 或 `^/note/<id>`；
+  - B站 `^/video/BV…` 或 `^/cheese/play/…`；
+  - 公众号 / 视频号没有采集入口，任何 URL 都不收。
+- `insertRadarCandidates` 在落库前调用 `isRadarItemUrl`；不匹配的条目不写候选，返回并记录 `filtered` 数。关键词轮换、限速与跳过不耗额度逻辑不变；`ok` 轮即使条目全被过滤仍会前进关键词。
+- 新增迁移 `0034_radar_filtered.sql`：`radar_collect_runs.filtered`（默认 0）；页面「最近采集」列改为「读到 / 过滤 / 新增 / 重复」，审计 `radar.collect` 也带 `filtered`。
+- 测试：`tests/modules/radar.test.ts` 新增 2 条——噪声 URL 被过滤并计数（读到 3 / 过滤 1 / 新增 2）、三平台条目页规则表；`tests/server/radar-migration.test.ts` 增加 `filtered` 列断言；迁移数断言 34 → 35。真实抓取不在测试里跑。
+- 文档：`docs/modules/radar.md` 边界 / 数据 / 失败降级；`docs/06_API.md` 7.14 运行记录字段；`plan.md` v1.1 条目补一句。
+
 ## 2026-12-08（选题雷达 v1.1：按领域关键词搜索，每源每轮一个词）
 
 - 新增 ADR-086：雷达从「只读首页 feed」扩展为按领域关键词搜索，优先抓简历 / 求职 / 转行 / 面试 / 应届相关选题；其余边界不变——只读公开页、限速、可一键关、不搬正文、不存身份。

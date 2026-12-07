@@ -1587,6 +1587,7 @@ export const radarCollectRuns = sqliteTable(
     batchId: text("batch_id").notNull(),
     status: text("status").notNull(),
     candidatesFound: integer("candidates_found").notNull().default(0),
+    filtered: integer("filtered").notNull().default(0),
     inserted: integer("inserted").notNull().default(0),
     duplicates: integer("duplicates").notNull().default(0),
     reason: text("reason"),
@@ -1601,7 +1602,7 @@ export const radarCollectRuns = sqliteTable(
     check("radar_collect_runs_status_check", sql`status in ('ok', 'skipped', 'failed')`),
     check(
       "radar_collect_runs_counts_check",
-      sql`candidates_found >= 0 AND inserted >= 0 AND duplicates >= 0`,
+      sql`candidates_found >= 0 AND filtered >= 0 AND inserted >= 0 AND duplicates >= 0`,
     ),
     check(
       "radar_collect_runs_reason_check",

@@ -73,6 +73,7 @@ export interface RadarCollectPlatformReport {
   /** 这一轮命中的搜索关键词；用 feed 时为 null。 */
   keyword?: string | null;
   candidatesFound: number;
+  filtered: number;
   inserted: number;
   duplicates: number;
   reason: string | null;
@@ -84,6 +85,7 @@ export interface RadarCollectReport {
   batchId: string;
   inserted: number;
   duplicates: number;
+  filtered: number;
   platforms: RadarCollectPlatformReport[];
 }
 
@@ -92,6 +94,7 @@ export interface RadarRunView {
   platform: RadarPlatform;
   status: "ok" | "skipped" | "failed";
   candidatesFound: number;
+  filtered: number;
   inserted: number;
   duplicates: number;
   reason: string | null;
@@ -109,7 +112,7 @@ export function describeRadarReport(report: RadarCollectReport): string {
     const name = `${RADAR_PLATFORM_LABEL[item.platform]}${item.keyword ? `「${item.keyword}」` : ""}`;
     if (item.status === "skipped") return `${name}跳过${item.reason ? `（${item.reason}）` : ""}`;
     if (item.status === "failed") return `${name}失败${item.reason ? `（${item.reason}）` : ""}`;
-    return `${name}新增 ${item.inserted}，重复 ${item.duplicates}`;
+    return `${name}新增 ${item.inserted}，重复 ${item.duplicates}${item.filtered > 0 ? `，过滤 ${item.filtered}` : ""}`;
   });
   return `新增 ${report.inserted} 条。${parts.join("；")}`;
 }

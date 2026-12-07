@@ -22,6 +22,7 @@ import {
   normalizeRadarTitle,
   radarFingerprint,
 } from "./fingerprint";
+import { isRadarItemUrl } from "./url-policy";
 
 /**
  * 选题雷达候选（ADR-083）。
@@ -98,14 +99,20 @@ export function insertRadarCandidates(
   items: RadarBridgeItem[],
   nowIso: string,
   options: { keyword?: string | null } = {},
-): { inserted: number; duplicates: number } {
+): { inserted: number; duplicates: number; filtered: number } {
   let inserted = 0;
   let duplicates = 0;
+  let filtered = 0;
   const keyword = typeof options.keyword === "string" ? options.keyword.trim() : "";
 
   for (const item of items) {
     const normalized = normalizeRadarCandidate(item);
     if (!normalized) continue;
+    // 只收条目页；搜索页 UI 噪声（首页、大家都在搜等）不落候选。
+    if (!isRadarItemUrl(platform, normalized.url)) {
+      filtered += 1;
+      continue;
+    }
     const signals = keyword
       ? { ...normalized.signals, 信号源: `搜索:${keyword}` }
       : normalized.signals;
@@ -132,7 +139,7 @@ export function insertRadarCandidates(
     else duplicates += 1;
   }
 
-  return { inserted, duplicates };
+  return { inserted, duplicates, filtered };
 }
 
 export function listRadarCandidates(

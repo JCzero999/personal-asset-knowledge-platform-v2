@@ -2272,7 +2272,8 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 - **关键词（ADR-086）**：`radar_settings.keywords` 默认 `简历 / 求职 / 转行 / 面试 / 应届`；每源每轮只取 1 个词，成功读到一页后轮换；搜索候选的 `signals` 带 `信号源=搜索:<词>`。清空关键词回到 feed。
 - **限速**：每源每轮 1 次列表 / 搜索页；同源两轮间隔 ≥30 秒；每源每天 ≤3 轮；运营循环每天固定窗口（默认 `04:40` 后，`RADAR_COLLECT_HOUR` 可改小时）触发一轮。`skipped` 不消耗每日额度。
 - **开关**：总开关与每源开关默认开启；关闭后不抓、不写候选，「立即采集」也只返回 `skipped`。
-- **候选对象**：`id`、`platform`、`title`、`url`、`signals`（JSON，点赞 / 阅读 / 热度 / 排名等）、`summary`（≤120 字）、`firstSeenAt`、`status`、`promotedTopicId`。不包含正文、图片、作者或账号。
+- **候选对象**：`id`、`platform`、`title`、`url`、`signals`（JSON，点赞 / 阅读 / 热度 / 排名等）、`summary`（≤120 字）、`firstSeenAt`、`status`、`promotedTopicId`。不包含正文、图片、作者或账号。落库前按平台只收条目页 URL（小红书 `/explore` / `/discovery/item`，抖音 `/video` / `/note`，B站 `/video/BV…` / `/cheese/play`），其余不写候选。
+- **运行记录**：`runs` 每条含 `candidatesFound` / `filtered` / `inserted` / `duplicates` / `reason`；`filtered` 是被条目页 URL 规则过滤掉的搜索页 UI 噪声数。
 - **通过之后**：写 `demand_topics`，`status=pending`，渠道按平台记 `xiaohongshu` / `wechat_mp` / `douyin` / `bilibili` / `wechat_channels`，`source_topic_id = radar:<候选 id>`；不自动 `approved`、不送自动审核白名单、不自动装配。
 - **去重**：标题按 NFKC、小写、去空白与标点生成指纹；`(owner_sub, fingerprint)` 唯一，重复只计 `duplicates`。
 

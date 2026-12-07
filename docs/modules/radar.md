@@ -30,6 +30,13 @@
 
 ## 边界
 
+- **只收条目页（ADR-086 修订）。** 搜索页会混进「大家都在搜」、首页、登录跳转等 UI 噪声；落库前按平台校验 URL：
+  - 小红书：`/explore/<id>` 或 `/discovery/item/<id>`；
+  - 抖音：`/video/<id>` 或 `/note/<id>`；
+  - B站：`/video/BV…` 或 `/cheese/play/…`；
+  - 公众号 / 视频号没有采集入口，任何 URL 都不收。
+
+  不匹配的条目不写候选，运行记录里的 `filtered` 计数会把它记下来，便于核对「读到 / 过滤 / 新增 / 重复」。
 - **只读。** 只打开公开列表 / 热点 / 搜索页，滚动首屏；不翻页、不进正文、不进私信、不点发布 / 点赞 / 关注 / 转发。
 - **不搬正文。** 只存标题、公开链接、列表信号与 ≤120 字摘要；不存正文全文、图片或原始响应。
 - **不存身份。** 标题与摘要先去掉账号 / 邮箱 / @ / 链接；不存作者、昵称、头像、uid、Cookie。
@@ -42,7 +49,7 @@
 
 - `radar_settings`：总开关、每源开关与 `keywords`（JSON 数组，ADR-086）。
 - `radar_candidates`：候选；`status` 为 `pending / approved / dismissed / promoted`，`promoted_topic_id` 回指需求主题；`(owner_sub, fingerprint)` 唯一去重。
-- `radar_collect_runs`：每轮每个来源的状态、读到 / 新增 / 重复与原因；不存页面原文。
+- `radar_collect_runs`：每轮每个来源的状态、读到 / 过滤 / 新增 / 重复与原因；不存页面原文。
 - 关键词轮换索引：通用 `settings` 表的 `radar:keyword_index:<platform>`，成功读到一页后 +1。
 - 需求渠道：`demand_topics.channel` 新增 `xiaohongshu / wechat_mp / bilibili / wechat_channels`；来源 `source_topic_id = radar:<候选 id>`。
 
@@ -52,6 +59,7 @@
 - 登录失效 / 页面改版 / 0 条目：`skipped`，写原因。
 - 桥接返回失败或抛错：`failed`，写原因，不写假候选。
 - 重复标题：按指纹去重，只计 `duplicates`，不覆盖旧候选。
+- URL 噪声：搜索页 UI（首页、「大家都在搜」、登录跳转等）不是条目页，不写候选，只计 `filtered`。
 
 ## 真实抓取前置条件
 

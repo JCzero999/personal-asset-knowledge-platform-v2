@@ -115,6 +115,7 @@ function toRunView(row: typeof radarCollectRuns.$inferSelect): RadarRunView {
     platform: row.platform as RadarPlatform,
     status: row.status as RadarRunView["status"],
     candidatesFound: row.candidatesFound,
+    filtered: row.filtered,
     inserted: row.inserted,
     duplicates: row.duplicates,
     reason: row.reason,
@@ -205,6 +206,7 @@ function recordRun(
     batchId: string;
     status: RadarRunView["status"];
     candidatesFound: number;
+    filtered: number;
     inserted: number;
     duplicates: number;
     reason: string | null;
@@ -220,6 +222,7 @@ function recordRun(
       batchId: input.batchId,
       status: input.status,
       candidatesFound: input.candidatesFound,
+      filtered: input.filtered,
       inserted: input.inserted,
       duplicates: input.duplicates,
       reason: input.reason,
@@ -246,6 +249,7 @@ function reportPlatform(
     status,
     keyword,
     candidatesFound: 0,
+    filtered: 0,
     inserted: 0,
     duplicates: 0,
     reason,
@@ -274,6 +278,7 @@ export async function collectRadar(
       batchId,
       inserted: 0,
       duplicates: 0,
+      filtered: 0,
       platforms: RADAR_SOURCES.map((source) =>
         reportPlatform(source.platform, "skipped", "选题雷达总开关关闭"),
       ),
@@ -284,6 +289,7 @@ export async function collectRadar(
   const outcomes: RadarCollectPlatformReport[] = [];
   let insertedTotal = 0;
   let duplicatesTotal = 0;
+  let filteredTotal = 0;
 
   for (const source of RADAR_SOURCES) {
     const platform = source.platform;
@@ -301,6 +307,7 @@ export async function collectRadar(
         batchId,
         status: "skipped",
         candidatesFound: 0,
+        filtered: 0,
         inserted: 0,
         duplicates: 0,
         reason,
@@ -319,6 +326,7 @@ export async function collectRadar(
         batchId,
         status: "skipped",
         candidatesFound: 0,
+        filtered: 0,
         inserted: 0,
         duplicates: 0,
         reason,
@@ -336,6 +344,7 @@ export async function collectRadar(
         batchId,
         status: "skipped",
         candidatesFound: 0,
+        filtered: 0,
         inserted: 0,
         duplicates: 0,
         reason,
@@ -358,6 +367,7 @@ export async function collectRadar(
         batchId,
         status: "skipped",
         candidatesFound: 0,
+        filtered: 0,
         inserted: 0,
         duplicates: 0,
         reason,
@@ -386,6 +396,7 @@ export async function collectRadar(
         batchId,
         status: unavailable ? "skipped" : "failed",
         candidatesFound: 0,
+        filtered: 0,
         inserted: 0,
         duplicates: 0,
         reason,
@@ -409,6 +420,7 @@ export async function collectRadar(
         batchId,
         status: result.skipped ? "skipped" : "failed",
         candidatesFound: items.length,
+        filtered: 0,
         inserted: 0,
         duplicates: 0,
         reason,
@@ -441,11 +453,13 @@ export async function collectRadar(
     }
     insertedTotal += tallied.inserted;
     duplicatesTotal += tallied.duplicates;
+    filteredTotal += tallied.filtered;
     recordRun(db, actor.sub, {
       platform,
       batchId,
       status: "ok",
       candidatesFound: items.length,
+      filtered: tallied.filtered,
       inserted: tallied.inserted,
       duplicates: tallied.duplicates,
       reason:
@@ -460,6 +474,7 @@ export async function collectRadar(
       status: "ok",
       keyword,
       candidatesFound: items.length,
+      filtered: tallied.filtered,
       inserted: tallied.inserted,
       duplicates: tallied.duplicates,
       reason:
@@ -475,6 +490,7 @@ export async function collectRadar(
     batchId,
     inserted: insertedTotal,
     duplicates: duplicatesTotal,
+    filtered: filteredTotal,
     platforms: outcomes,
   };
 
@@ -487,11 +503,13 @@ export async function collectRadar(
       trigger: report.trigger,
       inserted: report.inserted,
       duplicates: report.duplicates,
+      filtered: report.filtered,
       platforms: report.platforms.map((item) => ({
         platform: item.platform,
         label: RADAR_PLATFORM_LABEL[item.platform],
         status: item.status,
         keyword: item.keyword ?? null,
+        filtered: item.filtered,
         inserted: item.inserted,
         duplicates: item.duplicates,
         reason: item.reason,

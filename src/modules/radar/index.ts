@@ -42,6 +42,7 @@ export {
   normalizeRadarTitle,
   radarFingerprint,
 } from "./logic/fingerprint";
+export { isRadarItemUrl } from "./logic/url-policy";
 export {
   advanceRadarKeywordIndex,
   DEFAULT_RADAR_KEYWORDS,

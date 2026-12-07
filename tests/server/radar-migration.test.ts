@@ -133,6 +133,12 @@ describe("0031 选题雷达迁移", () => {
       "应届",
     ]);
 
+    // 0034 给运行记录加了 filtered（被 URL 规则过滤的条数）。
+    const runColumns = upgraded.sqlite
+      .prepare("pragma table_info(radar_collect_runs)")
+      .all() as Array<{ name: string }>;
+    expect(runColumns.map((row) => row.name)).toContain("filtered");
+
     // 新渠道可以写入；未知渠道仍被拒绝。
     const actor = { sub: "owner-migrate", userId: null, permissions: ["settings:write"] };
     const topic = createRadarDemandTopic(

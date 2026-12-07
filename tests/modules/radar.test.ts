@@ -6,6 +6,7 @@ import {
   DEFAULT_RADAR_KEYWORDS,
   dismissRadarCandidate,
   getRadarSource,
+  isRadarItemUrl,
   listRadarCandidates,
   normalizeRadarCandidate,
   normalizeRadarKeywords,
@@ -479,6 +480,76 @@ describe("选题雷达", () => {
     expect(getRadarSource("wechat_mp")?.search).toBeNull();
     expect(getRadarSource("wechat_channels")?.search).toBeNull();
     expect(resolveRadarTarget(getRadarSource("wechat_mp")!, "简历")).toBeNull();
+  });
+
+  it("只收条目页 URL：搜索页 UI 噪声在落库前被过滤并计数", async () => {
+    onlyXiaohongshu(handle);
+    const bridge = new FakeRadarBridge();
+    bridge.result = {
+      ok: true,
+      items: [
+        {
+          title: "大家都在搜：简历模板",
+          url: "https://www.xiaohongshu.com/",
+          summary: "",
+          signals: {},
+        },
+        {
+          title: "正常笔记一",
+          url: "https://www.xiaohongshu.com/explore/abc123",
+          summary: "正常笔记一",
+          signals: { 点赞: "12" },
+        },
+        {
+          title: "正常发现页笔记",
+          url: "https://www.xiaohongshu.com/discovery/item/def456",
+          summary: "正常发现页笔记",
+          signals: {},
+        },
+      ],
+    };
+
+    const report = await collectRadar(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 8, 5, 0, 0),
+      trigger: "manual",
+    });
+
+    expect(report.platforms[0]?.status).toBe("ok");
+    expect(report.platforms[0]?.candidatesFound).toBe(3);
+    expect(report.platforms[0]?.filtered).toBe(1);
+    expect(report.platforms[0]?.inserted).toBe(2);
+    expect(report.filtered).toBe(1);
+    expect(report.inserted).toBe(2);
+    expect(
+      handle.db.select().from(radarCandidates).all().map((row) => row.title).sort(),
+    ).toEqual(["正常发现页笔记", "正常笔记一"]);
+    const run = handle.db.select().from(radarCollectRuns).all()[0]!;
+    expect(run.filtered).toBe(1);
+    expect(run.inserted).toBe(2);
+  });
+
+  it("三平台条目页 URL 规则：只放行条目路径，首页 / 搜索页 / 其它平台拒绝", () => {
+    const cases = [
+      ["xiaohongshu", "https://www.xiaohongshu.com/explore/6aaff4af0000000026032c6a", true],
+      ["xiaohongshu", "https://www.xiaohongshu.com/discovery/item/abc123", true],
+      ["xiaohongshu", "https://www.xiaohongshu.com/", false],
+      ["xiaohongshu", "https://www.xiaohongshu.com/search_result?keyword=x", false],
+      ["douyin", "https://www.douyin.com/video/7123456789", true],
+      ["douyin", "https://www.douyin.com/note/7123456789", true],
+      ["douyin", "https://www.douyin.com/", false],
+      ["douyin", "https://www.douyin.com/search/x", false],
+      ["bilibili", "https://www.bilibili.com/video/BV1kJ2vBJES4/", true],
+      ["bilibili", "https://www.bilibili.com/cheese/play/ss531567674?x=1", true],
+      ["bilibili", "https://www.bilibili.com/v/popular/all", false],
+      ["bilibili", "https://www.bilibili.com/", false],
+      ["wechat_mp", "https://mp.weixin.qq.com/s/abc", false],
+      ["wechat_channels", "https://channels.weixin.qq.com/", false],
+    ] as const;
+
+    for (const [platform, url, expected] of cases) {
+      expect(isRadarItemUrl(platform, url), `${platform} ${url}`).toBe(expected);
+    }
   });
 
   it("空关键词退回 v1 feed：桥接不带关键词，候选不加搜索信号", async () => {
