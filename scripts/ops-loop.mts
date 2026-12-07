@@ -17,10 +17,13 @@ import { syncOrders } from "../src/modules/delivery/logic/order-sync";
 import { runDemandCollectTick } from "../src/modules/demand";
 import {
   collectOwnComments,
+  createOpsNotifiersFromEnv,
+  DEFAULT_APP_PROBE_URL,
   readAutoReviewSettings,
   readMediaSettings,
   resolveOwnerActor,
   runMediaTick,
+  safeRunOpsHealthCheck,
 } from "../src/modules/media";
 import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
@@ -35,12 +38,16 @@ const OWNER = process.env.OPS_OWNER_SUB || "gdv8t04dw4ca";
 const OPS_DIR = "data/ops";
 const SNAPSHOTS = `${OPS_DIR}/snapshots.jsonl`;
 const STATUS = `${OPS_DIR}/status.json`;
+const ALERTS = `${OPS_DIR}/alerts.json`;
+const ALERT_HISTORY = `${OPS_DIR}/alerts.jsonl`;
 const LOOP_PID_FILE = `${OPS_DIR}/loop.pid`;
 const TOOL = (process.env.XIANYU_BRIDGE_BASE_URL || "").replace(/\/$/, "");
 const TOKEN = process.env.XIANYU_BRIDGE_TOKEN || "";
 const INTERVAL_MS = 10 * 60 * 1000;
 const BRIDGE_BASE = (process.env.MEDIA_BRIDGE_BASE_URL || `http://127.0.0.1:${process.env.MEDIA_BRIDGE_PORT || 9400}`).replace(/\/$/, "");
 const BRIDGE_TOKEN = process.env.MEDIA_BRIDGE_TOKEN || "";
+const APP_PROBE_URL = process.env.OPS_APP_PROBE_URL || DEFAULT_APP_PROBE_URL;
+const NOTIFIERS = createOpsNotifiersFromEnv({ historyFile: ALERT_HISTORY });
 const startedAt = stamp();
 let tickCount = 0;
 
@@ -132,34 +139,6 @@ async function snapshot(): Promise<void> {
 
   appendFileSync(SNAPSHOTS, `${JSON.stringify(row)}\n`);
   console.log(stamp(), "今日排名快照已写入");
-}
-
-/** 探一次本机发布桥接；连不上只记 down，不让整轮失败。 */
-async function bridgeHealth(): Promise<{
-  up: boolean;
-  wechatApi: boolean;
-  checked_at: string;
-  message?: string;
-}> {
-  const checked_at = stamp();
-  if (!BRIDGE_TOKEN) {
-    return { up: false, wechatApi: false, checked_at, message: "没有配置 MEDIA_BRIDGE_TOKEN" };
-  }
-  try {
-    const response = await fetch(`${BRIDGE_BASE}/health`, {
-      headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` },
-      signal: AbortSignal.timeout(3000),
-    });
-    const body = (await response.json()) as { ok?: boolean; wechatApi?: boolean; message?: string };
-    return {
-      up: response.ok && body.ok === true,
-      wechatApi: body.wechatApi === true,
-      checked_at,
-      message: body.message,
-    };
-  } catch (error) {
-    return { up: false, wechatApi: false, checked_at, message: String(error).slice(0, 160) };
-  }
 }
 
 function writeStatus(db: ReturnType<typeof openDatabase>["db"], extra: Record<string, unknown>): void {
@@ -280,7 +259,39 @@ async function tickOnce(): Promise<void> {
       console.log(stamp(), "快照失败：", error);
     }
 
-    const bridge = await bridgeHealth();
+    // 保活检查放在主业务之后、写 status 之前：失败只记录，不影响上面的 tick。
+    // 心跳告警由独立的 ops-watchdog 负责，这里只管桥接 / 登录态 / 应用，避免重复告警。
+    const health = await safeRunOpsHealthCheck({
+      now: new Date(),
+      statusFile: STATUS,
+      alertsFile: ALERTS,
+      historyFile: ALERT_HISTORY,
+      bridgeBase: BRIDGE_BASE,
+      bridgeToken: BRIDGE_TOKEN,
+      appUrl: APP_PROBE_URL,
+      notifiers: NOTIFIERS,
+      alertChecks: ["bridge", "login", "app"],
+    });
+    if (!health.ok) {
+      console.log(stamp(), "保活检查失败：", health.error);
+    } else {
+      for (const alert of [...health.result.newAlerts, ...health.result.recovered]) {
+        console.log(stamp(), "保活提醒：", alert.message);
+      }
+      if (health.result.notifierErrors.length > 0) {
+        console.log(stamp(), "保活通知部分失败：", health.result.notifierErrors.join("；"));
+      }
+    }
+
+    const bridgeCheck = health.ok
+      ? health.result.checks.find((check) => check.id === "bridge")
+      : undefined;
+    const bridge = {
+      up: bridgeCheck?.state === "ok",
+      wechatApi: bridgeCheck?.meta?.wechatApi === true,
+      checked_at: bridgeCheck?.checkedAt ?? stamp(),
+      message: bridgeCheck?.detail,
+    };
     const settings = readMediaSettings(handle.db, ownerActor.sub);
     const autoReviewSettings = readAutoReviewSettings(handle.db, ownerActor.sub);
     tickCount += 1;
@@ -295,6 +306,16 @@ async function tickOnce(): Promise<void> {
       media,
       comments,
       bridge,
+      checks: health.ok ? health.result.checks : [],
+      health: health.ok
+        ? {
+            checkedAt: health.result.checkedAt,
+            activeFaults: health.result.activeFaults,
+            newAlerts: health.result.newAlerts.length,
+            recovered: health.result.recovered.length,
+            notifierErrors: health.result.notifierErrors,
+          }
+        : { error: health.error },
       tick_count: tickCount,
       loop_started_at: startedAt,
     });

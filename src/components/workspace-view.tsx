@@ -319,10 +319,24 @@ function Overview({
             <span>本机桥接{opsStatus?.bridge.up ? "在线" : "离线"}</span>
             <span className="health-sep">·</span>
             <span>
-              {opsStatus?.updatedAt
-                ? `上一轮 ${opsStatus.updatedAt.slice(11, 16)}`
+              {opsStatus?.updatedAtLocal
+                ? `上一轮 ${opsStatus.updatedAtLocal}`
                 : "运营循环还没跑过"}
             </span>
+            {opsStatus?.heartbeatStale ? (
+              <>
+                <span className="health-sep">·</span>
+                <span className="health-warn">心跳不新鲜</span>
+              </>
+            ) : null}
+            {opsStatus && opsStatus.activeFaults.length > 0 ? (
+              <>
+                <span className="health-sep">·</span>
+                <span className="health-warn">
+                  当前故障 {opsStatus.activeFaults.length} 项
+                </span>
+              </>
+            ) : null}
             {opsStatus && opsStatus.lastErrorCount > 0 ? (
               <>
                 <span className="health-sep">·</span>

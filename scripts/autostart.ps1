@@ -94,6 +94,18 @@ if (-not $Check -and -not $loopAlive -and $node) {
 }
 Report "运营循环" $loopAlive "scripts/ops-loop.mts，每 10 分钟"
 
+# 3b. 保活看门狗：运营循环自己停了也能提醒。只检查心跳，告警状态单独存放。
+$watchdogAlive = Test-PidFile (Join-Path $opsDir "watchdog.pid")
+if (-not $Check -and -not $watchdogAlive -and $node) {
+  Start-Process -FilePath $node -ArgumentList "node_modules/tsx/dist/cli.mjs", "scripts/ops-watchdog.mts" `
+    -WorkingDirectory $root -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $opsDir "watchdog.out.log") `
+    -RedirectStandardError (Join-Path $opsDir "watchdog.err.log")
+  Start-Sleep -Seconds 2
+  $watchdogAlive = Test-PidFile (Join-Path $opsDir "watchdog.pid")
+}
+Report "保活看门狗" $watchdogAlive "scripts/ops-watchdog.mts，每 10 分钟"
+
 # 4. 可选：应用本身
 if ($App) {
   if (-not $Check -and -not (Test-Port 3000)) {

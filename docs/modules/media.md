@@ -18,7 +18,7 @@
 - 粘贴导入评论：一行一条，最多 100 条；入库前去掉账号、邮箱、@ 与链接，重复行跳过并计数；可勾选导入后直接转成待审核需求主题。
 - 只读读取自己作品下的评论（默认关闭）：运营循环每天最多一次，把自己已发布且有公开链接的小红书作品交给本机桥接，在 `media-publish` Space 里先从自己的主页点开笔记（直接打开笔记链接缺 `xsec_token` 会 404），再只滚动读取可见评论文字。每次最多 5 条作品 / 50 条评论，作品间至少 2.5 秒；失败退避 30 分钟。评论只进线索箱，不自动转需求。
 - 发布设置、只读评论开关与需求自动审核设置都在这里改。
-- 本机循环心跳：`scripts/ops-loop.mts` 每轮写 `data/ops/status.json`（桥接是否在线、轮次、本轮错误数）；工作台卡片和 `/admin/media` 顶部会显示。
+- 本机循环心跳：`scripts/ops-loop.mts` 每轮写 `data/ops/status.json`（桥接是否在线、轮次、本轮错误数、保活 `checks`）；工作台卡片和 `/admin/media` 顶部会显示。时间按本机时区显示，底层同时保留 UTC 字段。
 
 ## 每期封面与自动配图
 
@@ -36,6 +36,15 @@
 - `data/ops/status.json` 在原有心跳字段之外增加 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`，直接回答「这一轮以谁的身份、用什么开关在跑」。
 - tick 有进程内重入锁：上一轮没结束时本次直接跳过并记一条日志，不排队。自动发布对文案状态 `publishing` 加 30 分钟超时（`PUBLISHING_STALE_MS`）：未超时跳过，等下一轮；超过 30 分钟视为上一轮中断，允许重试，并写审计 `media.publish.auto` 的 `staleRetried` 与 `reason` 留痕。期本身只从 `ready` / `scheduled` 调度，`publishing` 不会被重复选中。
 - 每日口径统一按本机本地日历：`publishedToday`、`ranToday`、今日运营汇总都先用 `localDateKey(now)` 取本地日期，再用 `localDayRange` 换成 UTC 区间查询。23:59 与次日 00:01 的两条记录属于不同的一天，不再出现 UTC+8 下早上 08:00 换日的问题。
+
+## 保活与掉线提醒
+
+- 检查项（`src/modules/media/logic/ops-health.ts`）：`heartbeat`（`status.json` 的 `lastTickAt` 超过 25 分钟）、`bridge`（`GET 127.0.0.1:9400/health`，Bearer token 只从环境读）、`login`（只在桥接明确返回平台登录标志时判定；桥接不可用记 `unknown`，不误报「没登录」）、`app`（`GET 127.0.0.1:3000/api/health`，1.5 秒超时）。`wechatApi=false` 表示公众号走页面填写，不是故障。
+- 每轮结果写 `data/ops/status.json` 的 `checks`，`/admin/media` 列出每项状态、失败原因和下一步；工作台「今日运营」卡显示心跳不新鲜或当前故障数。
+- 告警状态机：连续 2 次失败才发一次 down；同一故障已提醒过不重复；恢复后发一次 recovered 并清零；`unknown` 不累计、不误发恢复。状态持久化在 `data/ops/alerts.json`，事件追加 `data/ops/alerts.jsonl`；坏文件按空状态处理，不影响主 tick。
+- 通知适配器：`OpsNotifier` 接口，默认 `FileOpsNotifier` 只写本机；`WebhookOpsNotifier` 仅在环境变量 `OPS_ALERT_WEBHOOK_URL` 是 http(s) 地址时启用，仓库没有默认 URL，日志不打印 URL 或 token。桌面通知等其它渠道等主人选定后实现同一个接口；不接短信或付费服务。
+- 心跳由独立看门狗负责告警：`scripts/ops-watchdog.mts` 每 10 分钟读一次 `status.json`，用 `data/ops/watchdog-alerts.json` 单独存状态，避免和运营循环重复；`autostart.ps1` 会拉起它。运营循环内的保活检查不重复告警心跳，只记录结果。
+- 运行：`npm run ops:watchdog`（或由 `autostart.ps1` 启动）。外部 webhook 由主人选定渠道后再填 `.env.local`，不把 URL 写进仓库。
 
 ## 边界
 

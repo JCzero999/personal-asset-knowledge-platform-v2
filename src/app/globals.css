@@ -15027,6 +15027,62 @@ a.import-extract-item-name:hover {
   color: var(--warn-fg);
 }
 
+/* 保活检查：每项一行，故障项带下一步。 */
+.ops-checks {
+  margin-top: var(--sp-4);
+}
+
+.ops-check-list {
+  display: grid;
+  gap: var(--sp-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ops-check {
+  align-items: baseline;
+  color: var(--text-2);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  gap: 6px;
+}
+
+.ops-check strong {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.ops-check.is-fail strong {
+  color: var(--danger-fg);
+}
+
+.ops-check.is-unknown .health-dot {
+  background: var(--text-2);
+}
+
+.ops-alert-history {
+  border-top: 1px solid var(--line);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+}
+
+.ops-alert-history h3 {
+  font-size: 0.85rem;
+  margin: 0 0 var(--sp-2);
+}
+
+.ops-alert-history ul {
+  color: var(--text-2);
+  display: grid;
+  font-size: 0.8rem;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 @media (max-width: 800px) {
   .operations-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

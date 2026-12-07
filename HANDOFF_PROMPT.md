@@ -52,6 +52,7 @@ npm run build          # next build
 npm run media:check    # 桥接配置自检
 npm run media:login    # 在 ego lite 的 media-publish Space 打开小红书 / 公众号登录页
 npm run media:visuals -- --episode <id>   # 重画一期封面与正文图；加 --force 忽略内容 hash，CHROME_PATH 可指定 Chrome
+npm run ops:watchdog   # 独立保活看门狗，每 10 分钟检查运营循环心跳；autostart.ps1 会拉起
 ```
 
 本机跑单测用 `node node_modules/vitest/vitest.mjs run <file>`；这台机器上 `npx` 会跑到上级目录找包。
@@ -69,6 +70,7 @@ npm run media:visuals -- --episode <id>   # 重画一期封面与正文图；加
 - 运营循环 `scripts/ops-loop.mts` 每 10 分钟一轮：订单同步、需求采集、自媒体 tick、每日排名快照，并探一次桥接写心跳。tick 以 `OPS_OWNER_SUB` 对应的主人身份执行（启动时校验用户存在），有进程内重入锁；自动发布跳过 30 分钟内的 `publishing` 文案，超时重试；每日口径按本机本地日期。
 - `scripts/autostart.ps1` 开机拉起桥接与运营循环，`install-autostart.ps1` 创建的启动快捷方式带 `-App`，应用也一起起。
 - 心跳写在 `data/ops/status.json`（`bridge.up`、`tick_count`、`loop_started_at`，以及 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`），工作台「今日运营」卡与 `/admin/media` 顶部可见。
+- 保活与掉线提醒（2026-12-07，ADR-078）：运营循环每轮检查心跳 / 桥接 `/health` / 平台登录态 / 应用 3000 端口，结果写 `status.json` 的 `checks`；连续 2 次失败才发一次告警，恢复发一次并清零，状态与历史在 `data/ops/alerts.json` / `alerts.jsonl`。独立看门狗 `npm run ops:watchdog` 负责发现运营循环停掉，`autostart.ps1` 会拉起；默认只写本机、`/admin/media` 可见。外部通知渠道要主人选定后配 `OPS_ALERT_WEBHOOK_URL`，仓库没有默认 URL。
 - 2026-12-07 每期自动封面与配图（自闭环第 3 项，ADR-077）：`prepareCopies` 与 `publishEpisode` 会用仓库内 `visual-templates.ts` / `visuals.ts` 生成 4 张图（小红书 3:4 封面、公众号 2.35:1 封面、流程图、数据卡或金句卡），落到 `data/ops/media-assets/episodes/<episodeId>/`；内容 hash 未变时跳过重复渲染。自动发布缺封面时停在 `manual` 并写原因，不调用桥接。Chrome 不可用只降级，不崩溃。
 - 当前测试：101 个文件 / 1242 条通过，5 条跳过；`npm run build`（安全提示后重试）、`typecheck`、`lint`（0 error）均通过。
 
@@ -80,7 +82,7 @@ npm run media:visuals -- --episode <id>   # 重画一期封面与正文图；加
 - **P0-2 统一分发**：已完成（ADR-071）。起一期时勾选目标平台（小红书 / 公众号），提交后一次生成文案；有排期进 `queued` / `scheduled`，手动和 auto 都能走。
 - **P0-3 作品数据采集 v1**：已完成。手动录入、近 7 天记录与合计、当天未登记提醒已落地；**不要**用个人账号抓页面。下一步从 P0-4 开始。
 - **P0-4 评论收件箱 v1**：先做粘贴导入 → 线索 → 需求主题；是否允许读取自己作品下的评论，等使用者拍板。
-- **P0-5 掉线主动提醒**：心跳已有，缺主动通知渠道。
+- **P0-5 掉线主动提醒**：已完成（ADR-078）。检查、状态机、去重、页面与看门狗已落地；默认只写本机。外部通知渠道（本机弹窗 / 邮件 / webhook）待使用者选定后再启用，仓库不含 URL 或密钥。
 - P1 / P2 见 `docs/22_TODO.md`：抖音、视频号、公众号留言、失败重试、自动回复草稿、评论聚类、视频素材、跨平台复盘。
 
 ## 5. 铁律（违反就不要做）

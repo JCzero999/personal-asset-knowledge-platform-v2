@@ -1,3 +1,12 @@
+## 2026-12-07（保活与掉线提醒）
+
+- 新增 `src/modules/media/logic/ops-health.ts`：四项检查（心跳 25 分钟、桥接 `/health`、平台登录态、应用 3000 端口）、连续 2 次失败的告警状态机、`data/ops/alerts.json` 持久化与 `alerts.jsonl` 历史。登录态只在桥接明确返回平台标志时判定，桥接不可用记 `unknown`，不误报「没登录」。
+- 新增 `OpsNotifier` 适配器：默认 `FileOpsNotifier` 只写本机；`WebhookOpsNotifier` 仅由 `OPS_ALERT_WEBHOOK_URL` 开启，仓库无默认 URL，日志不打印 URL / token；桌面通知等渠道留同一接口，待主人选定。
+- `scripts/ops-loop.mts` 每轮调用 `safeRunOpsHealthCheck`，失败只记录，不影响主 tick；结果写 `status.json` 的 `checks` 与 `health`，心跳告警交给独立看门狗避免重复。
+- 新增 `scripts/ops-watchdog.mts` 与 `npm run ops:watchdog`：运营循环停掉后按 `lastTickAt` 发现，状态单独存 `data/ops/watchdog-alerts.json`；`scripts/autostart.ps1` 会拉起。
+- `/admin/media` 新增「保活检查」区：每项状态、失败原因、下一步、当前故障和最近告警；时间改为本机本地显示。工作台「今日运营」卡显示心跳不新鲜或当前故障数。
+- 新增 `tests/modules/media-ops-health.test.ts` 11 条：连续失败阈值与去重、恢复清零、心跳新鲜度、登录态区分、桥接 401、应用不可达、通知器抛错不影响主流程、看门狗 PID 原因、页面数据字段与 webhook 注入。证据见 `docs/reviews/2026-12-07-self-loop-4.md`，决策见 ADR-078。
+
 ## 2026-12-07（每期自动封面与配图）
 
 - 新增 `src/modules/media/logic/visual-templates.ts`：深色底 + 橙色重点的 HTML 模板，固定产出小红书 3:4 封面 1080×1440、公众号封面 1080×460、流程图 1080×1620、数据卡 / 金句卡 1080×1080。流程图从「第 N 步」标题、列表或自然段抽步骤；数据卡按标点切短句取数字附近的文字，避免四个格子写同一句话。模板自检不含 Markdown 记号、方块字符，`<h2>` 不超过 2 个。

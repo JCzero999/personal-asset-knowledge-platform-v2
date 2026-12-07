@@ -22,13 +22,16 @@ import {
   type MediaEpisodeStatus,
 } from "@/lib/media";
 import {
+  defaultAlertHistoryFile,
   defaultOpsStatusFile,
+  formatLocalStamp,
   latestCommentSync,
   listCollections,
   listEpisodeSources,
   listMetricsWindow,
   mediaOverview,
   metricReminder,
+  readAlertHistory,
   readOpsStatus,
 } from "@/modules/media";
 import { hasPermission } from "@/server/authz";
@@ -63,6 +66,7 @@ export default async function MediaPage() {
   const canWrite = hasPermission(session, "settings:write");
   const vocabulary = listVocabulary(db);
   const ops = readOpsStatus(defaultOpsStatusFile());
+  const opsAlerts = readAlertHistory(defaultAlertHistoryFile(), 8);
   const today = overview.today.date;
   const reminder = metricReminder(db, session.sub, today);
   const commentSync = latestCommentSync(db, session.sub);
@@ -150,14 +154,20 @@ export default async function MediaPage() {
         <span>本机桥接{ops?.bridge.up ? "在线" : "离线"}</span>
         <span className="health-sep">·</span>
         <span>
-          {ops?.updatedAt
-            ? `运营循环上一轮 ${ops.updatedAt.slice(11, 16)}`
+          {ops?.updatedAtLocal
+            ? `运营循环上一轮 ${ops.updatedAtLocal}`
             : "运营循环还没跑过"}
         </span>
         {ops ? (
           <>
             <span className="health-sep">·</span>
             <span>第 {ops.tickCount} 轮</span>
+          </>
+        ) : null}
+        {ops?.heartbeatStale ? (
+          <>
+            <span className="health-sep">·</span>
+            <span className="health-warn">心跳已超过 25 分钟没更新</span>
           </>
         ) : null}
         {ops && ops.lastErrorCount > 0 ? (
@@ -167,6 +177,64 @@ export default async function MediaPage() {
           </>
         ) : null}
       </p>
+
+      <section className="panel operations-checks" aria-label="保活检查与告警">
+        <div className="panel-heading">
+          <div>
+            <h2>保活检查</h2>
+            <p>
+              每轮检查心跳、桥接、登录态与应用端口；连续 2 次失败才提醒一次，恢复后自动清零。
+              运营循环自己停掉时，由独立看门狗按心跳发现。
+            </p>
+          </div>
+        </div>
+        {ops && ops.checks.length > 0 ? (
+          <ul className="ops-check-list">
+            {ops.checks.map((check) => (
+              <li className={`ops-check is-${check.state}`} key={check.id}>
+                <span
+                  className={`health-dot${check.state === "ok" ? " is-up" : ""}`}
+                  aria-hidden="true"
+                />
+                <strong>{check.label}</strong>
+                <span>{check.detail}</span>
+                {check.state === "fail" && check.nextStep ? (
+                  <span className="health-warn">下一步：{check.nextStep}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="operations-health">
+            还没有保活检查结果；运营循环跑完一轮后出现在这里。
+          </p>
+        )}
+        {ops && ops.activeFaults.length > 0 ? (
+          <p className="operations-health">
+            <span className="health-warn">当前故障 {ops.activeFaults.length} 项</span>
+            <span className="health-sep">·</span>
+            <span>{ops.activeFaults.map((fault) => fault.label).join("、")}</span>
+          </p>
+        ) : null}
+        {opsAlerts.length > 0 ? (
+          <div className="ops-alert-history">
+            <h3>最近告警</h3>
+            <ul>
+              {[...opsAlerts].reverse().map((alert, index) => (
+                <li key={`${alert.at ?? "unknown"}-${alert.check}-${index}`}>
+                  <span className="health-warn">
+                    [{alert.kind === "down" ? "异常" : "恢复"}]
+                  </span>{" "}
+                  {formatLocalStamp(alert.at) ?? alert.at ?? ""} {alert.message}
+                  {alert.kind === "down" && alert.nextStep ? (
+                    <span className="health-warn"> 下一步：{alert.nextStep}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </section>
 
       {canWrite ? (
         <>
