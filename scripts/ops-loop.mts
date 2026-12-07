@@ -19,11 +19,13 @@ import {
   collectOwnComments,
   createOpsNotifiersFromEnv,
   DEFAULT_APP_PROBE_URL,
+  LocalToastNotifier,
   readAutoReviewSettings,
   readMediaSettings,
   resolveOwnerActor,
   runDailyDemandAssembly,
   runMediaTick,
+  runPendingPublishReminder,
   safeRunOpsHealthCheck,
 } from "../src/modules/media";
 import type { ActorContext } from "../src/server/authz";
@@ -41,6 +43,7 @@ const SNAPSHOTS = `${OPS_DIR}/snapshots.jsonl`;
 const STATUS = `${OPS_DIR}/status.json`;
 const ALERTS = `${OPS_DIR}/alerts.json`;
 const ALERT_HISTORY = `${OPS_DIR}/alerts.jsonl`;
+const PENDING_PUBLISH_STATE = `${OPS_DIR}/pending-publish.json`;
 const LOOP_PID_FILE = `${OPS_DIR}/loop.pid`;
 const TOOL = (process.env.XIANYU_BRIDGE_BASE_URL || "").replace(/\/$/, "");
 const TOKEN = process.env.XIANYU_BRIDGE_TOKEN || "";
@@ -48,7 +51,8 @@ const INTERVAL_MS = 10 * 60 * 1000;
 const BRIDGE_BASE = (process.env.MEDIA_BRIDGE_BASE_URL || `http://127.0.0.1:${process.env.MEDIA_BRIDGE_PORT || 9400}`).replace(/\/$/, "");
 const BRIDGE_TOKEN = process.env.MEDIA_BRIDGE_TOKEN || "";
 const APP_PROBE_URL = process.env.OPS_APP_PROBE_URL || DEFAULT_APP_PROBE_URL;
-const NOTIFIERS = createOpsNotifiersFromEnv({ historyFile: ALERT_HISTORY });
+const LOCAL_TOAST = new LocalToastNotifier();
+const NOTIFIERS = createOpsNotifiersFromEnv({ historyFile: ALERT_HISTORY, toast: LOCAL_TOAST });
 const startedAt = stamp();
 let tickCount = 0;
 
@@ -276,6 +280,33 @@ async function tickOnce(): Promise<void> {
       console.log(stamp(), "评论读取失败：", error);
     }
 
+    // 公众号永远停在「发表」前由人点；每份文案每个本地日最多弹一次汇总。
+    let pendingPublish: unknown = null;
+    try {
+      const result = await runPendingPublishReminder({
+        db: handle.db,
+        ownerSub: ownerActor.sub,
+        now: new Date(),
+        stateFile: PENDING_PUBLISH_STATE,
+        toast: LOCAL_TOAST,
+      });
+      pendingPublish = {
+        checkedAt: result.checkedAt,
+        count: result.pending.length,
+        items: result.pending.slice(0, 10),
+        notified: result.notified.length,
+        notifiedToday: result.state.days[result.today]?.copyIds.length ?? 0,
+        lastNotifiedAt: result.state.lastNotifiedAt,
+        notifyError: result.notifyError,
+      };
+      if (result.notified.length > 0) {
+        console.log(stamp(), "待发表提醒：", result.notified.length, "篇");
+      }
+    } catch (error) {
+      // 提醒失败不能拖垮主 tick；下一页仍能看到待发表清单。
+      console.log(stamp(), "待发表提醒失败：", error);
+    }
+
     try {
       await snapshot();
     } catch (error) {
@@ -330,6 +361,7 @@ async function tickOnce(): Promise<void> {
       media,
       assembly,
       comments,
+      pendingPublish,
       bridge,
       checks: health.ok ? health.result.checks : [],
       health: health.ok

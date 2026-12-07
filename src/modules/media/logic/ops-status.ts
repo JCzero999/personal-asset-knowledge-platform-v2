@@ -43,6 +43,22 @@ export interface OpsAlertView {
   nextStep: string | null;
 }
 
+export interface PendingPublishStatusItem {
+  copyId: string;
+  episodeId: string | null;
+  episodeTitle: string | null;
+  title: string;
+  status: string;
+}
+
+export interface PendingPublishStatusView {
+  checkedAt: string | null;
+  count: number;
+  notifiedToday: number;
+  lastNotifiedAt: string | null;
+  items: PendingPublishStatusItem[];
+}
+
 export interface OpsStatusView {
   /** 最后一轮跑完的时间，原始字符串（历史字段是 UTC）。 */
   updatedAt: string | null;
@@ -65,6 +81,8 @@ export interface OpsStatusView {
   lastErrorCount: number;
   checks: OpsCheckView[];
   activeFaults: OpsFaultView[];
+  /** 公众号待发表提醒的本轮快照；旧 status.json 没有时为 null。 */
+  pendingPublish: PendingPublishStatusView | null;
 }
 
 function text(value: unknown): string | null {
@@ -122,6 +140,34 @@ function parseFaults(value: unknown): OpsFaultView[] {
   return faults;
 }
 
+function parsePendingPublish(value: unknown): PendingPublishStatusView | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = record(value);
+  const items: PendingPublishStatusItem[] = [];
+  if (Array.isArray(row.items)) {
+    for (const entry of row.items) {
+      const item = record(entry);
+      const copyId = text(item.copyId);
+      const title = text(item.title);
+      if (!copyId || !title) continue;
+      items.push({
+        copyId,
+        episodeId: text(item.episodeId),
+        episodeTitle: text(item.episodeTitle),
+        title,
+        status: text(item.status) ?? "unknown",
+      });
+    }
+  }
+  return {
+    checkedAt: text(row.checkedAt),
+    count: typeof row.count === "number" ? row.count : items.length,
+    notifiedToday: typeof row.notifiedToday === "number" ? row.notifiedToday : 0,
+    lastNotifiedAt: text(row.lastNotifiedAt),
+    items,
+  };
+}
+
 /** 解析写法可能变更的 status.json；坏数据只当作「没有心跳」，不抛错。 */
 export function parseOpsStatus(
   raw: string,
@@ -160,6 +206,7 @@ export function parseOpsStatus(
     lastErrorCount: Array.isArray(media.errors) ? media.errors.length : 0,
     checks: parseChecks(root.checks),
     activeFaults: parseFaults(health.activeFaults),
+    pendingPublish: parsePendingPublish(root.pendingPublish),
   };
 }
 

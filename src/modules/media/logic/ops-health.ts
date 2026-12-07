@@ -11,6 +11,7 @@
  * 恢复后发一次 recovered 并清零；`unknown` 不改变状态。状态持久化到 `alertsFile`，
  * 通知事件由 `OpsNotifier` 处理，默认只追加 `alerts.jsonl`。
  */
+import { spawn } from "node:child_process";
 import {
   appendFileSync,
   mkdirSync,
@@ -665,7 +666,6 @@ export class WebhookOpsNotifier implements OpsNotifier {
 
 /**
  * 只接受 http(s) 地址；配置写错就当作没配，不打印原值。
- * 本机桌面通知尚未接入，等主人选定渠道后实现同一个 OpsNotifier。
  */
 export function webhookUrlFromEnv(
   env: Record<string, string | undefined> = process.env,
@@ -676,13 +676,157 @@ export function webhookUrlFromEnv(
   return raw;
 }
 
-export function createOpsNotifiersFromEnv(options: {
+// ---------------------------------------------------------------------------
+// 本机弹窗（主人选定的通知渠道）
+// ---------------------------------------------------------------------------
+
+export interface ToastChild {
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  unref?: () => void;
+}
+
+export type ToastSpawn = (
+  command: string,
+  args: readonly string[],
+  options: {
+    detached: boolean;
+    stdio: "ignore";
+    windowsHide: boolean;
+    env: NodeJS.ProcessEnv;
+  },
+) => ToastChild;
+
+/**
+ * 一次 PowerShell 调用完成 WinRT toast；WinRT 不可用时退回托盘气泡。
+ * 标题和正文经环境变量传入，不拼进命令行，避免引号与中文转义问题。
+ */
+const TOAST_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+try {
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+  $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text></text><text></text></binding></visual></toast>')
+  $nodes = $xml.GetElementsByTagName('text')
+  $nodes.Item(0).AppendChild($xml.CreateTextNode($env:PAKP_TOAST_TITLE)) | Out-Null
+  $nodes.Item(1).AppendChild($xml.CreateTextNode($env:PAKP_TOAST_BODY)) | Out-Null
+  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($toast)
+} catch {
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -AssemblyName System.Drawing
+  $icon = New-Object System.Windows.Forms.NotifyIcon
+  $icon.Icon = [System.Drawing.SystemIcons]::Information
+  $icon.BalloonTipTitle = $env:PAKP_TOAST_TITLE
+  $icon.BalloonTipText = $env:PAKP_TOAST_BODY
+  $icon.Visible = $true
+  $icon.ShowBalloonTip(6000)
+  Start-Sleep -Seconds 7
+  $icon.Dispose()
+}
+`.trim();
+
+const TOAST_ARGS = [
+  "-NoProfile",
+  "-NonInteractive",
+  "-WindowStyle",
+  "Hidden",
+  "-EncodedCommand",
+  Buffer.from(TOAST_SCRIPT, "utf16le").toString("base64"),
+] as const;
+
+function toastLine(value: string, max: number): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1))}…`;
+}
+
+/** `OPS_TOAST_DISABLED=1` 关闭本机弹窗；其它平台没有 PowerShell toast，默认不启用。 */
+export function toastEnabledFromEnv(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== "win32") return false;
+  const raw = env.OPS_TOAST_DISABLED?.trim().toLowerCase();
+  return !(raw === "1" || raw === "true" || raw === "yes" || raw === "on");
+}
+
+export interface LocalToastNotifierOptions {
+  platform?: NodeJS.Platform;
+  env?: Record<string, string | undefined>;
+  disabled?: boolean;
+  spawnImpl?: ToastSpawn;
+}
+
+/**
+ * Windows 本机弹窗通知器（`OpsNotifier`）。
+ *
+ * 默认启用；`OPS_TOAST_DISABLED=1` 时整个通知器变为 no-op。弹窗进程独立、
+ * detached、stdio ignored，spawn 同步抛错与子进程 `error` 事件都被吞掉，
+ * 不影响运营循环；这里不打印事件正文，避免把通知内容落进日志。
+ */
+export class LocalToastNotifier implements OpsNotifier {
+  readonly name = "toast";
+  readonly enabled: boolean;
+  private readonly spawnImpl: ToastSpawn;
+
+  constructor(options: LocalToastNotifierOptions = {}) {
+    const platform = options.platform ?? process.platform;
+    const env = options.env ?? process.env;
+    this.enabled = !options.disabled && toastEnabledFromEnv(env, platform);
+    this.spawnImpl = options.spawnImpl ?? (spawn as unknown as ToastSpawn);
+  }
+
+  show(title: string, body: string): void {
+    if (!this.enabled) return;
+    try {
+      const child = this.spawnImpl("powershell.exe", TOAST_ARGS, {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        env: {
+          ...process.env,
+          PAKP_TOAST_TITLE: toastLine(title, 80),
+          PAKP_TOAST_BODY: toastLine(body, 240),
+        },
+      });
+      child.on?.("error", () => {
+        // 子进程启动失败（例如 PowerShell 被策略禁用）只丢这一条提醒。
+      });
+      child.unref?.();
+    } catch {
+      // spawn 本身抛错（找不到 powershell.exe 等）也不影响主流程。
+    }
+  }
+
+  send(event: OpsAlertEvent): void {
+    this.show(event.title, event.message);
+  }
+}
+
+export interface OpsNotifierEnvOptions {
   historyFile: string;
   env?: Record<string, string | undefined>;
   fetchImpl?: FetchLike;
-}): OpsNotifier[] {
+  platform?: NodeJS.Platform;
+  /** 测试或脚本可注入同一个 toast 实例；不传按开关新建。 */
+  toast?: OpsNotifier;
+}
+
+/**
+ * 默认通知链：本机文件 + 本机弹窗（Windows）；webhook 只在显式配置时追加。
+ * 弹窗关闭变量只影响弹窗，不影响文件与 webhook。
+ */
+export function createOpsNotifiersFromEnv(
+  options: OpsNotifierEnvOptions,
+): OpsNotifier[] {
+  const env = options.env ?? process.env;
   const notifiers: OpsNotifier[] = [new FileOpsNotifier(options.historyFile)];
-  const webhook = webhookUrlFromEnv(options.env ?? process.env);
+  if (toastEnabledFromEnv(env, options.platform)) {
+    notifiers.push(
+      options.toast ?? new LocalToastNotifier({ platform: options.platform, env }),
+    );
+  }
+  const webhook = webhookUrlFromEnv(env);
   if (webhook) {
     notifiers.push(new WebhookOpsNotifier(webhook, options.fetchImpl));
   }

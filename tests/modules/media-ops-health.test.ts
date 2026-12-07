@@ -334,7 +334,9 @@ describe("保活检查与告警状态机", () => {
   it("通知器从环境变量装配：没有 URL 只有文件；非法 URL 不启用 webhook", () => {
     const historyFile = join(tempDir(), "alerts.jsonl");
     expect(
-      createOpsNotifiersFromEnv({ historyFile, env: {} }).map((item) => item.name),
+      createOpsNotifiersFromEnv({ historyFile, env: {}, platform: "linux" }).map(
+        (item) => item.name,
+      ),
     ).toEqual(["file"]);
     expect(webhookUrlFromEnv({ OPS_ALERT_WEBHOOK_URL: "not-a-url" })).toBeNull();
     expect(

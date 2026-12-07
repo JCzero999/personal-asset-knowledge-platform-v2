@@ -1,3 +1,13 @@
+## 2026-12-07（本机弹窗 + 公众号待发表提醒，自闭环 4 收尾）
+
+- 主人选定通知渠道为本机弹窗。`src/modules/media/logic/ops-health.ts` 新增 `LocalToastNotifier`（实现 `OpsNotifier`）：Windows 上用 `powershell.exe -EncodedCommand` 调 WinRT toast，失败回退托盘气泡；默认启用，`OPS_TOAST_DISABLED=1` 关闭；spawn 同步抛错和子进程 `error` 都吞掉，不影响主 tick，日志不打印通知正文。
+- `createOpsNotifiersFromEnv` 默认通知链改为「文件 + 本机弹窗（仅 Windows）」；webhook 仍只在 `OPS_ALERT_WEBHOOK_URL` 合法时追加，配置写坏当作没配。
+- 新增 `src/modules/media/logic/pending-publish.ts`：纯函数 `isPendingWechatCopy` 判定公众号文案是否停在发表前（`wechat_mp`、`draft` / `queued` / `manual`、正文非空、无 `externalUrl` 与 `publishedAt`）；`listPendingWechatCopies` 供页面查清单。
+- 提醒去重：`data/ops/pending-publish.json` 按本机本地日记录 copyId；每份文案每天最多提醒一次，多篇合并成一条 toast。运营循环每轮调用 `runPendingPublishReminder`，不新增轮询；标记已发布后不再提醒，旧记录保留 14 天。
+- `scripts/ops-loop.mts` 把 `pendingPublish` 写进 `status.json`；`ops-status.ts` 解析；`/admin/media` 新增「待发表 N 篇」列表和今天已提醒数。
+- 新增 `tests/modules/media-ops-toast.test.ts` 4 条与 `tests/modules/media-pending-publish.test.ts` 6 条；既有保活状态机测试只把通知器装配的平台参数显式设为 linux，避免测试依赖运行机器。
+- 证据见 `docs/reviews/2026-12-07-self-loop-4b.md`。
+
 ## 2026-12-07（线索按规则自动转待审核需求，自闭环 5b）
 
 - 新增 ADR-080：显式收紧 ADR-074「读取结果不自动转需求」这一条，只允许默认关闭、只做 `pending`、7 天同指纹去重、每天最多 3 条的线索自动转需求；ADR-074 其余边界与原文不变。

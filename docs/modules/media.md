@@ -21,6 +21,7 @@
 - 发布设置、只读评论开关与需求自动审核设置都在这里改。
 - 已通过需求自动装配（默认关闭，ADR-079）：打开后运营循环每天最多 1 次，把 1 条 `approved` 需求生成知识包并起一期，按目标平台生成文案；7 天内同一题目指纹去重，失败写 `failed` 与原因、当天不重试。生成物写 `generated_by=auto-assembly`，不自动发布、不打分、不进内库。页面「运营规则」可开可关，下方只读列出最近装配记录。
 - 本机循环心跳：`scripts/ops-loop.mts` 每轮写 `data/ops/status.json`（桥接是否在线、轮次、本轮错误数、保活 `checks`）；工作台卡片和 `/admin/media` 顶部会显示。时间按本机时区显示，底层同时保留 UTC 字段。
+- 公众号待发表提醒：文案停在「等你点发布」时，运营循环每份文案每个本地日最多弹一次本机汇总提醒；`/admin/media` 显示「待发表 N 篇」清单，登记已发布后自动消失。见下方「本机弹窗与待发表提醒」。
 
 ## 每期封面与自动配图
 
@@ -53,9 +54,17 @@
 - 检查项（`src/modules/media/logic/ops-health.ts`）：`heartbeat`（`status.json` 的 `lastTickAt` 超过 25 分钟）、`bridge`（`GET 127.0.0.1:9400/health`，Bearer token 只从环境读）、`login`（只在桥接明确返回平台登录标志时判定；桥接不可用记 `unknown`，不误报「没登录」）、`app`（`GET 127.0.0.1:3000/api/health`，1.5 秒超时）。`wechatApi=false` 表示公众号走页面填写，不是故障。
 - 每轮结果写 `data/ops/status.json` 的 `checks`，`/admin/media` 列出每项状态、失败原因和下一步；工作台「今日运营」卡显示心跳不新鲜或当前故障数。
 - 告警状态机：连续 2 次失败才发一次 down；同一故障已提醒过不重复；恢复后发一次 recovered 并清零；`unknown` 不累计、不误发恢复。状态持久化在 `data/ops/alerts.json`，事件追加 `data/ops/alerts.jsonl`；坏文件按空状态处理，不影响主 tick。
-- 通知适配器：`OpsNotifier` 接口，默认 `FileOpsNotifier` 只写本机；`WebhookOpsNotifier` 仅在环境变量 `OPS_ALERT_WEBHOOK_URL` 是 http(s) 地址时启用，仓库没有默认 URL，日志不打印 URL 或 token。桌面通知等其它渠道等主人选定后实现同一个接口；不接短信或付费服务。
+- 通知适配器：`OpsNotifier` 接口，默认 `FileOpsNotifier` 只写本机，Windows 上加 `LocalToastNotifier` 本机弹窗（默认启用，`OPS_TOAST_DISABLED=1` 关闭）；`WebhookOpsNotifier` 仅在环境变量 `OPS_ALERT_WEBHOOK_URL` 是 http(s) 地址时追加，仓库没有默认 URL，日志不打印 URL 或 token。不接短信或付费服务。
 - 心跳由独立看门狗负责告警：`scripts/ops-watchdog.mts` 每 10 分钟读一次 `status.json`，用 `data/ops/watchdog-alerts.json` 单独存状态，避免和运营循环重复；`autostart.ps1` 会拉起它。运营循环内的保活检查不重复告警心跳，只记录结果。
 - 运行：`npm run ops:watchdog`（或由 `autostart.ps1` 启动）。外部 webhook 由主人选定渠道后再填 `.env.local`，不把 URL 写进仓库。
+
+## 本机弹窗与待发表提醒
+
+- 本机弹窗（主人选定的通知渠道）：`LocalToastNotifier` 实现同一个 `OpsNotifier` 接口，Windows 上用 `powershell.exe -EncodedCommand` 调 WinRT toast；WinRT 不可用时在同一个 PowerShell 里退回托盘气泡。子进程 detached、stdio ignored，spawn 同步抛错和子进程 `error` 都被吞掉，不影响主 tick；通知正文只经环境变量传给子进程，不写日志。默认启用，`OPS_TOAST_DISABLED=1` 关闭；webhook 仍按 `OPS_ALERT_WEBHOOK_URL` 可选追加。
+- 待发表判定在 `src/modules/media/logic/pending-publish.ts` 的 `isPendingWechatCopy`：`platform=wechat_mp`、状态为 `draft` / `queued` / `manual`、正文非空，且没有 `externalUrl` 与 `publishedAt` 才算；`published` / `publishing` / `failed` / `paused` 都不提醒。
+- 频率与去重：跟随运营循环 10 分钟 tick，不新增轮询。每份文案每个本机本地日最多提醒一次，状态写 `data/ops/pending-publish.json`；同一天多篇只弹一条汇总（标题最多列 3 篇），并把本次所有待发表 copyId 记入当天。标记已发布后从清单消失；旧日期记录保留 14 天。
+- 展示：运营循环把本轮 `pendingPublish`（数量、清单、今天已提醒数、最近提醒时间）写进 `status.json`，`OpsStatusView` 解析后由 `/admin/media` 的「待发表 N 篇」区展示；清单直接查库，不依赖弹窗是否成功。
+- 边界：只提醒，不点「发表」、不写 `external_url`、不改文案状态；弹窗失败只丢这一条提醒，下一轮或页面仍可见。
 
 ## 边界
 

@@ -59,6 +59,8 @@ npm run ops:watchdog   # 独立保活看门狗，每 10 分钟检查运营循环
 
 本机跑单测用 `node node_modules/vitest/vitest.mjs run <file>`；这台机器上 `npx` 会跑到上级目录找包。
 
+Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总）；不想被弹窗打扰时，在启动运营循环 / 看门狗的环境里设 `OPS_TOAST_DISABLED=1`，文件与页面记录不受影响。
+
 运营循环 `scripts/ops-loop.mts` 的主人身份从环境变量 `OPS_OWNER_SUB` 读取（默认 `gdv8t04dw4ca`）。启动时会校验该 sub 在 `users` 表存在且为 active；不满足就报错退出，不跑 tick。换账号只改这个环境变量，不改代码。
 
 已通过需求自动装配（ADR-079）默认关闭，在 `/admin/media` 的「运营规则」里打开「已通过需求自动装配」。打开后运营循环每轮检查一次：每天最多执行 1 次，只取 `approved`，7 天内同一题目指纹不重复；生成知识包（`generated_by=auto-assembly`）并起一期、按平台生成文案，但不设发布时间，不会自动发布。失败写 `demand_assembly_runs.status=failed` 与原因，当天不重试，页面下方能看到最近记录。关掉后行为与以前完全一致。
@@ -75,6 +77,7 @@ npm run ops:watchdog   # 独立保活看门狗，每 10 分钟检查运营循环
 - `scripts/autostart.ps1` 开机拉起桥接与运营循环，`install-autostart.ps1` 创建的启动快捷方式带 `-App`，应用也一起起。
 - 心跳写在 `data/ops/status.json`（`bridge.up`、`tick_count`、`loop_started_at`，以及 `ownerSub`、`publishMode`、`autoReviewEnabled`、`commentsEnabled`、`lastTickAt`），工作台「今日运营」卡与 `/admin/media` 顶部可见。
 - 保活与掉线提醒（2026-12-07，ADR-078）：运营循环每轮检查心跳 / 桥接 `/health` / 平台登录态 / 应用 3000 端口，结果写 `status.json` 的 `checks`；连续 2 次失败才发一次告警，恢复发一次并清零，状态与历史在 `data/ops/alerts.json` / `alerts.jsonl`。独立看门狗 `npm run ops:watchdog` 负责发现运营循环停掉，`autostart.ps1` 会拉起；默认只写本机、`/admin/media` 可见。外部通知渠道要主人选定后配 `OPS_ALERT_WEBHOOK_URL`，仓库没有默认 URL。
+- 2026-12-07 本机弹窗与公众号待发表提醒（自闭环 4 收尾）：通知渠道按主人选定启用 Windows 本机弹窗 `LocalToastNotifier`（WinRT toast，失败回退托盘气泡，spawn 失败不影响主流程），默认开启，`OPS_TOAST_DISABLED=1` 关闭；webhook 仍可选。公众号文案停在「等你点发布」时，每份文案每个本机本地日最多弹一次汇总，去重写 `data/ops/pending-publish.json`，`status.json` 与 `/admin/media` 显示「待发表 N 篇」，登记已发布后停止。
 - 2026-12-07 每期自动封面与配图（自闭环第 3 项，ADR-077）：`prepareCopies` 与 `publishEpisode` 会用仓库内 `visual-templates.ts` / `visuals.ts` 生成 4 张图（小红书 3:4 封面、公众号 2.35:1 封面、流程图、数据卡或金句卡），落到 `data/ops/media-assets/episodes/<episodeId>/`；内容 hash 未变时跳过重复渲染。自动发布缺封面时停在 `manual` 并写原因，不调用桥接。Chrome 不可用只降级，不崩溃。
 - 2026-12-07 订单归因（自闭环第 5a 项）：订单同步读本机工具返回的 `item_id` / `item_title`，按「平台商品 ID → 标题精确 → 短标题 ≥ 6 字符的包含」匹配本人 `listed` / `delisted` listing，唯一高置信才写 `revenue_entries.listing_id`；命中多条或低置信进待确认，不猜。历史订单用 `npm run delivery:map-orders` 回填，默认 dry-run，`-- --apply` 才写库。`/admin/delivery` 显示已归因 / 待确认 / 未匹配。收入口径不变。
 - 2026-12-07 线索按规则自动转待审核需求（自闭环第 5b 项，ADR-080）：`media_settings.lead_auto_demand` 默认关闭；打开后粘贴导入、评论采集、单条新增写入线索时同步判断，有效字符 ≥ 8 且非纯表情 / 链接的新线索生成 1 条 `pending` 需求。来源记 `channel=lead`、`source_topic_id=lead:<leadId>`，线索回填 `demand_topic_id`；7 天内同指纹去重、每天最多 3 条，重复与超限写 `media_lead_demand_runs.skipped`。只做 pending，不送自动审核、不自动 approved、不新增长轮询。`/admin/media` 的「运营规则」可开可关。
@@ -89,7 +92,7 @@ npm run ops:watchdog   # 独立保活看门狗，每 10 分钟检查运营循环
 - **P0-2 统一分发**：已完成（ADR-071）。起一期时勾选目标平台（小红书 / 公众号），提交后一次生成文案；有排期进 `queued` / `scheduled`，手动和 auto 都能走。
 - **P0-3 作品数据采集 v1**：已完成。手动录入、近 7 天记录与合计、当天未登记提醒已落地；**不要**用个人账号抓页面。下一步从 P0-4 开始。
 - **P0-4 评论收件箱 v1**：先做粘贴导入 → 线索 → 需求主题；是否允许读取自己作品下的评论，等使用者拍板。
-- **P0-5 掉线主动提醒**：已完成（ADR-078）。检查、状态机、去重、页面与看门狗已落地；默认只写本机。外部通知渠道（本机弹窗 / 邮件 / webhook）待使用者选定后再启用，仓库不含 URL 或密钥。
+- **P0-5 掉线主动提醒**：已完成（ADR-078）。检查、状态机、去重、页面与看门狗已落地；本机弹窗已按主人选定默认启用，`OPS_TOAST_DISABLED=1` 可关；webhook 仍需主人填 `OPS_ALERT_WEBHOOK_URL`，仓库不含 URL 或密钥。公众号待发表提醒也已在同一运营循环里。
 - P1 / P2 见 `docs/22_TODO.md`：抖音、视频号、公众号留言、失败重试、自动回复草稿、评论聚类、视频素材、跨平台复盘。
 
 ## 5. 铁律（违反就不要做）

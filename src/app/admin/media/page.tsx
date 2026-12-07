@@ -29,6 +29,7 @@ import {
   listCollections,
   listEpisodeSources,
   listMetricsWindow,
+  listPendingWechatCopies,
   mediaOverview,
   metricReminder,
   readAlertHistory,
@@ -70,6 +71,7 @@ export default async function MediaPage() {
   const today = overview.today.date;
   const reminder = metricReminder(db, session.sub, today);
   const commentSync = latestCommentSync(db, session.sub);
+  const pendingPublish = listPendingWechatCopies(db, session.sub);
   const metricsWindow = listMetricsWindow(db, session.sub, { today, days: 7 });
   const metricTotals = metricsWindow.reduce(
     (total, row) => ({
@@ -233,6 +235,38 @@ export default async function MediaPage() {
               ))}
             </ul>
           </div>
+        ) : null}
+      </section>
+
+      <section className="panel admin-table-panel" aria-label="公众号待发表">
+        <div className="panel-heading">
+          <div>
+            <h2>待发表 {pendingPublish.length} 篇</h2>
+            <p>
+              公众号没有发布接口，文案停在「发表」前由你点。运营循环每份文案每个本地日最多弹一次本机提醒；
+              发表后在对应文案行点「登记已发布」并填链接，这里就会消失。
+            </p>
+          </div>
+        </div>
+        {pendingPublish.length === 0 ? (
+          <p className="form-hint">当前没有待发表的公众号文案。</p>
+        ) : (
+          <ul className="form-hint">
+            {pendingPublish.map((item) => (
+              <li key={item.copyId}>
+                {item.title} · 期「{item.episodeTitle}」· {copyStatusLabel(item.status)}
+              </li>
+            ))}
+          </ul>
+        )}
+        {ops?.pendingPublish && ops.pendingPublish.notifiedToday > 0 ? (
+          <p className="form-hint">
+            今天已弹窗提醒 {ops.pendingPublish.notifiedToday} 篇
+            {ops.pendingPublish.lastNotifiedAt
+              ? `，最近 ${formatLocalStamp(ops.pendingPublish.lastNotifiedAt) ?? ops.pendingPublish.lastNotifiedAt}`
+              : ""}
+            。
+          </p>
         ) : null}
       </section>
 
