@@ -1,3 +1,12 @@
+## 2026-12-09（ego 采集不依赖系统代理：探活 + 本机直连中继）
+
+- 背景：本机代理客户端没开时，ego lite 报 `ERR_PROXY_CONNECTION_FAILED`，作品数据 / 雷达 / 结构样本 / 模型用量整轮落空；自动化不能开关主人的系统代理。
+- 机制：ego lite 0.6.4.31 没有代理开关（CLI / daemon / UI / `profiles()` 均无，CDP 没有 `Network.setProxyOverride`）。桥接每次调 ego 前只读 WinINET 代理并 TCP 探活；系统代理是本机回环且端口没监听时，临时在同一端口起纯转发中继（HTTP CONNECT / 绝对 URI / SOCKS5），ego 跑完立即关闭；不改系统代理、不重启浏览器、不做 TLS 中间人。
+- 记录与降级：桥接结果新增 `proxy: system | direct | none | unavailable | unknown`。代理不可用又兜底不了时不启动 ego，直接返回 `proxy: unavailable`；只读采集按 `skipped` 处理并保留当天额度，不写假数据。
+- 验证（2026-12-09 本机）：系统代理实际未监听时，抖音作品数据真实采集成功（播放 7、点赞 / 评论 / 分享 / 收藏 0），`proxy: direct`；同端口可连时再跑一次，`proxy: system` 且结果不变。中继到 `www.baidu.com:443` 的 HTTPS 请求返回 200。
+- 测试：新增 `tests/modules/ego-proxy.test.ts` 19 条；全量 128 文件 / 1455 通过 / 5 跳过，typecheck / lint 0 error / build / 主题 / 对比度全过。
+- 文档：`docs/03_DECISIONS.md` ADR-095、`docs/modules/media.md`、`HANDOFF_PROMPT.md`、`plan.md`；证据 `docs/reviews/2026-12-09-ego-proxy.md`。
+
 ## 2026-12-09（作品数据采集扩到抖音：只读创作中心内容管理列表）
 
 - 采集范围：小红书维持原规则；新增抖音 `platform=douyin` + `status=published`，**不要求 `external_url`**。两个平台每轮各最多 5 条，每作品每天一次、跳过 30 分钟后可重试、每天 3 次、同日单行 upsert 的规则不变。见 ADR-094。

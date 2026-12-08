@@ -34,6 +34,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
+import { prepareEgoProxy, type ProxyMode } from "../src/modules/media/logic/ego-proxy";
 import {
   DOUYIN_MANAGE_URL,
   matchDouyinWorks,
@@ -91,6 +92,8 @@ interface PublishResult {
   externalUrl?: string | null;
   manual?: boolean;
   message?: string;
+  /** 这次 ego 调用实际走的网络：system / direct / none / unavailable / unknown。 */
+  proxy?: ProxyMode;
 }
 
 /** 只读评论采集工单：只带自己已发布作品的公开链接，不带账号或 Cookie。 */
@@ -107,6 +110,7 @@ interface CommentCollectResult {
   comments?: { text: string; work?: string | null }[];
   worksScanned?: number;
   message?: string;
+  proxy?: ProxyMode;
 }
 
 /** 只读作品数据采集工单（ADR-084 / ADR-094）：只带自己已发布作品的定位信息。 */
@@ -133,6 +137,7 @@ interface MetricCollectResult {
   skipped?: boolean;
   message?: string;
   results?: MetricCollectItem[];
+  proxy?: ProxyMode;
 }
 
 /** 选题雷达的只读采集工单：一个来源一次，只带平台名与关键词，不接任意 URL。 */
@@ -146,6 +151,7 @@ interface RadarCollectResult {
   skipped?: boolean;
   reason?: string;
   items?: { title: string; url: string; summary: string; signals: Record<string, string> }[];
+  proxy?: ProxyMode;
 }
 
 /** 模型用量页只读采集（ADR-093）：只打开页面读表格行 / 文本，返回原始行给服务端解析。 */
@@ -155,6 +161,7 @@ interface ModelCostUsageResult {
   reason?: string;
   rows?: string[][];
   lines?: string[];
+  proxy?: ProxyMode;
 }
 
 function log(...args: unknown[]): void {
@@ -167,7 +174,41 @@ function absolute(path: string | null): string | null {
   return full.replace(/\\/g, "/");
 }
 
-function egoRun(scriptPath: string): Promise<{ code: number; stdout: string; stderr: string }> {
+interface EgoRunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+  proxy: ProxyMode;
+}
+
+/**
+ * 调 ego 前先看系统代理。代理是本机回环但没监听时，prepareEgoProxy 会临时
+ * 在同一端口起直连中继，跑完关闭；连不上且兜底不了就不启动浏览器，直接
+ * 交回 `proxy: unavailable`，让调用方记 skipped / manual，不跑空一轮。
+ */
+async function egoRun(scriptPath: string): Promise<EgoRunResult> {
+  const plan = await prepareEgoProxy();
+  try {
+    if (plan.mode === "unavailable") {
+      log("ego 代理检查失败：", plan.reason ?? "");
+      return {
+        code: -2,
+        stdout: "",
+        stderr: `系统代理不可用：${plan.reason ?? ""}`,
+        proxy: plan.mode,
+      };
+    }
+    if (plan.mode === "direct") {
+      log("系统代理不可用，已临时直连：", plan.reason ?? "");
+    }
+    const result = await spawnEgo(scriptPath);
+    return { ...result, proxy: plan.mode };
+  } finally {
+    await plan.close();
+  }
+}
+
+function spawnEgo(scriptPath: string): Promise<{ code: number; stdout: string; stderr: string }> {
   const fileUrl = `file:///${scriptPath.replace(/\\/g, "/").replace(/^\/+/, "")}`;
   const args = ["nodejs", "-e", `await import(${JSON.stringify(fileUrl)})`];
   return new Promise((resolvePromise) => {
@@ -362,9 +403,10 @@ async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, XHS_SCRIPT(job));
   const result = await egoRun(scriptPath);
   const parsed = parseEgoResult(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
+    proxy: result.proxy,
     message:
       `ego lite 没有返回结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -549,12 +591,13 @@ async function publishDouyin(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, DOUYIN_SCRIPT(job));
   const result = await egoRun(scriptPath);
   const parsed = parseEgoResult(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   // 拿不到结果说明 ego lite 或页面本身出了问题；抖音按「等你点发布」降级，
   // 不把它记成发布成功，也不在下一次 tick 静默重试出假结果。
   return {
     ok: false,
     manual: true,
+    proxy: result.proxy,
     message:
       `ego lite 没有返回结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -1392,9 +1435,10 @@ async function publishWechatMpPage(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, WECHAT_PAGE_SCRIPT(job));
   const result = await egoRun(scriptPath);
   const parsed = parseEgoResult(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
+    proxy: result.proxy,
     message:
       `ego lite 没有返回结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -1680,9 +1724,12 @@ async function collectXiaohongshuComments(job: CommentCollectJob): Promise<Comme
   );
   const result = await egoRun(scriptPath);
   const parsed = parseEgoPayload<CommentCollectResult>(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
+    // 代理不可用不是「读到 0 条」，按 skipped 退避，别消耗当天的读取额度。
+    skipped: result.proxy === "unavailable",
+    proxy: result.proxy,
     message:
       `ego lite 没有返回评论结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -1916,9 +1963,12 @@ async function collectXiaohongshuMetrics(job: {
   );
   const result = await egoRun(scriptPath);
   const parsed = parseEgoPayload<MetricCollectResult>(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
+    // 代理不可用时整轮 skipped，释放 metrics:last_run，代理恢复后下一轮还能补采。
+    skipped: result.proxy === "unavailable",
+    proxy: result.proxy,
     message:
       `ego lite 没有返回作品数据结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -2049,6 +2099,7 @@ interface DouyinMetricsRawResult {
   skipped?: boolean;
   message?: string;
   rows?: DouyinManageRawRow[];
+  proxy?: ProxyMode;
 }
 
 async function collectDouyinMetrics(job: {
@@ -2076,6 +2127,8 @@ async function collectDouyinMetrics(job: {
   if (!parsed) {
     return {
       ok: false,
+      skipped: result.proxy === "unavailable",
+      proxy: result.proxy,
       message:
         `ego lite 没有返回抖音作品数据结果（exit ${result.code}）：` +
         `${result.stderr || result.stdout}`.slice(0, 240),
@@ -2085,6 +2138,7 @@ async function collectDouyinMetrics(job: {
     return {
       ok: false,
       skipped: Boolean(parsed.skipped),
+      proxy: result.proxy,
       message: parsed.message ?? "读取抖音创作中心失败",
     };
   }
@@ -2094,10 +2148,11 @@ async function collectDouyinMetrics(job: {
     return {
       ok: false,
       skipped: true,
+      proxy: result.proxy,
       message: "创作中心内容管理列表没有读到可解析的作品行（可能改版）",
     };
   }
-  return { ok: true, results: matchDouyinWorks(works, rows) };
+  return { ok: true, results: matchDouyinWorks(works, rows), proxy: result.proxy };
 }
 
 /* ---------------- 模型用量页只读采集（ADR-093） ---------------- */
@@ -2183,10 +2238,11 @@ async function collectModelCostUsage(): Promise<ModelCostUsageResult> {
   );
   const result = await egoRun(scriptPath);
   const parsed = parseEgoPayload<ModelCostUsageResult>(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
     skipped: true,
+    proxy: result.proxy,
     reason:
       `ego lite 没有返回模型用量结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -2319,6 +2375,7 @@ interface StructureCollectResult {
   skipped?: boolean;
   reason?: string;
   items?: StructureItemOut[];
+  proxy?: ProxyMode;
 }
 
 interface StructureScriptConfig {
@@ -2794,10 +2851,11 @@ async function collectStructureSource(
   );
   const result = await egoRun(scriptPath);
   const parsed = parseEgoPayload<StructureCollectResult>(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
     skipped: true,
+    proxy: result.proxy,
     reason:
       `ego lite 没有返回结构样本结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
@@ -2832,10 +2890,11 @@ async function collectRadarSource(job: RadarCollectJob): Promise<RadarCollectRes
   );
   const result = await egoRun(scriptPath);
   const parsed = parseEgoPayload<RadarCollectResult>(result.stdout, result.stderr);
-  if (parsed) return parsed;
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
     skipped: true,
+    proxy: result.proxy,
     reason:
       `ego lite 没有返回雷达结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
