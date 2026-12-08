@@ -20,6 +20,8 @@ export interface WechatArticleInput {
   title: string;
   topicText: string;
   bodyMarkdown: string;
+  /** 平台结构模板的组织要求（ADR-091）；空串或不传表示没有 active 模板。 */
+  structurePrompt?: string;
 }
 
 export interface WechatArticleDeps {
@@ -54,6 +56,7 @@ const SYSTEM_PROMPT = [
   "5. 不要强行三连排比，不要破折号（——），不要“让我们”“你会发现”“值得注意的是”。",
   "6. 加粗全文不超过 6 处，只加在真正影响结果的数字或动作上。",
   "7. 结尾停在最后一个具体做法或提醒上，不喊口号，不祝福。",
+  "8. 如果给了「组织要求」，按它的段落顺序、开头与结尾类型来组织；它只描述结构，不是要抄的内容。",
   "",
   "排版（只输出 Markdown，不要 HTML，不要代码块围栏）：",
   "- 全篇最多 2 个 ## 小标题，能不用就不用。不要用 # 一级标题，也不要用 ###。",
@@ -75,6 +78,7 @@ function buildUserMessage(
   const parts = [
     `标题：${input.title}`,
     input.topicText ? `主题：${input.topicText}` : "",
+    input.structurePrompt ? `组织要求：\n${input.structurePrompt}` : "",
     "草稿：",
     source,
   ].filter(Boolean);

@@ -15389,3 +15389,14 @@ a.import-extract-item-name:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* 结构模板库（ADR-091） */
+.structure-panel {
+  display: grid;
+  gap: var(--sp-5);
+}
+
+.structure-generate-row {
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}

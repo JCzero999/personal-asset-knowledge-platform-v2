@@ -47,6 +47,7 @@ import {
   resolveRadarTarget,
   type RadarSourceConfig,
 } from "../src/modules/radar/logic/adapters";
+import { structureExtractSource } from "../src/modules/structure/logic/features";
 
 try {
   process.loadEnvFile(".env.local");
@@ -2003,6 +2004,517 @@ ${spaceOwnershipSource({
 }
 `;
 
+/* ---------------- 结构模板：只读样本采集（ADR-091） ---------------- */
+
+interface StructureCollectJob {
+  platform: "xiaohongshu" | "douyin" | "wechat_mp" | "bilibili";
+  keyword?: string;
+  maxSamples?: number;
+  minLikes?: number;
+  minPlays?: number;
+}
+
+interface StructureArticleJob {
+  url: string;
+}
+
+interface StructureItemOut {
+  title: string;
+  url: string;
+  signals: Record<string, string>;
+  structure: unknown;
+}
+
+interface StructureCollectResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  items?: StructureItemOut[];
+}
+
+interface StructureScriptConfig {
+  platform: StructureCollectJob["platform"];
+  mode: "search" | "article";
+  searchUrl: string | null;
+  articleUrl: string | null;
+  itemSelector: string;
+  titleSelector: string;
+  linkSelector: string;
+  summarySelector: string | null;
+  metricSelectors: Array<{ label: string; selector: string }>;
+  strict: boolean;
+  rootSelectors: string[];
+  imageRootSelectors: string[];
+  articleTitleSelectors: string[];
+  maxSamples: number;
+  minLikes: number;
+  minPlays: number;
+  /** 公众号走 Bing 结果页，链接可能是跳转，落页后再校验域名。 */
+  bing: boolean;
+}
+
+const STRUCTURE_ROOT_SELECTORS: Record<StructureCollectJob["platform"], string[]> = {
+  wechat_mp: ["#js_content"],
+  xiaohongshu: [".note-content", "#detail-desc", ".desc"],
+  douyin: ["[data-e2e='video-desc']", ".video-desc", ".desc"],
+  bilibili: [
+    ".desc-info",
+    "#v_desc",
+    ".video-desc",
+    ".article-content",
+    "#read-article-holder",
+    ".opus-module-content",
+  ],
+};
+
+const STRUCTURE_TITLE_SELECTORS: Record<StructureCollectJob["platform"], string[]> = {
+  wechat_mp: ["#activity-name", "h1.rich_media_title", "meta[property='og:title']"],
+  xiaohongshu: ["#detail-title", "#detail-desc .title", "meta[property='og:title']"],
+  douyin: ["meta[property='og:title']", "h1"],
+  bilibili: [".video-title", "h1.video-title", "meta[property='og:title']"],
+};
+
+/**
+ * 图片统计的容器。正文容器和图片容器通常不重合：
+ * 小红书笔记的图片在 `.note-content` 外面的轮播里，公众号图文则在正文内。
+ */
+const STRUCTURE_IMAGE_ROOT_SELECTORS: Record<StructureCollectJob["platform"], string[]> = {
+  wechat_mp: ["#js_content"],
+  xiaohongshu: ["#noteContainer", ".note-container", ".media-container"],
+  douyin: ["[data-e2e='video-desc']", ".video-desc", ".desc"],
+  bilibili: [
+    ".desc-info",
+    "#v_desc",
+    ".video-desc",
+    ".article-content",
+    "#read-article-holder",
+    ".opus-module-content",
+  ],
+};
+
+function structureScriptConfig(
+  job: StructureCollectJob | StructureArticleJob,
+): StructureScriptConfig | null {
+  if ("url" in job) {
+    const url = typeof job.url === "string" ? job.url.trim() : "";
+    if (!url) return null;
+    return {
+      platform: "wechat_mp",
+      mode: "article",
+      searchUrl: null,
+      articleUrl: url,
+      itemSelector: "",
+      titleSelector: "",
+      linkSelector: "",
+      summarySelector: null,
+      metricSelectors: [],
+      strict: false,
+      rootSelectors: STRUCTURE_ROOT_SELECTORS.wechat_mp,
+      imageRootSelectors: STRUCTURE_IMAGE_ROOT_SELECTORS.wechat_mp,
+      articleTitleSelectors: STRUCTURE_TITLE_SELECTORS.wechat_mp,
+      maxSamples: 1,
+      minLikes: 0,
+      minPlays: 0,
+      bing: false,
+    };
+  }
+
+  const platform = job.platform;
+  const maxSamples = Math.min(Math.max(Number(job.maxSamples) || 3, 1), 3);
+  const base = {
+    platform,
+    mode: "search" as const,
+    articleUrl: null,
+    rootSelectors: STRUCTURE_ROOT_SELECTORS[platform],
+    imageRootSelectors: STRUCTURE_IMAGE_ROOT_SELECTORS[platform],
+    articleTitleSelectors: STRUCTURE_TITLE_SELECTORS[platform],
+    maxSamples,
+    minLikes: Math.max(0, Number(job.minLikes) || 0),
+    minPlays: Math.max(0, Number(job.minPlays) || 0),
+  };
+
+  if (platform === "wechat_mp") {
+    const keyword = (job.keyword || "").trim() || "简历";
+    return {
+      ...base,
+      searchUrl: `https://www.bing.com/search?q=${encodeURIComponent(`site:mp.weixin.qq.com ${keyword}`)}`,
+      itemSelector: "li.b_algo",
+      titleSelector: "h2",
+      linkSelector: "h2 a",
+      summarySelector: ".b_caption p, .b_snippet",
+      metricSelectors: [],
+      strict: true,
+      bing: true,
+    };
+  }
+
+  const source = getRadarSource(platform);
+  const target = source ? resolveRadarTarget(source, job.keyword) : null;
+  if (!source || !target) return null;
+  return {
+    ...base,
+    searchUrl: target.entryUrl,
+    itemSelector: target.selectors.item,
+    titleSelector: target.selectors.title,
+    linkSelector: target.selectors.link,
+    summarySelector: target.selectors.summary ?? null,
+    metricSelectors: (target.selectors.metrics ?? []).map((item) => ({
+      label: item.label,
+      selector: item.selector,
+    })),
+    strict: target.mode === "search",
+    bing: false,
+  };
+}
+
+/**
+ * 打开公开搜索页 / 条目页，只读标题、URL、列表信号，并在页面内把 DOM 收敛成
+ * 结构统计。正文只用于当场判断开头 / 结尾类型，不返回、不落库。
+ */
+const STRUCTURE_SCRIPT = (config: StructureScriptConfig) => `
+const cfg = ${JSON.stringify(config)};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "抓结构样本",
+  skipKind: "skipped",
+  field: "reason",
+  declareTask: false,
+})}
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+
+  const readArticle = async () => page.evaluate((config) => {
+${structureExtractSource()}
+
+    let root = null;
+    for (const selector of config.rootSelectors) {
+      root = document.querySelector(selector);
+      if (root) break;
+    }
+    if (!root) return null;
+    let imageRoot = null;
+    for (const selector of config.imageRootSelectors || []) {
+      imageRoot = document.querySelector(selector);
+      if (imageRoot) break;
+    }
+    imageRoot = imageRoot || root;
+
+    const nodes = (selector) => {
+      try {
+        return [...root.querySelectorAll(selector)];
+      } catch {
+        return [];
+      }
+    };
+    const headings = { h1: nodes("h1").length, h2: nodes("h2").length, h3: nodes("h3").length };
+    let paragraphs = nodes("p")
+      .map((node) => (node.innerText || node.textContent || "").replace(/\\s+/g, " ").trim())
+      .filter((text) => text.length > 0);
+    if (paragraphs.length === 0) {
+      paragraphs = (root.innerText || "")
+        .replace(/\\r/g, "")
+        .split(/\\n+/)
+        .map((text) => text.replace(/\\s+/g, " ").trim())
+        .filter((text) => text.length > 0);
+    }
+    paragraphs = paragraphs.slice(0, 200);
+
+    const images = [...imageRoot.querySelectorAll("img")].filter((img) => {
+      const width = img.clientWidth || img.naturalWidth || Number(img.getAttribute("width")) || 0;
+      const height = img.clientHeight || img.naturalHeight || Number(img.getAttribute("height")) || 0;
+      return width >= 80 || height >= 80;
+    });
+    const rootTop = imageRoot.getBoundingClientRect().top + window.scrollY;
+    const rootHeight = Math.max(imageRoot.scrollHeight || imageRoot.clientHeight || 1, 1);
+    const imageRegions = { top: 0, middle: 0, bottom: 0 };
+    for (const img of images) {
+      const top = (img.getBoundingClientRect().top + window.scrollY - rootTop) / rootHeight;
+      if (top < 1 / 3) imageRegions.top += 1;
+      else if (top < 2 / 3) imageRegions.middle += 1;
+      else imageRegions.bottom += 1;
+    }
+
+    const lists = nodes("ul,ol");
+    return analyzeStructure({
+      headingCounts: headings,
+      paragraphTexts: paragraphs,
+      imageCount: images.length,
+      imageRegions,
+      listCount: lists.length,
+      listItemCount: nodes("li").length,
+    });
+  }, {
+    rootSelectors: cfg.rootSelectors,
+    imageRootSelectors: cfg.imageRootSelectors,
+  });
+
+  const readTitle = async () => page.evaluate((selectors) => {
+    for (const selector of selectors) {
+      let node = null;
+      try {
+        node = document.querySelector(selector);
+      } catch {
+        node = null;
+      }
+      if (!node) continue;
+      const value = node.getAttribute("content") || node.innerText || node.textContent || "";
+      const text = value.replace(/\\s+/g, " ").trim();
+      if (text) return text.slice(0, 200);
+    }
+    return (document.title || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  }, cfg.articleTitleSelectors);
+
+  const loginHint = async () => page.evaluate(() =>
+    /扫码登录|请登录|请先登录|登录后|登录查看更多|安全验证|验证码|访问异常|滑动验证|人机验证|环境异常/.test(
+      (document.body.innerText || "").slice(0, 4000),
+    ),
+  );
+
+  const parseNum = (raw) => {
+    const match = /(\\d+(?:\\.\\d+)?)\\s*(万|w|k|千)?/i.exec(String(raw || "").replace(/,/g, ""));
+    if (!match) return null;
+    const value = Number(match[1]);
+    if (!Number.isFinite(value)) return null;
+    const unit = (match[2] || "").toLowerCase();
+    if (unit === "万" || unit === "w") return Math.round(value * 10000);
+    if (unit === "k" || unit === "千") return Math.round(value * 1000);
+    return Math.round(value);
+  };
+  const scoreOf = (signals) => {
+    let best = null;
+    for (const [label, value] of Object.entries(signals || {})) {
+      if (!/(赞|点赞|播放|热度|观看|浏览|like|view|play)/i.test(label)) continue;
+      const parsed = parseNum(value);
+      if (parsed === null) continue;
+      if (best === null || parsed > best) best = parsed;
+    }
+    return best;
+  };
+  const threshold = cfg.platform === "bilibili"
+    ? Math.max(cfg.minLikes, cfg.minPlays)
+    : cfg.minLikes;
+  const urlOk = (raw) => {
+    try {
+      const url = new URL(raw);
+      const host = url.hostname.toLowerCase();
+      const path = url.pathname;
+      if (cfg.platform === "xiaohongshu") {
+        return /(^|\\.)xiaohongshu\\.com$/.test(host) &&
+          (path.startsWith("/explore/") || path.startsWith("/discovery/item/") || path.startsWith("/search_result/"));
+      }
+      if (cfg.platform === "douyin") {
+        return /(^|\\.)douyin\\.com$/.test(host) && (path.startsWith("/video/") || path.startsWith("/note/"));
+      }
+      if (cfg.platform === "bilibili") {
+        return /(^|\\.)bilibili\\.com$/.test(host) &&
+          (path.startsWith("/video/") || path.startsWith("/read/cv") || path.startsWith("/opus/"));
+      }
+      if (cfg.platform === "wechat_mp") {
+        return host === "mp.weixin.qq.com" && path.startsWith("/s");
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+
+  if (cfg.mode === "article") {
+    try {
+      await page.goto(cfg.articleUrl, { timeout: 60000 });
+    } catch (error) {
+      await task.finish({ keep: "all" }).catch(() => {});
+      emit({ ok: false, skipped: true, reason: "打不开这篇公开文章：" + String(error).slice(0, 160) });
+      process.exit(0);
+    }
+    await page.waitForLoadState("load").catch(() => {});
+    await page.waitForTimeout(1200);
+    const finalUrl = await page.url();
+    if (!urlOk(finalUrl)) {
+      await task.finish({ keep: "all" }).catch(() => {});
+      emit({ ok: false, skipped: true, reason: "打开的页面不是公开公众号文章（可能被重定向或需要登录）" });
+      process.exit(0);
+    }
+    const title = await readTitle();
+    const structure = await readArticle();
+    await task.finish({ keep: "all" }).catch(() => {});
+    if (!structure) {
+      emit({ ok: false, skipped: true, reason: "文章正文容器没有读到，可能改版、删除或需要登录" });
+      process.exit(0);
+    }
+    emit({ ok: true, items: [{ title, url: finalUrl, signals: {}, structure }] });
+    process.exit(0);
+  }
+
+  try {
+    await page.goto(cfg.searchUrl, { timeout: 60000 });
+  } catch (error) {
+    // 搜索页的广告 / 埋点常让 load 事件迟迟不触发；导航已提交就继续读 DOM。
+    if (!/Timeout/i.test(String(error))) throw error;
+  }
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(1200);
+  const searchDiag = { wanted: cfg.searchUrl, landed: await page.url(), title: await page.title() };
+  await page.waitForSelector(cfg.itemSelector, { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  for (let i = 0; i < 2; i += 1) {
+    await page.evaluate(() => window.scrollBy(0, Math.max(600, window.innerHeight)));
+    await page.waitForTimeout(800);
+  }
+
+  const candidates = await page.evaluate((config) => {
+    const pick = (node, selector) => {
+      if (!selector) return null;
+      try {
+        return node.querySelector(selector);
+      } catch {
+        return null;
+      }
+    };
+    const out = [];
+    const seen = new Set();
+    let nodes = [];
+    try {
+      nodes = [...document.querySelectorAll(config.itemSelector)];
+    } catch {
+      nodes = [];
+    }
+    for (const node of nodes) {
+      if (out.length >= 16) break;
+      const titleHit = pick(node, config.titleSelector);
+      const linkHit = pick(node, config.linkSelector);
+      const titleEl = titleHit || (config.strict ? null : node);
+      const linkEl = linkHit || (config.strict ? null : node.querySelector("a"));
+      const title = (titleEl?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+      let href = linkEl ? linkEl.getAttribute("href") || linkEl.href || "" : "";
+      // 小红书新版卡片里，隐藏的 /explore/ 链接不带 xsec_token，直接开会跳 404；
+      // 带 token 的 /search_result/ 链接才和搜索页同权，优先取它。
+      if (config.platform === "xiaohongshu") {
+        const links = [...node.querySelectorAll(config.linkSelector)];
+        const withToken = links.find((item) =>
+          String(item.getAttribute("href") || "").includes("xsec_token="),
+        );
+        if (withToken) href = withToken.getAttribute("href") || withToken.href || href;
+      }
+      let url = "";
+      try {
+        url = new URL(href, location.origin).toString();
+      } catch {
+        url = "";
+      }
+      if (title.length < 2 || !url || seen.has(url)) continue;
+      seen.add(url);
+      const signals = {};
+      for (const metric of config.metricSelectors || []) {
+        const el = pick(node, metric.selector);
+        if (!el) continue;
+        const text = (el.textContent || "").replace(/\\s+/g, " ").trim();
+        if (text) signals[metric.label] = text.slice(0, 40);
+      }
+      out.push({ title, url, signals });
+    }
+    return out;
+  }, cfg);
+
+  const hinted = await loginHint();
+  if (candidates.length === 0) {
+    await task.finish({ keep: "all" }).catch(() => {});
+    emit({
+      ok: false,
+      skipped: true,
+      reason: hinted
+        ? "页面要求登录或验证，先扫码 / 完成验证后再抓"
+        : "搜索页没有读到公开条目（可能改版或需要登录）：" + searchDiag.landed,
+    });
+    process.exit(0);
+  }
+
+  const scored = candidates
+    .map((item, index) => ({ item, index, score: scoreOf(item.signals) }))
+    .filter((entry) => entry.score === null || entry.score >= threshold);
+  scored.sort((a, b) => {
+    if (a.score === null && b.score === null) return a.index - b.index;
+    if (a.score === null) return 1;
+    if (b.score === null) return -1;
+    return b.score - a.score;
+  });
+
+  const items = [];
+  let attempts = 0;
+  let lastSkip = null;
+  for (const entry of scored) {
+    if (items.length >= cfg.maxSamples || attempts >= 8) break;
+    const candidate = entry.item;
+    if (!cfg.bing && !urlOk(candidate.url)) continue;
+    attempts += 1;
+    if (items.length > 0) await page.waitForTimeout(1500);
+    try {
+      await page.goto(candidate.url, { timeout: 60000 });
+    } catch {
+      lastSkip = "条目页打不开";
+      continue;
+    }
+    await page.waitForLoadState("load").catch(() => {});
+    await page.waitForTimeout(1000);
+    const finalUrl = await page.url();
+    if (!urlOk(finalUrl)) {
+      lastSkip = (cfg.bing ? "搜索结果不是公众号文章：" : "条目页跳到了非条目地址：") + finalUrl.slice(0, 120);
+      continue;
+    }
+    const title = (await readTitle()) || candidate.title;
+    const structure = await readArticle();
+    if (!structure) {
+      lastSkip = "条目页没有读到正文容器";
+      continue;
+    }
+    items.push({ title, url: finalUrl, signals: candidate.signals, structure });
+  }
+
+  await task.finish({ keep: "all" }).catch(() => {});
+  if (items.length === 0) {
+    emit({
+      ok: false,
+      skipped: true,
+      reason: lastSkip
+        ? "没有读到可用样本：" + lastSkip
+        : "搜索页有结果，但都低于信号阈值或结构读取失败",
+    });
+    process.exit(0);
+  }
+  emit({ ok: true, items });
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, skipped: true, reason: "读取公开页面失败：" + String(error).slice(0, 200) });
+  process.exit(0);
+}
+`;
+
+async function collectStructureSource(
+  job: StructureCollectJob | StructureArticleJob,
+): Promise<StructureCollectResult> {
+  const config = structureScriptConfig(job);
+  if (!config) {
+    return { ok: false, skipped: true, reason: "不认识的平台或没有可读的公开页面" };
+  }
+  const scriptPath = writeNamedScript(
+    `structure-${config.platform}-${Date.now()}`,
+    STRUCTURE_SCRIPT(config),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<StructureCollectResult>(result.stdout, result.stderr);
+  if (parsed) return parsed;
+  return {
+    ok: false,
+    skipped: true,
+    reason:
+      `ego lite 没有返回结构样本结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
 async function collectRadarSource(job: RadarCollectJob): Promise<RadarCollectResult> {
   const source = getRadarSource(job.platform);
   if (!source) {
@@ -2097,6 +2609,8 @@ async function main(): Promise<void> {
             public: source.publiclyAccessible,
             search: Boolean(source.search),
           })),
+          structuresReadOnly: true,
+          structureSources: ["xiaohongshu", "douyin", "wechat_mp", "bilibili"],
         },
         null,
         2,
@@ -2137,6 +2651,28 @@ async function main(): Promise<void> {
         xhs_comments: XHS_COMMENT_SCRIPT(works, 5, 2500),
         metrics: METRICS_SCRIPT(works, 2500),
         radar: RADAR_SCRIPT(radar),
+        structure_wechat: STRUCTURE_SCRIPT(
+          structureScriptConfig({
+            platform: "wechat_mp",
+            keyword: "简历",
+            maxSamples: 3,
+            minLikes: 0,
+            minPlays: 0,
+          }) ?? (() => {
+            throw new Error("结构脚本配置生成失败");
+          })(),
+        ),
+        structure_xhs: STRUCTURE_SCRIPT(
+          structureScriptConfig({
+            platform: "xiaohongshu",
+            keyword: "简历",
+            maxSamples: 3,
+            minLikes: 0,
+            minPlays: 0,
+          }) ?? (() => {
+            throw new Error("结构脚本配置生成失败");
+          })(),
+        ),
       }),
     );
     return;
@@ -2199,6 +2735,8 @@ await task.handOff();
             public: source.publiclyAccessible,
             search: Boolean(source.search),
           })),
+          structuresReadOnly: true,
+          structureSources: ["xiaohongshu", "douyin", "wechat_mp", "bilibili"],
         });
       }
 
@@ -2337,6 +2875,41 @@ await task.handOff();
           keyword: typeof body.keyword === "string" ? body.keyword : undefined,
         });
         log("选题雷达结果", body.platform, result.ok, result.skipped ?? false, result.items?.length ?? 0);
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && req.url === "/structures/collect") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as Partial<StructureCollectJob>;
+        const platform = body.platform;
+        if (
+          platform !== "xiaohongshu" &&
+          platform !== "douyin" &&
+          platform !== "wechat_mp" &&
+          platform !== "bilibili"
+        ) {
+          return sendJson(res, 400, { ok: false, message: "不认识的平台" });
+        }
+        log("收到结构样本采集", platform, body.keyword ?? "(feed)");
+        const result = await collectStructureSource({
+          platform,
+          keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+          maxSamples: Number(body.maxSamples) || 3,
+          minLikes: Number(body.minLikes) || 0,
+          minPlays: Number(body.minPlays) || 0,
+        });
+        log("结构样本结果", platform, result.ok, result.skipped ?? false, result.items?.length ?? 0);
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && req.url === "/structures/article") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as Partial<StructureArticleJob>;
+        const url = typeof body.url === "string" ? body.url.trim() : "";
+        if (!url) return sendJson(res, 400, { ok: false, message: "缺少文章链接" });
+        log("收到结构文章拆解", url.slice(0, 120));
+        const result = await collectStructureSource({ url });
+        log("结构文章结果", result.ok, result.skipped ?? false, result.items?.length ?? 0);
         return sendJson(res, 200, result);
       }
 

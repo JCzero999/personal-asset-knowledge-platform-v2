@@ -2284,6 +2284,31 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 2026-12-07：新增选题雷达 3 个 `route.ts`、4 条方法（ADR-083）。
 2026-12-08：选题雷达支持领域关键词搜索；`PATCH /api/admin/radar` 增加 `keywords`，`settings.keywords` 返回当前词；不新增 HTTP 路径（ADR-086）。
 
+### 7.15 内容结构模板（ADR-091）
+
+从公开样本里拆结构、由模型归纳成各平台模板；`active` 模板作为「组织要求」注入文案生成。只读公开页面，不存正文、不下图、不存作者，也不读微信后台；桥接或登录不可用时只记 `skipped`，不报 500。
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/structures` | `system:read` | `{ settings, counts, samples, templates, runs, platforms }`；`samples` 默认取最近 50 条，`templates` 含 `draft / active / archived`，`runs` 是最近采集轮次 |
+| PATCH | `/api/admin/structures` | `settings:write` | `{ enabled?, minLikes?, minPlays? }`；只改总开关与阈值，不触发采集、不改已有模板；审计 `structure.settings.update` |
+| POST | `/api/admin/structures/collect` | `settings:write` | 马上采一轮，四个平台各一次。仍受同源 60 秒间隔、每天每源 3 轮、每源每轮 ≤3 条约束；桥接 / 登录不可用返回 200 + 每源 `skipped` |
+| POST | `/api/admin/structures/article` | `settings:write` | `{ url }`，只接受公开 `mp.weixin.qq.com/s...` 文章；成功写入一条 `source=paste` 的公众号样本，重复链接返回 `skipped` |
+| POST | `/api/admin/structures/generate` | `settings:write` | `{ platform }`；取该平台待归纳样本（≤10 条）交给当前模型，最多生成 3 条 `draft` 模板；样本不足 / 模型不可用 / 输出不合法返回 200 + `skipped` / `failed` |
+| PATCH | `/api/admin/structures/templates/{id}` | `settings:write` | `{ name?, status? }`；`status` 只接受 `draft / active / archived`，改名 2–40 字；只改本人模板 |
+| PATCH | `/api/admin/structures/samples/{id}` | `settings:write` | `{ status: "dismissed" }`；只把本人样本标 `dismissed`，不删除数据 |
+
+几条边界：
+
+- **来源**：小红书 / 抖音 / B站复用选题雷达的公开搜索页与关键词轮换；公众号走粘贴公开文章链接或 Bing `site:mp.weixin.qq.com <词>` 结果页。抖音登录态不可用时 `skipped`。
+- **结构统计**：只返回标题层级、段落数与长度、短段比例、图片数量与首中尾位置、清单数、开头 / 结尾类型与节奏；正文只在页面内用于分类，不落库。
+- **模板对象**：`id`、`platform`、`name`、`skeleton`（开头 / 分段角色与占比 / 节奏 / 结尾 / 图片节奏 / 标题风格）、`tricks`、`sourceSummary`（平台 + 示例标题 + 公开 URL）、`status`、`origin`、`sampleBatchId`。
+- **生成时注入**：`copy-service` 读 `active` 模板，公众号 / 抖音把骨架作为「组织要求」追加进 prompt；小红书只在有 active 模板时走一次结构化改写。没有 active 模板或总开关关闭时路径与原来一致。
+- **限速**：同平台两轮间隔 ≥60 秒、每天每平台 ≤3 轮；被限速拦下的轮次不消耗当天额度。
+- **去重**：标题按 NFKC、小写、去空白与标点生成指纹；`(owner_sub, fingerprint)` 唯一，重复只计 `duplicates`。
+
+2026-12-08：新增结构模板 6 个 `route.ts` 与 `docs/modules/structure.md`（ADR-091）。
+
 ---
 
 ## 8. 大模型配置（`settings:*`，仅管理员）

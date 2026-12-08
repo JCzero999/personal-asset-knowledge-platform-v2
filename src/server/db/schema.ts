@@ -1621,3 +1621,172 @@ export const radarCollectRuns = sqliteTable(
 
 export type RadarCollectRunRow = typeof radarCollectRuns.$inferSelect;
 export type NewRadarCollectRunRow = typeof radarCollectRuns.$inferInsert;
+
+/**
+ * 内容结构模板（ADR-091）。
+ *
+ * 平台各一套：从小红书 / 抖音 / B站公开列表与公众号公开文章里拆结构，
+ * 再由模型归纳成模板。`skeleton` 只存开头钩子、分段角色、节奏、结尾、
+ * 图片节奏这类骨架；`tricks` 是独立技巧标签数组；`source_summary` 只留
+ * 平台 + 示例标题 + URL，不存原文。状态 draft → active / archived，
+ * 只有 active 会注入文案生成。
+ */
+export const structureTemplates = sqliteTable(
+  "structure_templates",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    name: text("name").notNull(),
+    /** 结构骨架 JSON；见 `src/modules/structure/logic/features.ts`。 */
+    skeleton: text("skeleton").notNull().default("{}"),
+    /** 技巧标签 JSON 数组，独立于标签词表。 */
+    tricks: text("tricks").notNull().default("[]"),
+    /** 来源摘要 JSON：{ platform, sampleTitle, url }，不存正文。 */
+    sourceSummary: text("source_summary").notNull().default("{}"),
+    status: text("status").notNull().default("draft"),
+    origin: text("origin").notNull().default("ai_extracted"),
+    /** 归纳这批模板所用的样本批次。 */
+    sampleBatchId: text("sample_batch_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "structure_templates_platform_check",
+      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp', 'bilibili')`,
+    ),
+    check(
+      "structure_templates_status_check",
+      sql`status in ('draft', 'active', 'archived')`,
+    ),
+    check(
+      "structure_templates_origin_check",
+      sql`origin in ('ai_extracted', 'manual')`,
+    ),
+    check(
+      "structure_templates_name_check",
+      sql`length(name) >= 2 AND length(name) <= 60`,
+    ),
+    check("structure_templates_skeleton_check", sql`length(skeleton) <= 8000`),
+    check("structure_templates_tricks_check", sql`length(tricks) <= 2000`),
+    check("structure_templates_source_check", sql`length(source_summary) <= 1000`),
+    index("structure_templates_owner_platform_idx").on(
+      table.ownerSub,
+      table.platform,
+      table.status,
+    ),
+  ],
+);
+
+export type StructureTemplateRow = typeof structureTemplates.$inferSelect;
+export type NewStructureTemplateRow = typeof structureTemplates.$inferInsert;
+
+/**
+ * 结构样本（ADR-091）。
+ *
+ * 只存公开条目的标题、URL、列表信号与结构统计 JSON；不存正文、不下载图片、
+ * 不存作者或账号。指纹按标题 + URL 去重；状态 pending / used / dismissed。
+ */
+export const structureSamples = sqliteTable(
+  "structure_samples",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    title: text("title").notNull(),
+    url: text("url").notNull(),
+    /** 结构统计 JSON：标题层级、段落数 / 长度、图片数 / 位置、开头结尾类型等。 */
+    structure: text("structure").notNull().default("{}"),
+    /** 列表页可见信号 JSON：点赞 / 播放 / 热度等。 */
+    signals: text("signals").notNull().default("{}"),
+    fingerprint: text("fingerprint").notNull(),
+    /** 采集方式：search（公开搜索列表）、paste（主人粘贴公众号链接）、manual。 */
+    source: text("source").notNull().default("search"),
+    batchId: text("batch_id").notNull(),
+    status: text("status").notNull().default("pending"),
+    collectedAt: text("collected_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "structure_samples_platform_check",
+      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp', 'bilibili')`,
+    ),
+    check(
+      "structure_samples_status_check",
+      sql`status in ('pending', 'used', 'dismissed')`,
+    ),
+    check(
+      "structure_samples_source_check",
+      sql`source in ('search', 'paste', 'manual')`,
+    ),
+    check(
+      "structure_samples_title_check",
+      sql`length(title) >= 2 AND length(title) <= 200`,
+    ),
+    check(
+      "structure_samples_url_check",
+      sql`length(url) > 0 AND length(url) <= 500`,
+    ),
+    check("structure_samples_structure_check", sql`length(structure) <= 8000`),
+    check("structure_samples_signals_check", sql`length(signals) <= 1000`),
+    check(
+      "structure_samples_fingerprint_check",
+      sql`length(fingerprint) >= 1 AND length(fingerprint) <= 200`,
+    ),
+    uniqueIndex("structure_samples_fingerprint_uq").on(
+      table.ownerSub,
+      table.fingerprint,
+    ),
+    index("structure_samples_owner_status_idx").on(
+      table.ownerSub,
+      table.status,
+      table.collectedAt,
+    ),
+  ],
+);
+
+export type StructureSampleRow = typeof structureSamples.$inferSelect;
+export type NewStructureSampleRow = typeof structureSamples.$inferInsert;
+
+/**
+ * 结构采集批次（ADR-091）。
+ *
+ * 每轮记一次：`results` 是各来源的 status / 条数 / 跳过原因，`rate_limited`
+ * 是本轮被限速拦下的来源数。页面异常、登录失效、页面改版都只记 skipped。
+ */
+export const structureRuns = sqliteTable(
+  "structure_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    batchId: text("batch_id").notNull(),
+    status: text("status").notNull(),
+    results: text("results").notNull().default("[]"),
+    rateLimited: integer("rate_limited").notNull().default(0),
+    reason: text("reason"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check(
+      "structure_runs_status_check",
+      sql`status in ('ok', 'partial', 'skipped', 'failed')`,
+    ),
+    check("structure_runs_rate_limited_check", sql`rate_limited >= 0`),
+    check("structure_runs_results_check", sql`length(results) <= 20000`),
+    check(
+      "structure_runs_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    index("structure_runs_owner_started_idx").on(
+      table.ownerSub,
+      table.startedAt,
+    ),
+  ],
+);
+
+export type StructureRunRow = typeof structureRuns.$inferSelect;
+export type NewStructureRunRow = typeof structureRuns.$inferInsert;

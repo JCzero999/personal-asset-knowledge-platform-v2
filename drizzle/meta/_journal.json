@@ -253,6 +253,13 @@
       "when": 1796612400000,
       "tag": "0035_pack_object",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1796698800000,
+      "tag": "0036_structure_templates",
+      "breakpoints": true
     }
   ]
 }

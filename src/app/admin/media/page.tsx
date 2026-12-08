@@ -13,6 +13,7 @@ import {
   MediaSettingsForm,
 } from "@/components/media-controls";
 import { MediaAssetPublishForm } from "@/components/media-asset-publish-form";
+import { StructureTemplatePanel } from "@/components/structure-controls";
 import { Icon } from "@/components/icon";
 import {
   MEDIA_CONTENT_KIND_LABEL,
@@ -40,6 +41,12 @@ import {
   readAlertHistory,
   readOpsStatus,
 } from "@/modules/media";
+import {
+  listStructureRuns,
+  listStructureSamples,
+  listStructureTemplates,
+  readStructureSettings,
+} from "@/modules/structure";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
 import { requireSession } from "@/server/session";
@@ -55,6 +62,7 @@ const TOC: readonly AdminTocItem[] = [
   { id: "media-asset-publish", label: "选资产发布" },
   { id: "media-health", label: "运行状态" },
   { id: "media-episodes", label: "内容与发布" },
+  { id: "media-structures", label: "结构模板" },
   { id: "media-data", label: "作品数据" },
   { id: "media-leads", label: "线索与需求" },
   { id: "media-rules", label: "运营规则" },
@@ -112,6 +120,11 @@ export default async function MediaPage() {
     overview.today.comments +
     overview.today.collects +
     overview.today.shares;
+
+  const structureSettings = readStructureSettings(db);
+  const structureSamples = listStructureSamples(db, session.sub, "all", { limit: 50 });
+  const structureTemplates = listStructureTemplates(db, session.sub);
+  const structureRuns = listStructureRuns(db, session.sub, 12);
 
   const stats = [
     {
@@ -517,6 +530,27 @@ export default async function MediaPage() {
             </div>
           )}
         </section>
+      </section>
+
+      <section
+        className="admin-zone admin-anchor"
+        id="media-structures"
+        aria-label="结构模板"
+      >
+        <div className="admin-zone-head">
+          <h2>结构模板</h2>
+          <p>
+            从公开样本里拆结构，由模型归纳成各平台模板；启用后作为「组织要求」注入文案生成。
+            只学组织方式，不搬正文、不下图、不存作者，也不读微信后台。
+          </p>
+        </div>
+        <StructureTemplatePanel
+          settings={structureSettings}
+          samples={structureSamples}
+          templates={structureTemplates}
+          runs={structureRuns}
+          canWrite={canWrite}
+        />
       </section>
 
       <section className="admin-zone admin-anchor" id="media-data" aria-label="作品数据">

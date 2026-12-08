@@ -1,3 +1,14 @@
+## 2026-12-08（内容结构模板库 v1：公开样本拆结构，按平台注入文案生成）
+
+- 新增 `structure` 模块与迁移 `0036_structure_templates.sql`：`structure_templates` / `structure_samples` / `structure_runs`，平台与状态用 CHECK，指纹 `(owner_sub, fingerprint)` 唯一；真实库升级前自动备份，旧数据不动。见 ADR-091。
+- 采集：小红书 / 抖音 / B站复用选题雷达的公开搜索页与关键词轮换，按列表点赞 / 播放阈值取每源 ≤3 条；公众号走粘贴公开文章链接或 Bing `site:mp.weixin.qq.com <词>`。同源 60 秒、每天 3 轮，跳过不耗额度；不登录微信后台、不抓私域、不绕验证码。
+- 拆解：桥接在页面内把 DOM 收敛成结构统计（标题层级 / 段落数与长度 / 短段比例 / 图片数量与首中尾位置 / 清单 / 开头结尾类型），只返回统计，不存正文、不下图、不存作者。
+- 模板：每平台把待归纳样本交给现有模型，最多生成 3 条 `draft` 模板；运营页可改名、启用 / 停用，只有 `active` 参与生成。公众号 / 抖音把骨架作为「组织要求」注入 prompt，小红书只在有 active 模板时结构化改写；没有模板时路径与原来一致。
+- 页面：`/admin/media` 新增「结构模板」区（锚点 `media-structures`，进页内目录），不新增首页入口；含开关 / 阈值、立即采集、粘贴公众号链接、最近采集记录、样本表与模板表。
+- 真实一轮（2026-12-08，owner `gdv8t04dw4ca`）：小红书 3 条、公众号 3 条、B站 3 条写入样本并生成 3 条/平台草稿模板；激活公众号「通知式短段密集排版」与小红书「简历干货图集短句模板」。抖音搜索页未读到公开条目，如实记 `skipped`。B站视频页只有简介，结构统计偏少，未补造。
+- 测试：新增 `structure-features`（7）、`structure-samples`（6）、`structure-collect`（6）、`structure-copy-injection`（3）、`structure-migration`（1），加桥接脚本用例更新，共 24 项通过；四项闸门全过。证据 `docs/reviews/2026-12-09-structure-templates.md`，截图在 `docs/reviews/assets/`。
+- 文档：`docs/03_DECISIONS.md` ADR-091、`docs/modules/structure.md`、`docs/06_API.md` 7.15、`plan.md`、`HANDOFF_PROMPT.md`。
+
 ## 2026-12-08（公众号页面填写：修封面「确认」超时，按真实弹窗状态走）
 
 - 现象：「选资产直接发布」真实提交时，公众号桥接卡在封面，`waitForSelector('role=button[name="确认"]')` 15 秒超时，文案记 `failed`、未点发表、未写假链接。

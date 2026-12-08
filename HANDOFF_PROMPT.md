@@ -8,7 +8,7 @@
 2. `plan.md` 的「后续工作」一节 —— 已经做到哪；**不要重做阶段 0–5，也不要开始阶段 6**。
 3. `docs/20_FOLLOWUP_BLUEPRINT.md` —— 阶段 5 之后唯一的计划依据，**不要加蓝图里没有的功能**。
 4. `docs/22_TODO.md` —— 当前未完成事项，按 P0 → P1 → P2 做；最上面是「需要使用者参与」的事。
-5. `docs/modules/media.md`、`docs/modules/delivery.md`、`docs/modules/demand.md` —— 三个新增模块的边界。
+5. `docs/modules/media.md`、`docs/modules/delivery.md`、`docs/modules/demand.md`、`docs/modules/structure.md` —— 新增模块的边界。
 6. `skills/ai-native-philosophy/SKILL.md` —— 与 `AGENTS.md` 冲突时，以它为准。
 
 读完跑一次 `npm run typecheck`，确认基线是干净的。
@@ -35,10 +35,10 @@
 ## 2. 技术栈与运行
 
 - Next.js 16.4.6 App Router、React 19、TypeScript、better-sqlite3 + drizzle ORM。
-- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0035`。
+- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0036`。
 - 登录：Logto（`.env.local` 里 `AUTH_MODE=logto`）；管理员靠 `ADMIN_SUBS` 白名单。
 - 页面：工作台 `/workspace`，系统管理 `/admin`，自媒体 `/admin/media`，需求主题 `/admin/demand-topics`，收入 `/admin/revenue`，生成知识包 `/admin/generated-packs`，交付与经营 `/admin/delivery`。
-- 模块：`content | asset | graph | admin | demand | studio | delivery | media | radar`，注册在 `src/core/register.ts`。
+- 模块：`content | asset | graph | admin | demand | studio | delivery | media | radar | structure`，注册在 `src/core/register.ts`。
 - 端口：应用 3000、Logto 3001、RAGFlow 9380、LightRAG 9621（embedding 9381）、自媒体桥接 9400、本机闲鱼工具 9000。
 
 常用命令：
@@ -92,7 +92,8 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-08 生成知识包自动进外库草稿（ADR-087）：生成成功后自动建一条 `type=work / library=external / status=draft / source=ai_extracted / origin=self` 的对象（`source_type` 对作品为 NULL），可走 `draft → finished → published → practiced`；不打分、不自动进内库。分类与标签复用从批量导入抽出的 `classifyAndTag`（`src/server/services/tagging-service.ts`）：大类从现有分类词表选、小类体现为主题标签，只复用不新建；模型不可用 / 置信度 < 0.7 时草稿照常创建，分类「未分类」、标签空并写 `console.warn`。迁移 `0035_pack_object.sql` 给 `generated_packs` 加 `object_id`。真实生成草稿 `01M9A58ST8KWFNPRSY0XH05QCM`（分类「知识库」，标签「学习方法 / 批量导入 / 经验分享」）。证据 `docs/reviews/2026-12-08-pack-external.md`。
 - 2026-12-08 交付与经营 / 自媒体运营页加页内目录与分区（ADR-088）：`AdminPageShell` 增加可选 `toc`，新增 `src/components/admin-toc.tsx`，只做锚点、平滑滚动与当前区块高亮；桌面 ≥1400px 右侧常驻，窄屏收成顶部 sticky 横向条。`/admin/delivery` 重排为概览 / 渠道 / 交付方式 / 订单归因 / 经营开支 / 本月每日；`/admin/media` 重排为概览 / 运行状态 / 内容与发布 / 作品数据 / 线索与需求 / 运营规则 / 平台。订单、每日明细与已发布期文案表可折叠；未改数据表、查询、评分、收入口径、权限与首页入口。证据 `docs/reviews/2026-12-08-admin-delivery-media.md`。
 - 2026-12-08 选资产直接发布（ADR-089）：`/admin/media` 顶部「今日概览」后新增「选资产发布」（锚点 `media-asset-publish`，进页内目录）：可按关键字 / 内外库筛选并勾选多条资产，选小红书 / 公众号 / 抖音图文，选择立即发或排期。新增 `logic/asset-publish.ts` 适配层，每条资产用现有 `createEpisode({ sourceKind: "asset" })` 建一期，再走 `prepareCopies`；立即发走 `publishEpisode`（沿用 auto / manual、每日上限、缺图与失败降级），排期只写现有 `publishAt` 并转 `queued` / `scheduled`，到点仍由既有调度处理。多选 = 多条各发一篇，不合并；单条失败不影响其它资产；公众号仍停在发表前。新增 `GET/POST /api/admin/media/asset-publish`（无新表、新迁移、新发布器或调度器）；「最近提交」直接读 `media_copies`。证据 `docs/reviews/2026-12-08-asset-publish.md`。
-- 当前测试：121 个文件（118 通过 / 3 跳过），1377 条（1372 通过 / 5 跳过）；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，20 条既有 warning）、`check:theme`、`check:contrast` 均通过。
+- 2026-12-08 内容结构模板库 v1（ADR-091）：新增 `structure` 模块与迁移 `0036_structure_templates.sql`（`structure_templates` / `structure_samples` / `structure_runs`）。小红书 / 抖音 / B站复用选题雷达的公开搜索页与关键词，按点赞 / 播放阈值每源每轮取 ≤3 条；公众号走粘贴公开文章链接或 Bing `site:mp.weixin.qq.com <词>`。桥接只在页面内收敛结构统计（标题层级、段落数与长度、图片数量与首中尾位置、开头结尾类型），不存正文、不下图、不存作者。每平台把待归纳样本交给现有模型生成 ≤3 条 `draft` 模板；运营页 `/admin/media` 的「结构模板」区可改名、启用 / 停用，只有 `active` 模板作为「组织要求」注入公众号 / 抖音 prompt，小红书只在有模板时结构化改写；没有模板时生成路径不变。真实一轮写入小红书 3 / 公众号 3 / B站 3 条样本并生成 3 条/平台草稿，激活公众号与小红书各 1 条；抖音搜索页未读到公开条目，记 `skipped`。证据 `docs/reviews/2026-12-09-structure-templates.md`。
+- 当前测试：127 个文件（124 通过 / 3 跳过），1410 条（1405 通过 / 5 跳过）；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，22 条既有 warning）、`check:theme`、`check:contrast` 均通过。
 
 ## 4. 下一步做什么
 

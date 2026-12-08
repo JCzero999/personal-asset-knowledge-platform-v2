@@ -9,8 +9,9 @@ import { graphManifest } from "@/modules/graph/manifest";
 import { mediaManifest } from "@/modules/media/manifest";
 import { radarManifest } from "@/modules/radar/manifest";
 import { studioManifest } from "@/modules/studio/manifest";
+import { structureManifest } from "@/modules/structure/manifest";
 
-/** 阶段 3 的四个模块，加上阶段 5 之后的需求、生成、交付、自媒体运营与选题雷达。顺序不是运行时依赖。 */
+/** 阶段 3 的四个模块，加上阶段 5 之后的需求、生成、交付、自媒体运营、选题雷达与结构模板。顺序不是运行时依赖。 */
 export const PLATFORM_MODULES = [
   contentManifest,
   assetManifest,
@@ -21,6 +22,7 @@ export const PLATFORM_MODULES = [
   deliveryManifest,
   mediaManifest,
   radarManifest,
+  structureManifest,
 ] as const;
 
 let registered = false;

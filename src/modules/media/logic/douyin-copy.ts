@@ -25,6 +25,8 @@ export interface DouyinCopyInput {
   bodyMarkdown: string;
   /** 模型不可用或输出不合格时原样使用的纯文本正文。 */
   fallbackBody: string;
+  /** 平台结构模板的组织要求（ADR-091）；空串或不传表示没有 active 模板。 */
+  structurePrompt?: string;
 }
 
 export interface DouyinCopyResult {
@@ -64,6 +66,7 @@ const SYSTEM_PROMPT = [
   "5. 不要破折号，不要“让我们”“你会发现”“值得注意的是”。",
   "6. 不要 Markdown：不要 #、**、- 列表、> 引用、代码块、方框符号。",
   "7. 结尾停在最后一个具体做法或提醒上，不喊口号。",
+  "8. 如果给了「组织要求」，按它的段落顺序、开头与结尾类型来组织；它只描述结构，不是要抄的内容。",
   "",
   "长度：正文 200–500 字。",
   `格式：正文之后另起一行，写“话题：”加 3–${MAX_TAGS} 个话题词，词之间用空格分隔，不带 #。`,
@@ -74,6 +77,7 @@ function buildUserMessage(input: DouyinCopyInput, source: string, issues: string
   const parts = [
     `标题：${input.title}`,
     input.topicText ? `主题：${input.topicText}` : "",
+    input.structurePrompt ? `组织要求：\n${input.structurePrompt}` : "",
     "草稿：",
     source,
   ].filter(Boolean);

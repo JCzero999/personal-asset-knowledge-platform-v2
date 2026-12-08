@@ -7,11 +7,13 @@ import type {
   MediaEpisodeStatus,
   MediaPlatformId,
 } from "@/lib/media";
+import { isStructurePlatformId } from "@/lib/structures";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
 import { mediaCollections, mediaCopies, mediaEpisodes } from "@/server/db/schema";
 import { writeAudit } from "@/server/services/audit-service";
+import { getStructurePromptContext } from "@/shared/contracts/structure-templates";
 
 import {
   getCollectionOwned,
@@ -25,6 +27,11 @@ import {
   generateWechatArticle,
   type WechatArticleInput,
 } from "./wechat-article";
+import {
+  generateXiaohongshuCopy,
+  type XiaohongshuCopyInput,
+  type XiaohongshuCopyResult,
+} from "./xiaohongshu-copy";
 import {
   runEpisodeVisuals,
   type EpisodeVisualGenerator,
@@ -281,6 +288,11 @@ export interface PrepareDeps {
     note: string | null;
   }>;
   /**
+   * 替身小红书结构化生成器（ADR-091）。只在有 active 模板时才会被调用；
+   * 测试用它避免真实模型请求，不传时走 `generateXiaohongshuCopy`。
+   */
+  xiaohongshuCopy?: (input: XiaohongshuCopyInput) => Promise<XiaohongshuCopyResult>;
+  /**
    * 自动配图。不传时按生产路径生成（测试运行器内自动 skipped）；
    * 传 false 关闭；单测可注入假生成器。
    */
@@ -298,6 +310,7 @@ async function contentForPlatform(
   db: AppDatabase,
   episode: { title: string; topicText: string; bodyMarkdown: string },
   platform: MediaPlatform,
+  structurePrompt: string,
   deps: PrepareDeps | undefined,
 ): Promise<{ body: string; tags?: string[] }> {
   const plain = markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
@@ -308,6 +321,7 @@ async function contentForPlatform(
       topicText: episode.topicText,
       bodyMarkdown: episode.bodyMarkdown,
       fallbackBody: plain,
+      structurePrompt,
     };
     const generated = deps?.douyinCopy
       ? await deps.douyinCopy(input)
@@ -315,6 +329,22 @@ async function contentForPlatform(
     return {
       body: (generated.body.trim() || plain).slice(0, platform.bodyMax),
       tags: generated.tags,
+    };
+  }
+
+  if (platform.id === "xiaohongshu" && structurePrompt.trim()) {
+    const input: XiaohongshuCopyInput = {
+      title: episode.title,
+      topicText: episode.topicText,
+      bodyMarkdown: episode.bodyMarkdown,
+      fallbackBody: plain,
+      structurePrompt,
+    };
+    const generated = deps?.xiaohongshuCopy
+      ? await deps.xiaohongshuCopy(input)
+      : await generateXiaohongshuCopy(db, input);
+    return {
+      body: (generated.body.trim() || plain).slice(0, platform.bodyMax),
     };
   }
 
@@ -326,6 +356,7 @@ async function contentForPlatform(
     title: episode.title,
     topicText: episode.topicText,
     bodyMarkdown: episode.bodyMarkdown,
+    structurePrompt,
   };
   if (deps?.wechatArticle) {
     const generated = await deps.wechatArticle(input);
@@ -405,7 +436,18 @@ export async function prepareCopies(
   for (const platform of platforms) {
     const existing = existingByPlatform.get(platform.id);
     if (existing && existing.status !== "draft") continue;
-    const content = await contentForPlatform(db, episode, platform, options.deps);
+    // 每个平台只读一次 active 模板；没有 active 模板时 prompt 为空，
+    // 生成路径与原来完全一致（ADR-091）。
+    const structure = isStructurePlatformId(platform.id)
+      ? getStructurePromptContext(db, actor.sub, platform.id)
+      : { prompt: "" };
+    const content = await contentForPlatform(
+      db,
+      episode,
+      platform,
+      structure.prompt,
+      options.deps,
+    );
     freshByPlatform.set(
       platform.id,
       buildCopy(
