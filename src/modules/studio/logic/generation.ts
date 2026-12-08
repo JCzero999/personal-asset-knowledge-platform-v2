@@ -18,7 +18,8 @@ import { createAssetAi, parseModelJson, type AssetAiDeps } from "@/shared/contra
 import { lexicalSearch } from "@/shared/contracts/lexical-search-service";
 import { listObjects } from "@/shared/contracts/object-service";
 
-import { insertGeneratedPack, type GeneratedPackView } from "./pack-service";
+import { insertGeneratedPack, getGeneratedPack, type GeneratedPackView } from "./pack-service";
+import { createDraftFromGeneratedPack } from "./pack-draft";
 
 /**
  * 需求信号 → 新知识包。
@@ -196,7 +197,7 @@ export async function generateKnowledgePack(
 
   const usedEvidence = evidence.filter((item) => payload.evidenceIds.includes(item.id));
 
-  return insertGeneratedPack(db, actor, {
+  const pack = insertGeneratedPack(db, actor, {
     ownerSub: actor.sub,
     demandTopicId: topic.id,
     topicText: topic.topicText,
@@ -209,4 +210,10 @@ export async function generateKnowledgePack(
     generatedBy: options.generatedBy,
     generatedAt: now.toISOString(),
   });
+
+  // 生成成功后自动落一条外库作品草稿：分类 / 标签由同一个分类模型判断，
+  // 失败只降级（未分类 + 空标签），不会让已生成的知识包丢掉。
+  await createDraftFromGeneratedPack(db, actor, pack, options);
+
+  return getGeneratedPack(db, actor.sub, pack.id);
 }

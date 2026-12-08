@@ -96,7 +96,7 @@ describe("生成知识包", () => {
     ).rejects.toBeInstanceOf(DomainError);
   });
 
-  it("已通过的题目生成后只写 generated_packs，不写 objects", async () => {
+  it("已通过的题目生成后追加 generated_packs，并自动建一条外库作品草稿", async () => {
     const topicId = approvedTopic("新手怎么把笔记变成可复用的资料");
     const beforeObjects = (
       handle.sqlite.prepare("select count(*) as n from objects").get() as { n: number }
@@ -112,10 +112,29 @@ describe("生成知识包", () => {
       handle.sqlite.prepare("select count(*) as n from objects").get() as { n: number }
     ).n;
 
-    expect(afterObjects).toBe(beforeObjects);
+    // 生成物本身不写 objects；新增的一行是自动建的外库作品草稿。
+    expect(afterObjects).toBe(beforeObjects + 1);
     expect(pack.generated).toBe(true);
     expect(pack.demandTopicId).toBe(topicId);
     expect(pack.bodyMarkdown).toContain(GENERATED_PACK_MARKER);
+    expect(pack.objectId).toBeTruthy();
+
+    const draft = handle.sqlite
+      .prepare("select type, library, status, source, origin from objects where id = ?")
+      .get(pack.objectId) as {
+      type: string;
+      library: string;
+      status: string;
+      source: string;
+      origin: string;
+    };
+    expect(draft).toEqual({
+      type: "work",
+      library: "external",
+      status: "draft",
+      source: "ai_extracted",
+      origin: "self",
+    });
 
     const raw = handle.sqlite
       .prepare("select generated from generated_packs where id = ?")

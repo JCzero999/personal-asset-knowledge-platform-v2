@@ -789,6 +789,8 @@ export const generatedPacks = sqliteTable(
     model: text("model").notNull(),
     /** manual = 人点生成；auto-assembly = 运营循环每日装配（ADR-079）。 */
     generatedBy: text("generated_by").notNull().default("manual"),
+    /** 生成后自动创建的外库作品草稿；人工「存进知识库」另见 pack_asset_links。 */
+    objectId: text("object_id").references(() => objects.id),
     generated: integer("generated", { mode: "boolean" }).notNull().default(true),
     generatedAt: text("generated_at").notNull(),
     createdAt: text("created_at").notNull(),

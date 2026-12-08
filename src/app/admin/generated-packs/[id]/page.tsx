@@ -104,6 +104,16 @@ export default async function GeneratedPackDetailPage({
             <dt>生成依据</dt>
             <dd>{pack.evidence.length === 0 ? "没有引用具体内库资产" : `${pack.evidence.length} 项内库资产`}</dd>
           </div>
+          <div>
+            <dt>外库草稿</dt>
+            <dd>
+              {pack.objectId ? (
+                <Link href={`/workspace/${pack.objectId}`}>打开草稿</Link>
+              ) : (
+                "未创建（旧包或创建失败）"
+              )}
+            </dd>
+          </div>
         </dl>
         {pack.evidence.length > 0 ? (
           <ul>

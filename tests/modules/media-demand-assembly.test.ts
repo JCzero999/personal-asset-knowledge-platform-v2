@@ -141,7 +141,11 @@ describe("已通过需求自动装配（ADR-079）", () => {
       expect(topicStatus(handle, approvedId)).toBe("approved");
       expect(topicStatus(handle, pendingId)).toBe("pending");
       expect(topicStatus(handle, rejectedId)).toBe("rejected");
-      expect(count(handle, "objects")).toBe(0);
+      // 生成物本身不写 objects；自动装配同样会落一条外库作品草稿。
+      expect(count(handle, "objects")).toBe(1);
+      expect(
+        handle.sqlite.prepare("select type, library, status from objects").get(),
+      ).toEqual({ type: "work", library: "external", status: "draft" });
       expect(count(handle, "lifecycle_jobs")).toBe(0);
       expect(count(handle, "generated_packs")).toBe(1);
       expect(count(handle, "media_episodes")).toBe(1);

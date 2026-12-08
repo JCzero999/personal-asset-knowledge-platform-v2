@@ -27,6 +27,8 @@ export interface GeneratedPackView {
   generated: true;
   /** 谁触发的生成；自动装配为 auto-assembly（ADR-079）。 */
   generatedBy: GeneratedPackOrigin;
+  /** 生成后自动创建的外库作品草稿 id；旧包或创建失败时为 null。 */
+  objectId: string | null;
   generatedAt: string;
   bodyMarkdown: string;
 }
@@ -59,6 +61,7 @@ function toView(row: typeof generatedPacks.$inferSelect): GeneratedPackView {
     model: row.model,
     generated: true,
     generatedBy: row.generatedBy as GeneratedPackOrigin,
+    objectId: row.objectId ?? null,
     generatedAt: row.generatedAt,
     bodyMarkdown: row.bodyMarkdown,
   };

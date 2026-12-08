@@ -35,7 +35,7 @@
 ## 2. 技术栈与运行
 
 - Next.js 16.4.6 App Router、React 19、TypeScript、better-sqlite3 + drizzle ORM。
-- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0026`。
+- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0035`。
 - 登录：Logto（`.env.local` 里 `AUTH_MODE=logto`）；管理员靠 `ADMIN_SUBS` 白名单。
 - 页面：工作台 `/workspace`，系统管理 `/admin`，自媒体 `/admin/media`，需求主题 `/admin/demand-topics`，收入 `/admin/revenue`，生成知识包 `/admin/generated-packs`，交付与经营 `/admin/delivery`。
 - 模块：`content | asset | graph | admin | demand | studio | delivery | media | radar`，注册在 `src/core/register.ts`。
@@ -89,6 +89,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-07 作品数据自动采集（ADR-084）：`media_settings.metrics_auto_enabled` 默认开启，`/admin/media` 的「运营规则」可关。运营循环每天固定窗口（本地 `05:20` 后，`METRICS_COLLECT_HOUR` 可改）跑一轮：只取本人已发布、有公开链接的小红书作品，每次最多 5 个、每个作品每天最多一次；桥接 `POST /metrics/collect` 只读公开页的点赞 / 收藏 / 评论数，浏览读不到返回 `null`，不猜。写进同一张 `media_metrics`，新增 `collects` 与 `source`（`manual` / `auto`）；同天已有人工登记时自动跳过，人工后记会覆盖自动值。失败 / 跳过写 `media_metric_collect_runs` 与 `status.json`，页面可见；不写假数据、不采集他人作品。真实抓取未验证，需要主人保持小红书登录态后跑一轮。证据 `docs/reviews/2026-12-07-metrics-auto.md`。
 - 2026-12-07 桥接接管空闲空间 + 跳过不耗额度（ADR-085，自闭环关键修复）：ego lite 的 `task.finish()` 后 `media-publish` Space ownership 回到 `user`（空闲），桥接六处分支统一改为 `claimTaskSpace(entry.id)` 接管后继续，不再把「空闲」当成「主人正在用」；未知 ownership 才跳过并写明实际值。被跳过的一轮不再消耗当天额度：作品数据整轮 skipped 释放 `metrics:last_run`，skipped 行不算今天已尝试（30 分钟后可重试、每作品每天最多 3 次含 skipped）；评论 skipped 只退避 30 分钟；雷达每日 3 轮只统计 ok / failed，整轮 skipped 释放 `radar:last_run`。分支与脚本片段共用 `src/modules/media/logic/space-ownership.ts`。改完需重启桥接与运营循环。证据 `docs/reviews/2026-12-07-bridge-claim.md`。
 - 2026-12-08 后台导航与需求页整理：后台目录新增「运营」分组，需求主题、生成知识包、交付与经营、自媒体运营移入；收入看板只从菜单移除，`/admin/revenue` 页面与接口保留，直接访问仍可用。`/admin/demand-topics` 重排为收集状态 / 自己补一条 / 选题雷达三区，长说明收进可展开项；需求队列的状态筛选改为客户端局部刷新并保留 `?status=`，去掉「查看」按钮；雷达候选标题在新窗口打开。「已通过」列表连同「生成知识包」按钮迁到 `/admin/generated-packs` 顶部，下方生成物列表不变。证据 `docs/reviews/2026-12-08-admin-nav-demand.md`。
+- 2026-12-08 生成知识包自动进外库草稿（ADR-087）：生成成功后自动建一条 `type=work / library=external / status=draft / source=ai_extracted / origin=self` 的对象（`source_type` 对作品为 NULL），可走 `draft → finished → published → practiced`；不打分、不自动进内库。分类与标签复用从批量导入抽出的 `classifyAndTag`（`src/server/services/tagging-service.ts`）：大类从现有分类词表选、小类体现为主题标签，只复用不新建；模型不可用 / 置信度 < 0.7 时草稿照常创建，分类「未分类」、标签空并写 `console.warn`。迁移 `0035_pack_object.sql` 给 `generated_packs` 加 `object_id`。真实生成草稿 `01M9A58ST8KWFNPRSY0XH05QCM`（分类「知识库」，标签「学习方法 / 批量导入 / 经验分享」）。证据 `docs/reviews/2026-12-08-pack-external.md`。
 - 当前测试：119 个文件（116 通过 / 3 跳过），1362 条（1357 通过 / 5 跳过）；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，20 条既有 warning）、`check:theme`、`check:contrast` 均通过。
 
 ## 4. 下一步做什么

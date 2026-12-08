@@ -44,13 +44,6 @@ import { SqliteObjectRepository } from "../repositories/sqlite-object-repository
 import { extractAssetsFromWork, type AssetServiceDeps } from "./asset-service";
 import { createAssetAi } from "./asset-ai";
 import {
-  classifyImportContent,
-  planImportVocabulary,
-  vocabularyBudgetFrom,
-  type CategoryOption,
-  type TagOption,
-} from "./import-ai";
-import {
   bumpDailyUsed,
   readDailyUsed,
   readImportLimits,
@@ -58,7 +51,8 @@ import {
 import { readChunkPreview, readDocumentMarkdown, type ChunkGateway } from "./import-markdown";
 import { MAX_CONTENT_BYTES, uploadObjectContent, type ContentGateway } from "./content-service";
 import { getObject, updateObject } from "./object-service";
-import { createCategory, createTag, listCategories, listVocabulary } from "./vocabulary-service";
+import { classifyAndTag } from "./tagging-service";
+import { createCategory, createTag, listCategories } from "./vocabulary-service";
 import { findUserBySub, rolesForUser } from "./user-service";
 import { localDateKey } from "./usage-review-schedule";
 
@@ -1772,112 +1766,53 @@ async function classify(
   );
 
   const categories = listCategories(db);
-  const tagList = listVocabulary(db).tags;
   // 指定大类（ADR-036）：作业锁了分类时，清单只给这一个，AI 的产出留给标签。
   const job = db.select().from(importJobs).where(eq(importJobs.id, item.jobId)).get();
   const forcedCategory = job?.categoryCode
     ? categories.find((row) => row.code === job.categoryCode && row.state === "active") ?? null
     : null;
+  const summary = parseSummary(job?.summaryJson ?? null);
 
-  const { classification, reason } = await classifyImportContent(
+  const tagging = await classifyAndTag(
     db,
+    actor,
     {
       filename: item.filename,
       text: preview,
-      categories: forcedCategory
-        ? [forcedCategory.label]
-        : categories.filter((row) => row.state === "active").map((row) => row.label),
-      tags: tagList.map((row) => row.label),
+      categoryScope: forcedCategory ? [forcedCategory.label] : null,
       topicTags: forcedCategory !== null,
+    },
+    {
+      // 指定大类时不再新建分类：大类由作业决定，模型只贡献标签（ADR-036）。
+      allowNewCategories: forcedCategory === null,
+      allowNewTags: true,
+      ...(forcedCategory ? { maxNewTags: IMPORT_TOPIC_MAX_NEW_TAGS } : {}),
+      usedNewTags: summary.newTags.length,
+      usedNewCategories: summary.newCategories.length,
     },
     deps,
   );
 
-  if (!classification) {
-    setItem(
-      db,
-      item.id,
-      { stage: "ready", error: reason ?? "待人工确认：模型不可用", updatedAt: now },
-      now,
-    );
-    return { stage: "ready", message: reason ?? "待人工确认" };
+  if (!tagging.classification) {
+    const reason = tagging.degradedReason ?? "待人工确认：模型不可用";
+    setItem(db, item.id, { stage: "ready", error: reason, updatedAt: now }, now);
+    return { stage: "ready", message: reason };
   }
 
   bumpModelCalls(db, item.jobId, 1, now);
 
-  const summary = parseSummary(job?.summaryJson ?? null);
-
-  const categoryOptions: CategoryOption[] = categories.map((row) => ({
-    code: row.code,
-    label: row.label,
-    normalized: row.normalized,
-    state: row.state,
-  }));
-  const tagOptions: TagOption[] = tagList.map((row) => ({
-    id: row.id,
-    label: row.label,
-    normalized: row.normalized,
-  }));
-
-  const plan = planImportVocabulary(
-    classification,
-    { categories: categoryOptions, tags: tagOptions },
-    {
-      ...vocabularyBudgetFrom(summary),
-      ...(forcedCategory ? { maxNewTags: IMPORT_TOPIC_MAX_NEW_TAGS } : {}),
-    },
-  );
-
-  // 指定大类时不再新建分类：大类由作业决定，模型只贡献标签。
-  if (forcedCategory) plan.newCategoryLabel = null;
-
-  let categoryCode = forcedCategory?.code ?? plan.categoryCode ?? object.category;
-  const newTags: string[] = [];
-  const newCategories: Array<{ code: string; label: string }> = [];
-
-  if (plan.newCategoryLabel) {
-    try {
-      const result = createCategory(db, actor, {
-        label: plan.newCategoryLabel,
-        reuseExisting: true,
-        source: "inline",
-      });
-      categoryCode = result.category.code;
-      if (result.created) {
-        newCategories.push({ code: result.category.code, label: result.category.label });
-      }
-    } catch (error) {
-      // 词表上限 / 停用同名等是「这条没建成」，不是整条导入失败。
-      plan.notes.push(
-        `分类「${plan.newCategoryLabel}」未新建：${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-
-  for (const label of plan.newTagLabels) {
-    try {
-      const tag = createTag(db, actor, { label });
-      newTags.push(tag.label);
-    } catch (error) {
-      plan.notes.push(
-        `标签「${label}」未新建：${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
+  const categoryCode = forcedCategory?.code ?? tagging.categoryCode ?? object.category;
+  const newTags = tagging.createdTags;
+  const newCategories = tagging.createdCategories;
 
   if (newTags.length > 0 || newCategories.length > 0) {
     appendSummary(db, item.jobId, { newTags, newCategories }, now);
   }
 
-  const mergedTags = mergeTags(object.tags, [
-    ...plan.existingTagLabels,
-    ...plan.newTagLabels,
-    ...newTags,
-  ]);
+  const mergedTags = mergeTags(object.tags, tagging.tagLabels);
 
-  const title = plan.title ?? object.title;
-  const description =
-    object.description ?? (classification.summary ? classification.summary : null);
+  const title = tagging.title ?? object.title;
+  const description = object.description ?? (tagging.summary ? tagging.summary : null);
 
   const changed =
     title !== object.title ||
@@ -1895,8 +1830,8 @@ async function classify(
     });
   }
 
-  const notes = [...plan.notes];
-  if (plan.needsManualConfirm && notes.length === 0) {
+  const notes = [...tagging.notes];
+  if (tagging.needsManualConfirm && notes.length === 0) {
     notes.push("待人工确认：模型置信度较低");
   }
 
@@ -1905,9 +1840,9 @@ async function classify(
     item.id,
     {
       stage: "ready",
-      aiCategory: forcedCategory?.label ?? classification.category,
-      aiTagsJson: JSON.stringify(classification.tags),
-      aiConfidence: classification.confidence,
+      aiCategory: forcedCategory?.label ?? tagging.classification.category,
+      aiTagsJson: JSON.stringify(tagging.classification.tags),
+      aiConfidence: tagging.confidence,
       error: notes.length > 0 ? notes.join("；") : null,
     },
     now,

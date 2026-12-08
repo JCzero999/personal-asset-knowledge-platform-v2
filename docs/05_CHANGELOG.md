@@ -1,3 +1,13 @@
+## 2026-12-08（生成知识包自动进外库草稿，带 AI 大类 / 标签）
+
+- 生成知识包成功后自动建一条外库作品草稿：`type=work / library=external / status=draft / source=ai_extracted / origin=self`，`source_type` 对作品恒为 NULL；不打分、不自动进内库，`draft → finished → published → practiced` 流水线原样可用。
+- 新增可复用分类打标服务 `src/server/services/tagging-service.ts`（`classifyAndTag`）：批量导入的分类阶段改调它，行为不变；生成知识包也调用它，但只复用现有分类与标签，不新建词条。
+- 大类由 AI 从现有 `categories` 选（不新建）；小类按仓库惯例体现为 AI 选的主题标签（多选），未知标签丢弃并记日志。分类模型不可用 / 置信度 < 0.7 时草稿照常创建：分类「未分类」、标签空、写 `console.warn`。
+- 迁移 `0035_pack_object.sql`：`generated_packs` 增加 `object_id`；生成详情页显示「打开草稿」。人工「存进知识库」（`pack_asset_links` + 外库资产）不变。
+- 新增测试覆盖草稿创建、分类 / 标签写入、未知标签不新建、低置信度与模型异常降级、星系查询取到分类标签；更新生成与自动装配的既有断言。
+- 真实生成：题目「应届生和转行的人，简历怎么过初筛」→ pack `01M9A58S45Y3MWD6NS6MSCJWSJ`、草稿 `01M9A58ST8KWFNPRSY0XH05QCM`，分类「知识库」、标签「学习方法 / 批量导入 / 经验分享」；截图 2 张。
+- 文档：`docs/modules/studio.md`、`docs/06_API.md` 7.12、`docs/03_DECISIONS.md` ADR-087、`plan.md`、`HANDOFF_PROMPT.md`；证据 `docs/reviews/2026-12-08-pack-external.md`。
+
 ## 2026-12-08（后台「运营」分组 + 需求主题页三区重排 + 已通过区迁到生成知识包页）
 
 - 后台目录新增「运营」分组：需求主题、生成知识包、交付与经营、自媒体运营移到该组；系统状态、大模型、审计日志留在「运维」。收入看板只从菜单移除，`/admin/revenue` 页面与接口保留，直接访问仍可用。

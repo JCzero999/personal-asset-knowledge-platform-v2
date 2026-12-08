@@ -2190,12 +2190,13 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 | POST | `/api/admin/generated-packs/{id}/promote` | `object:write` | `{ packId, objectId, title }`；已入过库返回 409 |
 | POST | `/api/admin/delivery/orders/sync` | `settings:write` | `{ skipped, reason, fetched, created, duplicated, rejected, attributed, pending, unmatched, createdOrders }`；新订单会按商品 ID / 标题尝试归因到 listing |
 
-生成物写 `generated_packs`，不写 `objects`，不参与现有打分。闲鱼上架只走闲管家开放平台官方接口；官方没有无物流发货接口，自动发货由管家侧发送交付链接。
+生成物正文写 `generated_packs`；生成成功后自动建一条外库作品草稿（`objects`：`type=work / library=external / status=draft / source=ai_extracted / origin=self`），不打分、不自动进内库。草稿 id 回写 `generated_packs.object_id`，`GET /api/admin/generated-packs`、`GET /api/admin/generated-packs/{id}` 的响应对象因此多一个 `objectId: string | null`（旧包或草稿创建失败为 `null`）；生成接口 `POST /api/admin/demand-topics/{id}/generate` 的 201 响应同样带它。分类来自现有分类词表、标签来自现有标签词表，不新建；分类模型不可用或置信度低时草稿照常创建，分类为「未分类」、标签为空（ADR-087）。闲鱼上架只走闲管家开放平台官方接口；官方没有无物流发货接口，自动发货由管家侧发送交付链接。
 
 订单归因（自闭环第 5a 项）：`attributed` 是唯一高置信命中并写入 `listing_id` 的条数，`pending` 是命中多条或低置信、留给人工确认的条数，`unmatched` 是没有任何候选的条数。`GET /api/admin/delivery` 的响应形状不变；归因状态在 `/admin/delivery` 页面直接读库展示。一次性回填用 `npm run delivery:map-orders`（默认 dry-run，`-- --apply` 才写库）。
 
 2026-12-05：新增 7 个 `route.ts`、8 条方法；当前 83 条方法、69 个 JSON 路由文件、共 71 个 `route.ts`。
 2026-12-06：新增交付与经营接口 3 个 `route.ts`、4 条方法（ADR-066）；再新增入库与订单回写 2 个 `route.ts`、2 条方法（ADR-067）。
+2026-12-08：生成知识包响应增加 `objectId`（自动建的外库草稿）；不新增 HTTP 路径（ADR-087）。
 
 ### 7.13 自媒体运营（ADR-068）
 
