@@ -1,8 +1,13 @@
 import { and, desc, eq } from "drizzle-orm";
 
 import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
-import type { VideoJobStatus, VideoPlatformId, VideoSourceKind } from "@/lib/video";
+import type {
+  VideoJobStatus,
+  VideoPlatformId,
+  VideoSourceKind,
+} from "@/lib/video";
 import {
+  isVideoDraftStatus,
   isVideoJobStatus,
   isVideoPlatformId,
   isVideoSourceKind,
@@ -24,13 +29,18 @@ import {
 } from "./generation";
 import {
   emptyQaPayload,
+  emptyQaReview,
   type VideoJobView,
+  type VideoQaCheck,
   type VideoQaPayload,
+  type VideoQaReview,
   type VideoScriptPayload,
   type VideoSourceOption,
   type VideoSourceOptions,
   type VideoStoryboardPayload,
 } from "./types";
+import { buildQaReview } from "./qa";
+import { assertVideoFilePath } from "./final-file";
 
 /**
  * 视频工位的存取与状态流转（ADR-099）。
@@ -81,10 +91,50 @@ function parseStoryboard(raw: string): VideoStoryboardPayload | null {
   }
 }
 
-function parseQa(raw: string): VideoQaPayload {
+function parseQaChecks(raw: unknown): VideoQaCheck[] {
+  if (!Array.isArray(raw)) return [];
+  const checks: VideoQaCheck[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const id = typeof item.id === "string" ? item.id : "";
+    const label = typeof item.label === "string" ? item.label : "";
+    const detail = typeof item.detail === "string" ? item.detail : "";
+    const status =
+      item.status === "pass" || item.status === "warn" || item.status === "fail"
+        ? item.status
+        : null;
+    if (!id || !label || !status) continue;
+    checks.push({ id, label, status, detail });
+  }
+  return checks;
+}
+
+function parseQaReview(raw: unknown, platform: VideoPlatformId): VideoQaReview {
+  if (!isRecord(raw)) return emptyQaReview(platform);
+  const status =
+    raw.status === "passed" || raw.status === "failed" || raw.status === "pending"
+      ? raw.status
+      : "pending";
+  const override = isRecord(raw.override) && typeof raw.override.reason === "string"
+    ? {
+        reason: raw.override.reason,
+        at: typeof raw.override.at === "string" ? raw.override.at : "",
+      }
+    : null;
+  return {
+    version: 1,
+    status,
+    platform: isVideoPlatformId(raw.platform) ? raw.platform : platform,
+    checks: parseQaChecks(raw.checks),
+    runAt: typeof raw.runAt === "string" ? raw.runAt : null,
+    override,
+  };
+}
+
+function parseQa(raw: string, platform: VideoPlatformId): VideoQaPayload {
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!isRecord(parsed)) return emptyQaPayload();
+    if (!isRecord(parsed)) return emptyQaPayload(platform);
     return {
       version: 1,
       status:
@@ -103,27 +153,34 @@ function parseQa(raw: string): VideoQaPayload {
         ? parsed.structureTemplateIds.filter((item): item is string => typeof item === "string")
         : [],
       generatedAt: typeof parsed.generatedAt === "string" ? parsed.generatedAt : null,
+      review: parseQaReview(parsed.review, platform),
     };
   } catch {
-    return emptyQaPayload();
+    return emptyQaPayload(platform);
   }
 }
 
 function toView(row: typeof videoJobs.$inferSelect): VideoJobView {
+  const platform = row.platform as VideoPlatformId;
   const script = parseScript(row.scriptJson);
   return {
     id: row.id,
     sourceKind: row.sourceKind as VideoSourceKind,
     sourceId: row.sourceId,
-    platform: row.platform as VideoPlatformId,
+    platform,
     structureTemplateIds: parseStringArray(row.structureTemplateIds),
     title: row.title,
     status: row.status as VideoJobStatus,
     durationSec: script?.estimatedDurationSec ?? null,
     script,
     storyboard: parseStoryboard(row.storyboardJson),
-    qa: parseQa(row.qaJson),
+    qa: parseQa(row.qaJson, platform),
     exportPath: row.exportPath,
+    finalVideoPath: row.finalVideoPath ?? null,
+    draftStatus: isVideoDraftStatus(row.draftStatus) ? row.draftStatus : "none",
+    draftUrl: row.draftUrl ?? null,
+    draftUploadedAt: row.draftUploadedAt ?? null,
+    draftNote: row.draftNote ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -212,7 +269,12 @@ function resolveVideoSource(
   };
 }
 
-function qaFromOutcome(outcome: VideoGenerationOutcome, generatedAt: string | null): VideoQaPayload {
+function qaFromOutcome(
+  outcome: VideoGenerationOutcome,
+  generatedAt: string | null,
+  platform: VideoPlatformId,
+  now: Date,
+): VideoQaPayload {
   if (outcome.status === "ok") {
     return {
       version: 1,
@@ -223,6 +285,7 @@ function qaFromOutcome(outcome: VideoGenerationOutcome, generatedAt: string | nu
       warnings: outcome.warnings,
       structureTemplateIds: outcome.structureTemplateIds,
       generatedAt,
+      review: buildQaReview(outcome.script, outcome.storyboard, platform, now),
     };
   }
   return {
@@ -234,7 +297,13 @@ function qaFromOutcome(outcome: VideoGenerationOutcome, generatedAt: string | nu
     warnings: [],
     structureTemplateIds: outcome.structureTemplateIds,
     generatedAt: null,
+    review: emptyQaReview(platform),
   };
+}
+
+function statusAfterGeneration(qa: VideoQaPayload): VideoJobStatus {
+  if (qa.status !== "ok") return "draft";
+  return qa.review.status === "failed" ? "qa_failed" : "qa_passed";
 }
 
 async function generateForSource(
@@ -318,7 +387,13 @@ export async function createVideoJob(
     { ...options, now },
   );
   const id = ulid();
-  const qa = qaFromOutcome(outcome, outcome.status === "ok" ? generatedAt : null);
+  const qa = qaFromOutcome(
+    outcome,
+    outcome.status === "ok" ? generatedAt : null,
+    input.platform,
+    now,
+  );
+  const initialStatus = statusAfterGeneration(qa);
 
   db.transaction((tx) => {
     const database = tx as unknown as AppDatabase;
@@ -332,7 +407,7 @@ export async function createVideoJob(
         platform: input.platform,
         structureTemplateIds: JSON.stringify(outcome.structureTemplateIds),
         title: input.title,
-        status: "draft",
+        status: initialStatus,
         scriptJson: outcome.status === "ok" ? JSON.stringify(outcome.script) : "{}",
         storyboardJson:
           outcome.status === "ok" ? JSON.stringify(outcome.storyboard) : "{}",
@@ -389,13 +464,19 @@ export async function regenerateVideoJob(
     current.platform,
     { ...options, now },
   );
-  const qa = qaFromOutcome(outcome, outcome.status === "ok" ? generatedAt : null);
+  const qa = qaFromOutcome(
+    outcome,
+    outcome.status === "ok" ? generatedAt : null,
+    current.platform,
+    now,
+  );
+  const nextStatus = statusAfterGeneration(qa);
 
   db.transaction((tx) => {
     const database = tx as unknown as AppDatabase;
     const patch: Partial<typeof videoJobs.$inferInsert> = {
       qaJson: JSON.stringify(qa),
-      status: "draft",
+      status: nextStatus,
       updatedAt: nowIso,
     };
     if (outcome.status === "ok") {
@@ -422,12 +503,26 @@ export async function regenerateVideoJob(
   return getVideoJob(db, actor.sub, id);
 }
 
+export interface ReviewVideoOptions {
+  /** 质检失败时必填；写进 qa_json.review.override。 */
+  overrideReason?: string;
+  now?: Date;
+}
+
+/**
+ * 人工标记已审。
+ *
+ * 必须已有脚本，并且质检通过；质检失败要人工覆盖时必须填理由，理由写进
+ * `qa_json.review.override`，不覆盖检查结果本身。
+ */
 export function markVideoJobReviewed(
   db: AppDatabase,
   actor: ActorContext,
   id: string,
-  now: Date = new Date(),
+  input: Date | ReviewVideoOptions = new Date(),
 ): VideoJobView {
+  const options: ReviewVideoOptions = input instanceof Date ? { now: input } : input;
+  const now = options.now ?? new Date();
   const current = getVideoJob(db, actor.sub, id);
   if (current.status === "exported") {
     throw new DomainError("INVALID_TRANSITION", "已导出的视频已经过审，不需要再标已审", {
@@ -441,12 +536,40 @@ export function markVideoJobReviewed(
     });
   }
 
+  const review = current.qa.review;
+  let nextReview = review;
+  if (review.status === "pending") {
+    throw new DomainError("INVALID_TRANSITION", "还没有跑质检，先点「运行质检」", {
+      from: current.status,
+    });
+  }
+  if (review.status === "failed") {
+    const reason = options.overrideReason?.replace(/\s+/g, " ").trim() ?? "";
+    if (!reason) {
+      throw new ValidationError("质检未通过，必须填写覆盖理由才能标记已审", {
+        field: "overrideReason",
+        failedChecks: review.checks
+          .filter((item) => item.status === "fail")
+          .map((item) => item.label),
+      });
+    }
+    const nowIso = now.toISOString();
+    nextReview = {
+      ...review,
+      override: { reason: reason.slice(0, 500), at: nowIso },
+    };
+  }
+
   const nowIso = now.toISOString();
   db.transaction((tx) => {
     const database = tx as unknown as AppDatabase;
     database
       .update(videoJobs)
-      .set({ status: "reviewed", updatedAt: nowIso })
+      .set({
+        status: "reviewed",
+        qaJson: JSON.stringify({ ...current.qa, review: nextReview }),
+        updatedAt: nowIso,
+      })
       .where(eq(videoJobs.id, id))
       .run();
 
@@ -455,7 +578,106 @@ export function markVideoJobReviewed(
       action: "video.job.review",
       targetType: "video_job",
       targetId: id,
-      detail: { from: current.status, to: "reviewed" },
+      detail: {
+        from: current.status,
+        to: "reviewed",
+        override: nextReview.override?.reason ?? null,
+      },
+      createdAt: nowIso,
+    });
+  });
+
+  return getVideoJob(db, actor.sub, id);
+}
+
+/** 对现有脚本重跑质检；已审 / 已导出的视频不再改质检结果。 */
+export function runVideoQa(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  now: Date = new Date(),
+): VideoJobView {
+  const current = getVideoJob(db, actor.sub, id);
+  if (current.status === "reviewed" || current.status === "exported") {
+    throw new DomainError("INVALID_TRANSITION", "已审的视频不再质检；要改脚本请先重生成", {
+      from: current.status,
+    });
+  }
+  if (!current.script || !current.storyboard) {
+    throw new DomainError("INVALID_TRANSITION", "没有完整的脚本与分镜，无法质检", {
+      from: current.status,
+    });
+  }
+
+  const review = buildQaReview(current.script, current.storyboard, current.platform, now);
+  const status: VideoJobStatus = review.status === "failed" ? "qa_failed" : "qa_passed";
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(videoJobs)
+      .set({
+        status,
+        qaJson: JSON.stringify({ ...current.qa, review }),
+        updatedAt: nowIso,
+      })
+      .where(eq(videoJobs.id, id))
+      .run();
+
+    writeAudit(database, {
+      actor,
+      action: "video.job.qa",
+      targetType: "video_job",
+      targetId: id,
+      detail: {
+        status: review.status,
+        failed: review.checks.filter((item) => item.status === "fail").map((item) => item.id),
+      },
+      createdAt: nowIso,
+    });
+  });
+
+  return getVideoJob(db, actor.sub, id);
+}
+
+/** 记录人工从剪映导出的成片路径；换文件会把上一次草稿箱结果清空。 */
+export function setVideoFinalFile(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  finalVideoPath: string,
+  now: Date = new Date(),
+): VideoJobView {
+  const path = finalVideoPath.replace(/\s+/g, " ").trim();
+  if (!path) throw new ValidationError("成片路径不能为空", { field: "finalVideoPath" });
+  if (path.length > 500) {
+    throw new ValidationError("成片路径太长", { field: "finalVideoPath" });
+  }
+  assertVideoFilePath(path);
+  const current = getVideoJob(db, actor.sub, id);
+  const nowIso = now.toISOString();
+
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(videoJobs)
+      .set({
+        finalVideoPath: path,
+        draftStatus: "none",
+        draftUrl: null,
+        draftUploadedAt: null,
+        draftNote: null,
+        updatedAt: nowIso,
+      })
+      .where(eq(videoJobs.id, id))
+      .run();
+
+    writeAudit(database, {
+      actor,
+      action: "video.job.final_file",
+      targetType: "video_job",
+      targetId: id,
+      detail: { from: current.finalVideoPath, to: path },
       createdAt: nowIso,
     });
   });

@@ -29,14 +29,49 @@ export const VIDEO_SOURCE_KIND_LABEL: Record<VideoSourceKind, string> = {
   demand: "已通过需求",
 };
 
-export const VIDEO_JOB_STATUSES = ["draft", "reviewed", "exported"] as const;
+export const VIDEO_JOB_STATUSES = [
+  "draft",
+  "qa_passed",
+  "qa_failed",
+  "reviewed",
+  "exported",
+] as const;
 export type VideoJobStatus = (typeof VIDEO_JOB_STATUSES)[number];
 
 export const VIDEO_JOB_STATUS_LABEL: Record<VideoJobStatus, string> = {
   draft: "草稿",
+  qa_passed: "质检通过",
+  qa_failed: "质检未通过",
   reviewed: "已审",
   exported: "已导出",
 };
+
+/** 草稿箱上传状态；none 表示还没传过。 */
+export const VIDEO_DRAFT_STATUSES = [
+  "none",
+  "uploading",
+  "uploaded",
+  "manual",
+  "failed",
+  "skipped",
+] as const;
+export type VideoDraftStatus = (typeof VIDEO_DRAFT_STATUSES)[number];
+
+export const VIDEO_DRAFT_STATUS_LABEL: Record<VideoDraftStatus, string> = {
+  none: "未上传",
+  uploading: "上传中",
+  uploaded: "已存草稿",
+  manual: "已填写，停在发布前",
+  failed: "上传失败",
+  skipped: "跳过",
+};
+
+export function isVideoDraftStatus(value: unknown): value is VideoDraftStatus {
+  return (
+    typeof value === "string" &&
+    (VIDEO_DRAFT_STATUSES as readonly string[]).includes(value)
+  );
+}
 
 export const VIDEO_MATERIAL_KINDS = [
   "image",

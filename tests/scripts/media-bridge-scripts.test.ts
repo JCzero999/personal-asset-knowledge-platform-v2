@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 /**
  * 桥接生成的浏览器脚本由 ego lite 用 `await import(fileUrl)` 当 ES module 加载。
  * module 顶层不允许 `return`，`task.finish({ keep })` 也只收数组 / "all"。
- * 这里把真实生成的六份脚本文本落地，逐个过 `node --check`，防止只有某个平台
+ * 这里把真实生成的脚本文本落地，逐个过 `node --check`，防止只有某个平台
  * 从未真跑过就把语法错误留到真实发布时才暴露（抖音图文就踩过这一条）。
  */
 const ROOT = process.cwd();
@@ -32,7 +32,7 @@ function generateScripts(): Record<string, string> {
 }
 
 describe("media-bridge 生成脚本语法", () => {
-  it("十类脚本都是合法 ES module，且 finish 的 keep 值合法", () => {
+  it("十二类脚本都是合法 ES module，且 finish 的 keep 值合法", () => {
     const scripts = generateScripts();
     const names = [
       "xiaohongshu",
@@ -45,6 +45,8 @@ describe("media-bridge 生成脚本语法", () => {
       "radar",
       "structure_wechat",
       "structure_xhs",
+      "video_douyin",
+      "video_wechat",
     ];
     expect(Object.keys(scripts).sort()).toEqual([...names].sort());
 
@@ -57,6 +59,10 @@ describe("media-bridge 生成脚本语法", () => {
         expect(code, `${name} 顶层仍有 return finish`).not.toMatch(/^\s*return finish\(/m);
         // 生成脚本由 ego lite 单独进程加载，拿不到桥接进程里的绝对路径工具。
         expect(code, `${name} 调用了宿主侧 absolute()`).not.toMatch(/\babsolute\(/);
+        if (name.startsWith("video_")) {
+          // 草稿脚本只能点暂存 / 存草稿，绝不能出现点「发布」的分支。
+          expect(code, `${name} 出现点击发布`).not.toMatch(/=== "发布"|=== "发表"/);
+        }
 
         const file = join(dir, `${name}.mjs`);
         writeFileSync(file, code, "utf8");

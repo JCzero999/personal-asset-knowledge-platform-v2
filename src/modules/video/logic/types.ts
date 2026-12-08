@@ -1,4 +1,5 @@
 import type {
+  VideoDraftStatus,
   VideoJobStatus,
   VideoMaterialKind,
   VideoPlatformId,
@@ -71,6 +72,32 @@ export interface VideoStoryboardPayload {
 
 export type VideoQaStatus = "ok" | "failed" | "pending";
 
+export type VideoQaCheckStatus = "pass" | "warn" | "fail";
+
+export interface VideoQaCheck {
+  id: string;
+  label: string;
+  status: VideoQaCheckStatus;
+  /** 可读结论；失败时写清楚哪一条、什么值、超过多少。 */
+  detail: string;
+}
+
+export interface VideoQaOverride {
+  reason: string;
+  at: string;
+}
+
+/** 第二期质检结果；与「生成是否成功」的 status 分开存。 */
+export interface VideoQaReview {
+  version: 1;
+  status: "pending" | "passed" | "failed";
+  platform: VideoPlatformId;
+  checks: VideoQaCheck[];
+  runAt: string | null;
+  /** QA 失败后人工覆盖的理由与时间；没覆盖为 null。 */
+  override: VideoQaOverride | null;
+}
+
 export interface VideoQaPayload {
   version: 1;
   status: VideoQaStatus;
@@ -80,6 +107,7 @@ export interface VideoQaPayload {
   warnings: string[];
   structureTemplateIds: string[];
   generatedAt: string | null;
+  review: VideoQaReview;
 }
 
 export interface VideoJobView {
@@ -96,6 +124,12 @@ export interface VideoJobView {
   storyboard: VideoStoryboardPayload | null;
   qa: VideoQaPayload;
   exportPath: string | null;
+  /** 人工从剪映导出的成片路径（仓库相对路径或本机绝对路径）。 */
+  finalVideoPath: string | null;
+  draftStatus: VideoDraftStatus;
+  draftUrl: string | null;
+  draftUploadedAt: string | null;
+  draftNote: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,7 +145,18 @@ export interface VideoSourceOptions {
   demands: VideoSourceOption[];
 }
 
-export function emptyQaPayload(): VideoQaPayload {
+export function emptyQaReview(platform: VideoPlatformId): VideoQaReview {
+  return {
+    version: 1,
+    status: "pending",
+    platform,
+    checks: [],
+    runAt: null,
+    override: null,
+  };
+}
+
+export function emptyQaPayload(platform: VideoPlatformId = "douyin"): VideoQaPayload {
   return {
     version: 1,
     status: "pending",
@@ -121,5 +166,6 @@ export function emptyQaPayload(): VideoQaPayload {
     warnings: [],
     structureTemplateIds: [],
     generatedAt: null,
+    review: emptyQaReview(platform),
   };
 }

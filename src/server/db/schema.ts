@@ -2168,11 +2168,12 @@ export type StructureRunRow = typeof structureRuns.$inferSelect;
 export type NewStructureRunRow = typeof structureRuns.$inferInsert;
 
 /**
- * 视频工单（ADR-099）。
+ * 视频工单（ADR-099 / ADR-100）。
  *
  * 一条工单 = 一个来源（生成知识包或已通过需求）在一个视频平台上的一版脚本。
- * 只存脚本、分镜与 QA 结果，不保存视频文件、不涉及发布；状态
- * draft → reviewed → exported，重新生成只回到 draft，不删除旧行。
+ * 状态 draft → qa_passed / qa_failed → reviewed → exported；重新生成会重跑
+ * 质检并回到 qa_*，不删除旧行。second phase 只把人工从剪映导出的成片路径与
+ * 草稿箱上传结果记在本行，不保存视频文件本身。
  */
 export const videoJobs = sqliteTable(
   "video_jobs",
@@ -2190,10 +2191,18 @@ export const videoJobs = sqliteTable(
     scriptJson: text("script_json").notNull().default("{}"),
     /** 分镜表与素材清单。 */
     storyboardJson: text("storyboard_json").notNull().default("{}"),
-    /** 生成状态、失败原因、模型、检查项与告警。 */
+    /** 生成状态、失败原因、模型、检查项、告警与第二期质检结果。 */
     qaJson: text("qa_json").notNull().default("{}"),
     /** 素材包导出目录（仓库相对路径）；未导出为空。 */
     exportPath: text("export_path"),
+    /** 人工从剪映导出的成片路径；未登记为空。 */
+    finalVideoPath: text("final_video_path"),
+    /** 草稿箱上传状态：none / uploading / uploaded / manual / failed / skipped。 */
+    draftStatus: text("draft_status").notNull().default("none"),
+    /** 平台草稿链接（平台能给时）；不给就为空。 */
+    draftUrl: text("draft_url"),
+    draftUploadedAt: text("draft_uploaded_at"),
+    draftNote: text("draft_note"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -2205,7 +2214,11 @@ export const videoJobs = sqliteTable(
     ),
     check(
       "video_jobs_status_check",
-      sql`status in ('draft', 'reviewed', 'exported')`,
+      sql`status in ('draft', 'qa_passed', 'qa_failed', 'reviewed', 'exported')`,
+    ),
+    check(
+      "video_jobs_draft_status_check",
+      sql`draft_status in ('none', 'uploading', 'uploaded', 'manual', 'failed', 'skipped')`,
     ),
     check("video_jobs_title_check", sql`length(title) >= 1 AND length(title) <= 120`),
     check(
@@ -2214,10 +2227,22 @@ export const videoJobs = sqliteTable(
     ),
     check("video_jobs_script_check", sql`length(script_json) <= 60000`),
     check("video_jobs_storyboard_check", sql`length(storyboard_json) <= 40000`),
-    check("video_jobs_qa_check", sql`length(qa_json) <= 8000`),
+    check("video_jobs_qa_check", sql`length(qa_json) <= 20000`),
     check(
       "video_jobs_export_path_check",
       sql`export_path IS NULL OR length(export_path) <= 500`,
+    ),
+    check(
+      "video_jobs_final_video_path_check",
+      sql`final_video_path IS NULL OR (length(final_video_path) >= 1 AND length(final_video_path) <= 500)`,
+    ),
+    check(
+      "video_jobs_draft_url_check",
+      sql`draft_url IS NULL OR length(draft_url) <= 500`,
+    ),
+    check(
+      "video_jobs_draft_note_check",
+      sql`draft_note IS NULL OR length(draft_note) <= 500`,
     ),
     index("video_jobs_owner_status_idx").on(
       table.ownerSub,

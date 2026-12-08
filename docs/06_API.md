@@ -3363,9 +3363,9 @@ curl -s -X PUT $BASE/api/settings/import \
 
 `GET /api/admin/media/settings` 会一并返回这三个字段。建议列表没有单独接口，随页面读取 `feedback_analysis_runs` / `feedback_insights` 展示。
 
-## 17. 视频工位（ADR-099）
+## 17. 视频工位（ADR-099 / ADR-100）
 
-第一期只做生成与审：从知识包或已通过需求生成脚本 / 字幕 / 分镜，人工审后导出文本素材包。没有发布、草稿箱、剪映工程或平台推送接口。读用 `system:read`，写用 `settings:write`。
+从知识包或已通过需求生成脚本 / 字幕 / 分镜，生成后自动跑本地质检；人工审后导出文本素材包 / 剪映导入包，并可把成片送进抖音 / 视频号草稿箱。草稿箱只填不发布，视频号 / 公众号永远由人点发表。读用 `system:read`，写用 `settings:write`。
 
 ### 17.1 `GET /api/admin/media/video-jobs`
 
@@ -3381,7 +3381,7 @@ curl -s -X PUT $BASE/api/settings/import \
       "platform": "douyin | wechat_channels | xiaohongshu | bilibili",
       "structureTemplateIds": ["tpl-..."],
       "title": "把零散笔记整理成可复用资料",
-      "status": "draft | reviewed | exported",
+      "status": "draft | qa_passed | qa_failed | reviewed | exported",
       "durationSec": 45,
       "script": {
         "version": 1,
@@ -3418,9 +3418,24 @@ curl -s -X PUT $BASE/api/settings/import \
         "checks": ["..."],
         "warnings": ["..."],
         "structureTemplateIds": ["tpl-..."],
-        "generatedAt": "2026-12-08T00:00:00.000Z"
+        "generatedAt": "2026-12-08T00:00:00.000Z",
+        "review": {
+          "version": 1,
+          "status": "pending | passed | failed",
+          "platform": "douyin",
+          "checks": [
+            { "id": "hook_3s", "label": "3 秒钩子", "status": "pass | warn | fail", "detail": "..." }
+          ],
+          "runAt": "2026-12-08T00:00:00.000Z",
+          "override": { "reason": "人工覆盖理由", "at": "2026-12-08T00:00:00.000Z" }
+        }
       },
       "exportPath": "data/exports/video-01J...",
+      "finalVideoPath": "data/uploads/videos/01J....mp4 | null",
+      "draftStatus": "none | uploading | uploaded | manual | failed | skipped",
+      "draftUrl": null,
+      "draftUploadedAt": "2026-12-08T00:00:00.000Z | null",
+      "draftNote": "... | null",
       "createdAt": "...",
       "updatedAt": "..."
     }
@@ -3453,15 +3468,15 @@ curl -s -X PUT $BASE/api/settings/import \
 
 ### 17.3 `PATCH /api/admin/media/video-jobs/{id}`
 
-**请求体**：`{ "status": "reviewed" }`，只接受这一个值。
+**请求体**：`{ "status": "reviewed", "overrideReason": "可选" }`，只接受 `status=reviewed`。`qa.review.status=failed` 时 `overrideReason` 必填（≤500 字），理由与时间写进 `qa_json.review.override`；`qa_passed` 可省略。
 
-**成功**：`200`，返回更新后的 `VideoJobView`。没有可用脚本、已导出或状态不允许时 → `409 INVALID_TRANSITION`。
+**成功**：`200`，返回更新后的 `VideoJobView`。没有可用脚本、质检未运行、已导出或状态不允许时 → `409 INVALID_TRANSITION`；质检失败未填理由 → `400 VALIDATION_FAILED`。
 
 ### 17.4 `POST /api/admin/media/video-jobs/{id}/regenerate`
 
 **请求体**：无。
 
-**成功**：`200`，返回更新后的 `VideoJobView`。`draft` / `reviewed` 可重生成；`reviewed` 会退回 `draft`；失败时保留上一版脚本，只把 `qa` 写成 `failed` 并留原因。`exported` → `409`。
+**成功**：`200`，返回更新后的 `VideoJobView`。`draft / qa_passed / qa_failed / reviewed` 可重生成；会重新跑质检并落 `qa_passed` / `qa_failed`（失败退回 `draft`）；模型失败时保留上一版脚本，只把 `qa` 写成 `failed` 并留原因。`exported` → `409`。
 
 ### 17.5 `POST /api/admin/media/video-jobs/{id}/export`
 
@@ -3473,12 +3488,64 @@ curl -s -X PUT $BASE/api/settings/import \
 {
   "id": "01J...",
   "exportPath": "data/exports/video-01J...",
-  "files": ["script.md", "subtitles.srt", "storyboard.md", "materials.json"],
+  "files": ["script.md", "subtitles.srt", "storyboard.md", "materials.json", "import-steps.md"],
   "status": "exported",
   "reexported": false
 }
 ```
 
-只接受 `reviewed` / `exported`；重复导出只覆盖四个同名文件。`draft` → `409`。`materials.json` 里的 `path` 是素材包内相对占位，当前没有实际素材文件。
+只接受 `reviewed` / `exported`；重复导出只覆盖五个同名文件。`draft / qa_passed / qa_failed` → `409`。`materials.json` 里的 `path` 是素材包内相对占位，当前没有实际素材文件；`import-steps.md` 是剪映导入说明（剪映工程加密，本期不生成工程）。
 
-**失败**：未登录 `401`；没有 `system:read` / `settings:write` `403`；其余错误沿用第 1.4 节信封。
+### 17.6 `POST /api/admin/media/video-jobs/{id}/qa`
+
+**请求体**：无。
+
+**成功**：`200`，返回更新后的 `VideoJobView`。重新跑八项本地规则，写 `qa_json.review`，状态落 `qa_passed` / `qa_failed`。
+
+**失败**：`reviewed / exported` → `409 INVALID_TRANSITION`；没有脚本 → `409`；未登录 / 无权限沿用第 1.4 节。
+
+### 17.7 `POST /api/admin/media/video-jobs/{id}/video-file`
+
+登记剪映导出的成片。
+
+**请求体 A（JSON）**：
+
+```json
+{ "path": "D:/exports/成片.mp4" }
+```
+
+`path` 可以是本机绝对路径或仓库相对路径；文件必须存在、非空，扩展名 `.mp4 / .mov / .m4v`。
+
+**请求体 B（multipart）**：字段 `file`，≤500MB；文件写到 `data/uploads/videos/`，返回仓库相对路径。
+
+**成功**：`200`，返回更新后的 `VideoJobView`；会清空上一次 `draftStatus / draftUrl / draftUploadedAt / draftNote`。
+
+**失败**：文件不存在 / 类型不对 / 太大 → `400 VALIDATION_FAILED`。
+
+### 17.8 `POST /api/admin/media/video-jobs/{id}/draft`
+
+**请求体**（可选）：
+
+```json
+{
+  "title": "覆盖默认标题",
+  "body": "覆盖默认简介",
+  "tags": ["笔记整理", "知识管理"]
+}
+```
+
+不传时用脚本第一个标题候选、3 秒钩子与脚本话题。只有 `reviewed / exported` 且已登记成片可传；平台只支持 `douyin / wechat_channels`。
+
+**成功**：`200`：
+
+```json
+{
+  "draftStatus": "uploaded | manual | skipped | failed",
+  "note": "已存储草稿，没有点发布 | 视频号没有登录，已跳过 | ...",
+  "job": { "id": "01J...", "draftStatus": "uploaded", "draftUploadedAt": "...", "draftNote": "..." }
+}
+```
+
+`uploaded` = 桥接点了暂存 / 存草稿；`manual` = 只填写、停在发布前；`skipped` = 未登录或没配置桥接；`failed` = 桥接异常。桥接端点不可用时返回 `200` + `skipped` 或 `failed` 并写原因，不伪造成功；桥接内部永不点「发布 / 发表」。
+
+**失败**：状态不是 `reviewed / exported`、没有成片、平台不支持 → `409` / `400`；成片文件被移走 → `400`；未登录 `401`；没有 `system:read` / `settings:write` `403`；其余错误沿用第 1.4 节信封。

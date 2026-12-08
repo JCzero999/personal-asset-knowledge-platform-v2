@@ -561,8 +561,8 @@ export default async function MediaPage() {
         <div className="admin-zone-head">
           <h2>视频工位</h2>
           <p>
-            从生成知识包或已通过需求出短视频脚本、逐行字幕与分镜，人工审后导出素材包。
-            第一期只到导出，不上传草稿箱、不生成剪映工程、不推送平台。
+            从生成知识包或已通过需求出短视频脚本、逐行字幕与分镜；自动质检后人工审，
+            可导出素材包、登记剪映成片并传到抖音 / 视频号草稿箱。草稿箱只填不发布。
           </p>
         </div>
         <VideoWorkstation

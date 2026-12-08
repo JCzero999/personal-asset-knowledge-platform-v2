@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 
 import { callJson } from "@/lib/api-fetch";
 import {
+  VIDEO_DRAFT_STATUS_LABEL,
   VIDEO_JOB_STATUS_LABEL,
   VIDEO_MATERIAL_KIND_LABEL,
   VIDEO_PLATFORM_IDS,
   VIDEO_PLATFORM_LABEL,
   VIDEO_SOURCE_KIND_LABEL,
+  type VideoDraftStatus,
   type VideoJobStatus,
   type VideoPlatformId,
   type VideoSourceKind,
@@ -17,15 +19,28 @@ import {
 import type {
   ExportVideoResult,
   VideoJobView,
+  VideoQaCheckStatus,
   VideoSourceOptions,
 } from "@/modules/video";
 
 /**
- * 视频工位客户端控件（ADR-099 第一期）。
+ * 视频工位客户端控件（ADR-099 / ADR-100）。
  *
- * 只调本项目 JSON 接口：新建、重生成、标记已审、导出素材包。
- * 没有发布、上传或剪映工程按钮。
+ * 只调本项目 JSON 接口：新建、重生成、运行质检、标记已审、导出素材包、
+ * 登记成片、上传平台草稿箱。草稿箱只填不发布；视频号 / 公众号永远人点发布。
  */
+
+const QA_STATUS_LABEL: Record<VideoQaCheckStatus, string> = {
+  pass: "通过",
+  warn: "注意",
+  fail: "未通过",
+};
+
+const QA_REVIEW_LABEL = {
+  pending: "未运行质检",
+  passed: "质检通过",
+  failed: "质检未通过",
+} as const;
 
 function formatTime(iso: string): string {
   const date = new Date(iso);
@@ -59,9 +74,24 @@ export function VideoWorkstation({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const firstJob = jobs[0] ?? null;
+  const [overrideReason, setOverrideReason] = useState("");
+  const [videoPath, setVideoPath] = useState(firstJob?.finalVideoPath ?? "");
+  const [draftTitle, setDraftTitle] = useState(
+    firstJob?.script?.titleCandidates[0] ?? firstJob?.title ?? "",
+  );
+  const [draftTags, setDraftTags] = useState(firstJob?.script?.hashtags.join(" ") ?? "");
 
   const sourceOptions = sourceKind === "pack" ? sources.packs : sources.demands;
   const selectedJob = jobs.find((job) => job.id === selectedId) ?? jobs[0] ?? null;
+
+  function selectJob(job: VideoJobView) {
+    setSelectedId(job.id);
+    setOverrideReason("");
+    setVideoPath(job.finalVideoPath ?? "");
+    setDraftTitle(job.script?.titleCandidates[0] ?? job.title);
+    setDraftTags(job.script?.hashtags.join(" ") ?? "");
+  }
 
   function changeSourceKind(next: VideoSourceKind) {
     setSourceKind(next);
@@ -90,10 +120,18 @@ export function VideoWorkstation({
       return;
     }
     setSelectedId(call.data.id);
+    setVideoPath(call.data.finalVideoPath ?? "");
+    setDraftTitle(call.data.script?.titleCandidates[0] ?? call.data.title);
+    setDraftTags(call.data.script?.hashtags.join(" ") ?? "");
     setTitle("");
     setMessage(
       call.data.qa.status === "ok"
-        ? "已生成脚本与分镜。看完可以标记已审，再导出素材包。"
+        ? call.data.qa.review.status === "passed"
+          ? "已生成脚本与分镜，质检通过。看完可以标记已审。"
+          : `已生成，但质检未通过：${call.data.qa.review.checks
+              .filter((item) => item.status === "fail")
+              .map((item) => item.label)
+              .join("、")}。修正后重生成，或填理由覆盖。`
         : `已记录，但这次没有生成：${call.data.qa.reason ?? "原因未知"}。可以稍后重生成。`,
     );
     router.refresh();
@@ -115,7 +153,9 @@ export function VideoWorkstation({
     }
     setMessage(
       call.data.qa.status === "ok"
-        ? "已重生成，状态退回草稿。"
+        ? call.data.qa.review.status === "passed"
+          ? "已重生成，质检通过，可以标记已审。"
+          : "已重生成，但质检未通过；看下方检查项，或填理由覆盖。"
         : `重生成失败：${call.data.qa.reason ?? "原因未知"}。上一版脚本仍保留。`,
     );
     router.refresh();
@@ -123,6 +163,10 @@ export function VideoWorkstation({
 
   async function markReviewed(job: VideoJobView) {
     if (!canWrite || busy) return;
+    if (job.qa.review.status === "failed" && !overrideReason.trim()) {
+      setError("质检未通过，先填覆盖理由，再标记已审。");
+      return;
+    }
     setBusy(`review:${job.id}`);
     setError(null);
     setMessage(null);
@@ -131,7 +175,10 @@ export function VideoWorkstation({
       {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status: "reviewed" }),
+        body: JSON.stringify({
+          status: "reviewed",
+          overrideReason: overrideReason.trim() || undefined,
+        }),
       },
     );
     setBusy(null);
@@ -139,7 +186,110 @@ export function VideoWorkstation({
       setError(call.message);
       return;
     }
-    setMessage("已标记为已审，现在可以导出素材包。");
+    setMessage(
+      job.qa.review.status === "failed"
+        ? "质检未通过，已按填写的理由人工覆盖，标记为已审。"
+        : "已标记为已审，现在可以导出素材包或传草稿箱。",
+    );
+    router.refresh();
+  }
+
+  async function runQa(job: VideoJobView) {
+    if (!canWrite || busy) return;
+    setBusy(`qa:${job.id}`);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<VideoJobView>(
+      `/api/admin/media/video-jobs/${job.id}/qa`,
+      { method: "POST" },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    const failures = call.data.qa.review.checks.filter((item) => item.status === "fail");
+    setMessage(
+      call.data.qa.review.status === "passed"
+        ? "质检通过，可以标记已审。"
+        : `质检未通过：${failures.map((item) => item.label).join("、")}。修正后重生成，或填理由覆盖。`,
+    );
+    router.refresh();
+  }
+
+  async function saveVideoPath(job: VideoJobView) {
+    if (!canWrite || busy) return;
+    if (!videoPath.trim()) {
+      setError("先填剪映导出的成片路径，或直接上传 mp4。");
+      return;
+    }
+    setBusy(`path:${job.id}`);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<VideoJobView>(
+      `/api/admin/media/video-jobs/${job.id}/video-file`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: videoPath.trim() }),
+      },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage("成片路径已登记。换文件后需要重新传草稿箱。");
+    router.refresh();
+  }
+
+  async function uploadVideoFile(job: VideoJobView, file: File | null) {
+    if (!canWrite || busy || !file) return;
+    setBusy(`upload:${job.id}`);
+    setError(null);
+    setMessage(null);
+    const form = new FormData();
+    form.append("file", file);
+    const call = await callJson<VideoJobView>(
+      `/api/admin/media/video-jobs/${job.id}/video-file`,
+      { method: "POST", body: form },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage("成片已上传并登记。");
+    router.refresh();
+  }
+
+  async function uploadDraft(job: VideoJobView) {
+    if (!canWrite || busy) return;
+    setBusy(`draft:${job.id}`);
+    setError(null);
+    setMessage(null);
+    const tags = draftTags
+      .split(/[,\s，]+/)
+      .map((tag) => tag.replace(/^#+/, "").trim())
+      .filter(Boolean);
+    const call = await callJson<{ draftStatus: VideoDraftStatus; note: string | null }>(
+      `/api/admin/media/video-jobs/${job.id}/draft`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: draftTitle.trim() || undefined,
+          tags,
+        }),
+      },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    const label = VIDEO_DRAFT_STATUS_LABEL[call.data.draftStatus] ?? call.data.draftStatus;
+    setMessage(`${label}${call.data.note ? `：${call.data.note}` : ""}`);
     router.refresh();
   }
 
@@ -290,7 +440,7 @@ export function VideoWorkstation({
                       <button
                         className="text-button"
                         type="button"
-                        onClick={() => setSelectedId(job.id)}
+                        onClick={() => selectJob(job)}
                       >
                         查看
                       </button>
@@ -327,7 +477,26 @@ export function VideoWorkstation({
                 <button
                   className="text-button"
                   type="button"
-                  disabled={busy !== null || selectedJob.status !== "draft"}
+                  disabled={
+                    busy !== null ||
+                    !selectedJob.script ||
+                    selectedJob.status === "reviewed" ||
+                    selectedJob.status === "exported"
+                  }
+                  onClick={() => void runQa(selectedJob)}
+                >
+                  {busy === `qa:${selectedJob.id}` ? "质检中…" : "运行质检"}
+                </button>
+                <button
+                  className="text-button"
+                  type="button"
+                  disabled={
+                    busy !== null ||
+                    (selectedJob.qa.review.status !== "passed" &&
+                      selectedJob.qa.review.status !== "failed") ||
+                    selectedJob.status === "reviewed" ||
+                    selectedJob.status === "exported"
+                  }
                   onClick={() => void markReviewed(selectedJob)}
                 >
                   {busy === `review:${selectedJob.id}` ? "标记中…" : "标记已审"}
@@ -371,6 +540,182 @@ export function VideoWorkstation({
           {selectedJob.qa.warnings.length > 0 ? (
             <p className="form-hint">注意：{selectedJob.qa.warnings.join("；")}</p>
           ) : null}
+
+          <h3>质检</h3>
+          <div
+            className={`operations-health${
+              selectedJob.qa.review.status === "failed" ? " health-warn" : ""
+            }`}
+          >
+            <span>
+              质检结果：{QA_REVIEW_LABEL[selectedJob.qa.review.status]}
+              {selectedJob.qa.review.runAt
+                ? ` · ${formatTime(selectedJob.qa.review.runAt)}`
+                : ""}
+            </span>
+            {selectedJob.qa.review.override ? (
+              <>
+                <span className="health-sep">·</span>
+                <span>
+                  人工覆盖：{selectedJob.qa.review.override.reason}
+                  {selectedJob.qa.review.override.at
+                    ? `（${formatTime(selectedJob.qa.review.override.at)}）`
+                    : ""}
+                </span>
+              </>
+            ) : null}
+          </div>
+          {selectedJob.qa.review.checks.length > 0 ? (
+            <div className="admin-table-scroll">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th scope="col">检查项</th>
+                    <th scope="col">结果</th>
+                    <th scope="col">说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedJob.qa.review.checks.map((item) => (
+                    <tr key={item.id}>
+                      <td>{item.label}</td>
+                      <td
+                        className={
+                          item.status === "fail"
+                            ? "health-warn"
+                            : item.status === "warn"
+                              ? "form-hint"
+                              : undefined
+                        }
+                      >
+                        {QA_STATUS_LABEL[item.status]}
+                      </td>
+                      <td>{item.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="form-hint">还没有运行质检。生成成功会自动跑一次，也可以点上面的「运行质检」。</p>
+          )}
+          {selectedJob.qa.review.status === "failed" &&
+          selectedJob.status !== "reviewed" &&
+          selectedJob.status !== "exported" &&
+          canWrite ? (
+            <label className="field">
+              <span className="field-label">质检未通过，要人工覆盖请填理由（会写进 qa_json）</span>
+              <input
+                className="text-input"
+                maxLength={500}
+                value={overrideReason}
+                onChange={(event) => setOverrideReason(event.target.value)}
+                placeholder="例如：字速偏快是有意为之，已按实际配音调整"
+              />
+            </label>
+          ) : null}
+
+          <h3>成片与草稿箱</h3>
+          <p className="form-hint">
+            成片：{selectedJob.finalVideoPath ?? "还没登记。可以从剪映导出 mp4 后上传，或填写本机路径。"}
+          </p>
+          {canWrite ? (
+            <>
+              <div className="llm-fields">
+                <label className="field">
+                  <span className="field-label">成片路径（剪映导出后的 mp4）</span>
+                  <input
+                    className="text-input"
+                    maxLength={500}
+                    value={videoPath}
+                    onChange={(event) => setVideoPath(event.target.value)}
+                    placeholder="D:/.../成片.mp4 或 data/uploads/videos/..."
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">或直接上传 mp4（≤500 MB）</span>
+                  <input
+                    className="text-input"
+                    type="file"
+                    accept=".mp4,.mov,.m4v,video/mp4,video/quicktime"
+                    disabled={busy !== null}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      void uploadVideoFile(selectedJob, file);
+                      event.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="llm-actions">
+                <button
+                  className="text-button"
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void saveVideoPath(selectedJob)}
+                >
+                  {busy === `path:${selectedJob.id}` ? "登记中…" : "登记成片路径"}
+                </button>
+                {busy === `upload:${selectedJob.id}` ? <span className="form-hint">上传中…</span> : null}
+              </div>
+
+              <div className="llm-fields">
+                <label className="field">
+                  <span className="field-label">草稿箱标题（默认第一标题候选）</span>
+                  <input
+                    className="text-input"
+                    maxLength={80}
+                    value={draftTitle}
+                    onChange={(event) => setDraftTitle(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">话题（空格或逗号分隔）</span>
+                  <input
+                    className="text-input"
+                    maxLength={200}
+                    value={draftTags}
+                    onChange={(event) => setDraftTags(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="llm-actions">
+                <button
+                  className="primary-button"
+                  type="button"
+                  disabled={
+                    busy !== null ||
+                    !selectedJob.finalVideoPath ||
+                    (selectedJob.platform !== "douyin" &&
+                      selectedJob.platform !== "wechat_channels") ||
+                    (selectedJob.status !== "reviewed" && selectedJob.status !== "exported")
+                  }
+                  onClick={() => void uploadDraft(selectedJob)}
+                >
+                  {busy === `draft:${selectedJob.id}` ? "上传中…" : "传到草稿箱（不发布）"}
+                </button>
+              </div>
+            </>
+          ) : null}
+          <p className="form-hint">
+            草稿箱状态：{VIDEO_DRAFT_STATUS_LABEL[selectedJob.draftStatus]}
+            {selectedJob.draftUploadedAt
+              ? ` · ${formatTime(selectedJob.draftUploadedAt)}`
+              : ""}
+            {selectedJob.draftNote ? ` · ${selectedJob.draftNote}` : ""}
+            {selectedJob.draftUrl ? (
+              <>
+                {" · "}
+                <a href={selectedJob.draftUrl} target="_blank" rel="noreferrer">
+                  平台链接
+                </a>
+              </>
+            ) : null}
+          </p>
+          <p className="form-hint">
+            抖音 / 视频号只上传并填写，停在发布前；视频号与公众号永远由人点发布。小红书与
+            B站 这一期不传草稿箱。
+          </p>
 
           {selectedJob.script ? (
             <>

@@ -20,9 +20,41 @@ export {
   markVideoJobExported,
   markVideoJobReviewed,
   regenerateVideoJob,
+  runVideoQa,
+  setVideoFinalFile,
   videoJobStatusLabel,
   type CreateVideoJobInput,
+  type ReviewVideoOptions,
 } from "./logic/video-service";
+export {
+  buildQaReview,
+  countChars,
+  runVideoQaChecks,
+  VIDEO_PLATFORM_LIMITS,
+  VIDEO_SENSITIVE_WORDS,
+  type VideoPlatformLimits,
+  type VideoQaResult,
+} from "./logic/qa";
+export {
+  HttpVideoDraftBridge,
+  uploadVideoDraft,
+  videoDraftBridgeFromEnv,
+  type UploadVideoDraftOptions,
+  type VideoDraftBridge,
+  type VideoDraftPlatform,
+  type VideoDraftRequest,
+  type VideoDraftResult,
+} from "./logic/draft-upload";
+export {
+  assertVideoFilePath,
+  MAX_VIDEO_UPLOAD_BYTES,
+  resolveVideoFilePath,
+  saveUploadedVideo,
+  VIDEO_FILE_EXTENSIONS,
+  writeUploadedVideo,
+  type SavedVideoFile,
+  type UploadableVideoFile,
+} from "./logic/final-file";
 export {
   exportVideoMaterials,
   segmentTimecode,
@@ -32,9 +64,14 @@ export {
 } from "./logic/export";
 export {
   emptyQaPayload,
+  emptyQaReview,
   type VideoJobView,
   type VideoMaterialItem,
+  type VideoQaCheck,
+  type VideoQaCheckStatus,
+  type VideoQaOverride,
   type VideoQaPayload,
+  type VideoQaReview,
   type VideoQaStatus,
   type VideoScriptPayload,
   type VideoScriptSegment,

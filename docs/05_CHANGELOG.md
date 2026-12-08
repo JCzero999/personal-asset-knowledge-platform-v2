@@ -1509,3 +1509,15 @@
 - **真实库**：已按既有 `openDatabase` 路径应用迁移 `0041`，应用前 `VACUUM INTO` 备份为 `data/app.db.bak-2026-12-08T14-34-43-294Z`。迁移后 `__drizzle_migrations=42`、`video_jobs` 存在且 0 行、模板 9 行与样本 14 行数量未变且旧行均为 `kind=article`、`foreign_key_check=0`、`integrity_check=ok`。未登录接口返回 401，页面返回 200；只读 `listVideoJobs` 返回空列表。
 - **验证**：新增 3 个单测文件覆盖生成降级、状态流转、导出文件结构与重复导出；结构 / 平台相关既有测试同步通过；`tsc --noEmit` 通过。
 - **未做**：没有发布任何视频，没有上传草稿箱，没有生成剪映工程，没有合成视频或做 TTS；未接未审核题目；未改公众号流程、图文发布、反馈与收入逻辑；未存密钥；未删除数据或文件。
+
+## 2026-12-08（自媒体视频 V1 骨架 · 第二期）
+
+- **决策**：新增 **ADR-100**，条目 44。第二期补齐本地质检、剪映导入包与抖音 / 视频号草稿箱；仍不发布，视频号 / 公众号永远人点发表。
+- **质检**：生成后自动跑八项纯本地规则（3 秒钩子、≤5 字/秒、单行字幕长度、时间码连续、总时长、素材清单、敏感词、平台标题 / 话题长度），任一 fail 即 `qa_failed`；`warn` 不失败。状态扩为 `draft / qa_passed / qa_failed / reviewed / exported`；质检失败标记已审必须填覆盖理由并写 `qa_json.review.override`。新增 `POST /{id}/qa`。
+- **剪映**：本机 11.6.0 草稿 JSON 加密，现有工具只能修补已有工程，不能新建。因此导出第五个文件 `import-steps.md`，与 `script.md` / `subtitles.srt` / `storyboard.md` / `materials.json` 组成导入包；不伪造工程、不碰主人已有剪映草稿。
+- **成片与草稿箱**：迁移 `0042_video_qa_drafts.sql` 增加 `final_video_path`、`draft_status`、`draft_url`、`draft_uploaded_at`、`draft_note`，扩展状态约束。页面支持填路径或上传 mp4；新增 `POST /{id}/video-file`、`POST /{id}/draft`。桥接新增 `/video-draft` 与 `video_douyin` / `video_wechat` 脚本，只填标题 / 简介 / 话题并点暂存，永点发布 / 发表；未登录或没桥接记 `skipped`。
+- **真实库**：迁移 `0042` 已应用，自动备份 `data/app.db.bak-2026-12-08T14-45-34-809Z`；`__drizzle_migrations=43`、新列齐全、`foreign_key_check=0`、`integrity_check=ok`。
+- **抖音真实验证**：记录 `01M9B1X5N0R0F1RZJVBD80TEEY`，标题「测试：抖音草稿箱上传验证 2026-12-08」，4 秒测试片；`draft_status=uploaded`，`draft_uploaded_at=2026-12-08T14:46:14.952Z`；用 ego 从草稿箱「继续编辑」复核标题 / 简介 / 视频都在，停在发布前。测试草稿保留，由主人决定是否删除。
+- **视频号结论**：真实打开被重定向到登录页，记 `skipped`，备注「视频号没有登录，已跳过；本轮不自动扫码」；未伪造成功。
+- **测试**：新增 `video-qa` / `video-draft` 单测；全量 136 文件通过 / 3 跳过，1516 条通过 / 5 跳过；lint 0 error、`tsc --noEmit`、`npm run build`、主题与对比度全过。
+- **未做**：没有发布任何视频；不做视频号扫码登录、小红书 / B站 草稿箱、剪映工程文件、视频合成与 TTS；未改公众号流程、评分、收入与反馈；未删数据或文件。

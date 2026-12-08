@@ -1,26 +1,30 @@
 # video · 自媒体视频工位 v1
 
-从生成知识包或已通过需求生成短视频脚本、逐行字幕与分镜，人工审后导出文本素材包。第一期只做「生成与审」，不发布。见 ADR-099。
+从生成知识包或已通过需求生成短视频脚本、逐行字幕与分镜，自动质检，人工审后导出文本素材包 / 剪映导入包，并把成片送进抖音或视频号草稿箱。见 ADR-099、ADR-100。
 
 平台：`douyin` / `wechat_channels` / `xiaohongshu` / `bilibili`。
 
 ## 入口
 
 - 页面：`/admin/media` 的「视频工位」区，锚点 `media-video`，已进页内目录；不新增首页入口。
-- 接口：`GET/POST /api/admin/media/video-jobs`、`PATCH /api/admin/media/video-jobs/{id}`、`POST /api/admin/media/video-jobs/{id}/regenerate`、`POST /api/admin/media/video-jobs/{id}/export`。
+- 接口：`GET/POST /api/admin/media/video-jobs`、`PATCH /api/admin/media/video-jobs/{id}`、`POST /api/admin/media/video-jobs/{id}/regenerate`、`POST /api/admin/media/video-jobs/{id}/qa`、`POST /api/admin/media/video-jobs/{id}/export`、`POST /api/admin/media/video-jobs/{id}/video-file`、`POST /api/admin/media/video-jobs/{id}/draft`。
 - 模块：`src/modules/video/`；结构模板只通过 `src/shared/contracts/structure-templates.ts` 读取。
 - 导出目录：`data/exports/video-<id>/`。
+- 本机桥接：`scripts/media-bridge.mts` 的 `POST /video-draft`。
 
 ## 数据
 
 | 表 / 字段 | 内容 |
 |----|------|
-| `video_jobs` | 来源 `pack / demand`、来源 id、平台、`structure_template_ids`、标题、状态 `draft / reviewed / exported`、`script_json`、`storyboard_json`、`qa_json`、`export_path`、创建 / 更新时间 |
+| `video_jobs` | 来源 `pack / demand`、来源 id、平台、`structure_template_ids`、标题、状态 `draft / qa_passed / qa_failed / reviewed / exported`、`script_json`、`storyboard_json`、`qa_json`、`export_path`、`final_video_path`、`draft_status`、`draft_url`、`draft_uploaded_at`、`draft_note`、创建 / 更新时间 |
+| `video_jobs.draft_status` | `none / uploading / uploaded / manual / failed / skipped` |
 | `structure_templates.kind` | `article / video`，旧行默认 `article` |
 | `structure_templates.video_*` | 视频模板的时长、钩子类型、分镜数、字幕风格、CTA |
 | `structure_samples.kind` | `article / video` |
 | `structure_samples.video_*` | 视频样本字段；`url` 可空 |
 | `structure_samples.structure` | 视频样本存结构拆解 JSON |
+
+迁移：`0041_video_studio.sql` 建表与结构模板扩展；`0042_video_qa_drafts.sql` 重建成片与草稿箱字段、扩展状态约束，只增不删。
 
 ## 生成
 
@@ -31,13 +35,50 @@
 5. 时间码：服务端按段落时长累加；字幕按模型给出的时长或文本长度分配，并与口播总时长对齐。
 6. 素材：只记名称、类型、备注与素材包内相对路径占位；不下载、不生成文件。
 
-## 状态与导出
+## 质检
 
-- `draft`：已生成，等待人工看。
-- `reviewed`：人看过并标记；只有这个状态能导出。
+生成成功后自动跑一遍本地规则（不调用模型），也可在 `draft / qa_passed / qa_failed` 状态手动「运行质检」。规则结果写 `qa_json.review`，页面逐项显示通过 / 注意 / 未通过。
+
+| 检查项 | 规则 |
+|----|------|
+| `hook_3s` | 3 秒钩子不能为空，且第一段口播必须从 0 秒开始（钩子不在开头即失败） |
+| `speech_rate` | 每段口播字数 ÷ 时长 ≤ 5 字/秒；按平台保守上限 |
+| `subtitle_length` | 单行字幕不超过平台上限：抖音 20、视频号 20、小红书 18、B站 24 字 |
+| `timecode` | 口播段时间码首尾相接，不重叠、不断档；字幕时间落在总时长内 |
+| `duration` | 总时长在平台最短 5 秒与上限之间：抖音 180 秒、视频号 / B站 600 秒、小红书 300 秒 |
+| `materials` | 素材清单非空，分镜写了素材；分镜素材名与清单对不上只给 `warn` |
+| `sensitive_words` | 命中本地敏感 / 违禁词表（极限词、收益保证、医疗承诺等）即失败 |
+| `title_hashtags` | 至少一个标题；标题长度与话题数量 / 单话题长度不超平台上限（抖音标题 30 字、话题 5 个；视频号 22 字、10 个；小红书 20 字、10 个；B站 80 字、12 个） |
+
+任一 `fail` → `qa_failed`；只有 `warn` 不影响通过。`review.status` 为 `pending / passed / failed`。
+
+## 状态与流转
+
+- `draft`：已落行但生成失败，还没有可审脚本。
+- `qa_passed`：脚本生成成功且质检通过。
+- `qa_failed`：脚本已生成但至少一项质检失败。
+- `reviewed`：人看过并标记；只有这个状态能导出、传草稿箱。
 - `exported`：素材包已落盘。
-- 重生成允许 `draft` / `reviewed`；`reviewed` 会退回 `draft`；`exported` 不允许原地重生成。
-- 导出四个文件：`script.md`、`subtitles.srt`、`storyboard.md`、`materials.json`。重复导出只覆盖同名文件。
+- 生成成功即进入 `qa_passed` / `qa_failed`；生成失败为 `draft`。
+- 「标记已审」只接受 `qa_passed`；`qa_failed` 必须同时填覆盖理由，理由与时间写进 `qa_json.review.override`，否则 400。
+- 质检未运行时不能标记已审；已审 / 已导出不能重跑质检。
+- 重生成允许 `draft / qa_passed / qa_failed / reviewed`；会按新结果重新落 `qa_passed` / `qa_failed`（失败则退回 `draft`）；`exported` 不允许原地重生成。
+
+## 导出（剪映导入包）
+
+导出五个文件到 `data/exports/video-<id>/`：`script.md`、`subtitles.srt`、`storyboard.md`、`materials.json`、`import-steps.md`。重复导出只覆盖同名文件，不删目录内其他文件。
+
+剪映 11.6.0 的草稿 JSON（`draft_content.json` / `draft_meta_info.json`）是加密形态，`jianying-agent-cli` 只能修补已有草稿、`canvas-draft` 只能 inspect / downgrade，都不能从零创建可打开工程。因此本期**不伪造剪映工程**，改出「导入包」：`script.md` 给口播与标题，`storyboard.md` 给镜号与画面，`materials.json` 给素材清单，`subtitles.srt` 可在剪映「文本 → 智能字幕 → 导入字幕」直接识别，`import-steps.md` 写三步导入说明。不修改、不删除主人已有的剪映工程。
+
+## 成片与草稿箱
+
+1. 剪映导出 mp4 后，在页面填本机绝对路径，或直接上传 `.mp4 / .mov / .m4v`（≤500MB）。文件落到 `data/uploads/videos/`，登记进 `final_video_path`。
+2. 只有 `reviewed / exported` 且已登记成片才能传草稿箱；换一条成片会清空上一次草稿结果。
+3. 支持平台只有抖音与视频号；小红书 / B站 本期不传。
+4. 桥接打开创作页，上传成片，填写标题 / 简介 / 话题（有封面能力时填封面），然后点「暂存离开 / 存草稿」或停在发布前，**永不点「发布」/「发表」**。
+5. 结果记 `draft_status`：桥接存了草稿为 `uploaded`，只填写没存为 `manual`，未登录 / 没桥接为 `skipped`，异常为 `failed`；`uploaded / manual` 记 `draft_uploaded_at`，`draft_note` 写清楚停在哪一步。抖音草稿可带链接时写 `draft_url`。
+6. 抖音创作页若提示「你还有上次未发布的视频」，桥接点「继续编辑」；若已有视频 / 标题 / 简介，则不覆盖，返回 `manual`。不删除任何平台草稿。
+7. 视频号未登录时返回 `skipped` 并写明「不自动扫码」；本期不做视频号扫码登录。公众号流程完全不动。
 
 ## 失败与降级
 
@@ -46,9 +87,12 @@
 - 没有启用中的视频模板：生成成功，但告警「未注入结构要求」。
 - 来源不存在或需求未审核：400，不落行。
 - 导出目录写不进：500，状态不推进，已有文件不删除。
+- 桥接没起 / 没配 token：草稿箱记 `skipped`，页面提示启动 `npm run media:bridge`，不影响已生成的脚本文稿。
+- 视频号未登录：记 `skipped`，不尝试扫码、不伪造成功。
 
 ## 边界
 
-- 不发布、不上传草稿箱、不生成剪映工程、不合成视频、不做 TTS、不推送平台。
-- 不接未审核题目；不自动写知识库；不改公众号流程与图文发布 / 反馈逻辑。
-- 不绕风控；不存密钥；不删除任何数据或文件。
+- 不点发布 / 发表；视频号与公众号永远由人点发布。公众号流程不动。
+- 不伪造剪映工程，不修改已有剪映草稿；只出文本导入包。
+- 不合成视频、不做 TTS、不推送平台、不做多账号、不绕风控、不存密钥 / 密码 / Cookie。
+- 不接未审核题目；不自动写知识库；不删除任何数据、文件或平台草稿。

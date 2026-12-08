@@ -96,6 +96,28 @@ interface PublishResult {
   proxy?: ProxyMode;
 }
 
+/** 成片草稿箱工单（ADR-100）：只带本机 mp4 路径与要填写的文字，不点发布。 */
+interface VideoDraftJob {
+  jobId: string;
+  platform: "douyin" | "wechat_channels";
+  videoPath: string;
+  title: string;
+  body: string;
+  tags: string[];
+  coverPath: string | null;
+}
+
+interface VideoDraftResult {
+  ok: boolean;
+  manual?: boolean;
+  /** true = 已点「暂存离开 / 存草稿」，平台草稿箱应能看到。 */
+  draftSaved?: boolean;
+  skipped?: boolean;
+  message?: string;
+  externalUrl?: string | null;
+  proxy?: ProxyMode;
+}
+
 /** 只读评论采集工单：只带自己已发布作品的公开链接，不带账号或 Cookie。 */
 interface CommentCollectJob {
   platform: "xiaohongshu";
@@ -594,6 +616,308 @@ async function publishDouyin(job: PublishJob): Promise<PublishResult> {
   if (parsed) return { ...parsed, proxy: result.proxy };
   // 拿不到结果说明 ego lite 或页面本身出了问题；抖音按「等你点发布」降级，
   // 不把它记成发布成功，也不在下一次 tick 静默重试出假结果。
+  return {
+    ok: false,
+    manual: true,
+    proxy: result.proxy,
+    message:
+      `ego lite 没有返回结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
+/* ---------------- 成片草稿箱（ADR-100） ---------------- */
+
+/**
+ * 抖音成片草稿：上传本地 mp4，填标题 / 简介 / 话题，只点「暂存离开」。
+ *
+ * 绝不点「发布」。如果账号里有上次未发布的草稿，先点「继续编辑」检查；
+ * 已经有视频或文字就原样退回，不覆盖主人的草稿。页面结构变化 / 登录失效
+ * 都返回 manual，不伪造 draftSaved。
+ */
+const VIDEO_DOUYIN_SCRIPT = (job: VideoDraftJob) => `
+const job = ${JSON.stringify({
+  jobId: job.jobId,
+  videoPath: absolute(job.videoPath),
+  title: job.title,
+  body: job.body,
+  tags: job.tags,
+})};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+const finish = async (payload) => {
+  emit(payload);
+  try {
+    if (task) await task.finish({ keep: "all" });
+  } catch {}
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+};
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "传抖音草稿",
+  skipKind: "manual",
+  declareTask: false,
+})}
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  await page.goto("https://creator.douyin.com/creator-micro/content/upload", { timeout: 60000 });
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(2500);
+
+  const state = await page.evaluate(() => ({
+    href: location.href,
+    text: (document.body.innerText || "").slice(0, 5000),
+  }));
+  if (/\\/login|passport|sso/i.test(state.href) || /扫码登录|登录后发布|手机号登录|验证码登录/.test(state.text)) {
+    await finish({ ok: false, manual: true, message: "抖音登录态失效了，先运行 npm run media:login 扫码，再传草稿。" });
+  }
+
+  if (/你还有上次未发布的视频/.test(state.text)) {
+    const opened = await page.evaluate(() => {
+      const el = [...document.querySelectorAll("button,div,span,a")].find(
+        (node) => (node.innerText || "").trim() === "继续编辑" && node.getBoundingClientRect().width > 0,
+      );
+      if (!el) return false;
+      el.click();
+      return true;
+    });
+    if (!opened) {
+      await finish({ ok: false, manual: true, message: "抖音有上次未发布的视频，没找到「继续编辑」，先人工看一眼。" });
+    }
+    await page.waitForTimeout(4000);
+    const pending = await page.evaluate(() => ({
+      href: location.href,
+      title: (document.querySelector('input[placeholder*="作品标题"]') || {}).value || "",
+      desc: (document.querySelector('div[contenteditable="true"]') || {}).innerText || "",
+      videos: document.querySelectorAll("video").length,
+    }));
+    if (pending.videos > 0 || pending.title.trim() || pending.desc.trim().replace(/\\u200b/g, "")) {
+      await finish({
+        ok: false,
+        manual: true,
+        message: "抖音有上次没发完的草稿，已有视频或文字；本轮不覆盖，先人工处理那条草稿。",
+      });
+    }
+  }
+
+  const findVideoInput = () => page.evaluate(() => {
+    const inputs = [...document.querySelectorAll("input[type=file]")];
+    return inputs.findIndex((el) => /video|mp4|mov|m4v|webm/i.test(el.accept || ""));
+  });
+  let inputIndex = await findVideoInput();
+  if (inputIndex < 0) {
+    await finish({ ok: false, manual: true, message: "没找到抖音视频上传入口，页面可能改版了，请手动传。" });
+  }
+  await page.setInputFiles("css=input[type=file] >> nth=" + inputIndex, job.videoPath);
+
+  const titleSelector = 'input[placeholder*="作品标题"]';
+  const titleVisible = await page
+    .waitForSelector(titleSelector, { state: "visible", timeout: 120000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!titleVisible) {
+    const text = await page.evaluate(() => (document.body.innerText || "").slice(0, 600));
+    await finish({ ok: false, manual: true, message: "视频上传后没出现标题输入框，先人工看一眼：" + text.slice(0, 160) });
+  }
+  await page.waitForTimeout(2000);
+  await page.fill(titleSelector, job.title);
+
+  const descText = job.tags.length > 0
+    ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
+    : job.body;
+  const descFilled = await page.evaluate((text) => {
+    const editors = [...document.querySelectorAll('div[contenteditable="true"]')].filter(
+      (el) => el.getBoundingClientRect().width > 0,
+    );
+    const el = editors[0];
+    if (!el) return false;
+    el.focus();
+    el.innerText = text;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    return true;
+  }, descText);
+  if (!descFilled) {
+    await finish({ ok: false, manual: true, message: "没找到抖音作品简介输入框，视频已上传，请手动补简介。" });
+  }
+  await page.waitForTimeout(1200);
+
+  const filled = await page.evaluate(() => {
+    const title = document.querySelector('input[placeholder*="作品标题"]');
+    const editors = [...document.querySelectorAll('div[contenteditable="true"]')].filter(
+      (el) => el.getBoundingClientRect().width > 0,
+    );
+    return {
+      title: title ? (title.value || "").trim().length : 0,
+      body: editors[0] ? (editors[0].innerText || "").trim().length : 0,
+    };
+  });
+  if (filled.title < 1 || filled.body < 3) {
+    await finish({
+      ok: false,
+      manual: true,
+      message: "标题或简介没填上（标题 " + filled.title + " 字，简介 " + filled.body + " 字），请手动补。",
+    });
+  }
+
+  // 只点暂存 / 存草稿，绝不点发布。
+  const saved = await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll("button")].filter(
+      (el) => el.getBoundingClientRect().width > 0 && !el.disabled,
+    );
+    const button = buttons.find((el) => ["暂存离开", "存草稿", "保存草稿"].includes((el.innerText || "").trim()));
+    if (!button) return null;
+    button.click();
+    return (button.innerText || "").trim();
+  });
+  if (!saved) {
+    await finish({
+      ok: true,
+      manual: true,
+      draftSaved: false,
+      message: "已上传视频并填好标题 / 简介 / 话题，没找到存草稿按钮，停在发布前。",
+    });
+  }
+  await page.waitForTimeout(5000);
+  await finish({
+    ok: true,
+    manual: true,
+    draftSaved: true,
+    message: "已上传成片并填写标题 / 简介 / 话题，点了「" + saved + "」，没有点发布。",
+  });
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, manual: true, message: "抖音草稿上传失败（页面结构可能变了）：" + String(error).slice(0, 200) });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+}
+`;
+
+/**
+ * 视频号成片草稿：只在已登录时上传并填写，停在发表前；未登录返回 skipped，
+ * 不自动扫码、不尝试登录。页面改版同样 manual / skipped，不伪造成功。
+ */
+const VIDEO_WECHAT_SCRIPT = (job: VideoDraftJob) => `
+const job = ${JSON.stringify({
+  jobId: job.jobId,
+  videoPath: absolute(job.videoPath),
+  title: job.title,
+  body: job.body,
+  tags: job.tags,
+})};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+const finish = async (payload) => {
+  emit(payload);
+  try {
+    if (task) await task.finish({ keep: "all" });
+  } catch {}
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+};
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "传视频号草稿",
+  skipKind: "skipped",
+  declareTask: false,
+})}
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  await page.goto("https://channels.weixin.qq.com/platform/post/create", { timeout: 60000 });
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(2500);
+
+  const state = await page.evaluate(() => ({
+    href: location.href,
+    text: (document.body.innerText || "").slice(0, 4000),
+  }));
+  if (/\\/login/i.test(state.href) || /登录视频号助手|扫码登录/.test(state.text)) {
+    await finish({
+      ok: false,
+      skipped: true,
+      message: "视频号没有登录，已跳过；本轮不自动扫码，登录视频号助手后再传。",
+    });
+  }
+
+  const findVideoInput = () => page.evaluate(() => {
+    const inputs = [...document.querySelectorAll("input[type=file]")];
+    return inputs.findIndex((el) => /video|mp4|mov|m4v|webm/i.test(el.accept || ""));
+  });
+  const inputIndex = await findVideoInput();
+  if (inputIndex < 0) {
+    await finish({ ok: false, manual: true, message: "没找到视频号的视频上传入口，页面可能改版了，请手动传。" });
+  }
+  await page.setInputFiles("css=input[type=file] >> nth=" + inputIndex, job.videoPath);
+  await page.waitForTimeout(6000);
+
+  const titleSelector = 'input[placeholder*="标题"]';
+  const titleVisible = await page
+    .waitForSelector(titleSelector, { state: "visible", timeout: 90000 })
+    .then(() => true)
+    .catch(() => false);
+  if (titleVisible) await page.fill(titleSelector, job.title).catch(() => {});
+
+  const descText = job.tags.length > 0
+    ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
+    : job.body;
+  const descFilled = await page.evaluate((text) => {
+    const editors = [...document.querySelectorAll('div[contenteditable="true"]')].filter(
+      (el) => el.getBoundingClientRect().width > 0,
+    );
+    const el = editors[0];
+    if (!el) return false;
+    el.focus();
+    el.innerText = text;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    return true;
+  }, descText);
+  if (!descFilled) {
+    await finish({ ok: false, manual: true, message: "视频号里没找到简介输入框，视频已上传，请手动补。" });
+  }
+
+  // 视频号草稿按钮因版本而异；只点保存草稿，绝不点发表。
+  const saved = await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll("button")].filter(
+      (el) => el.getBoundingClientRect().width > 0 && !el.disabled,
+    );
+    const button = buttons.find((el) => ["保存草稿", "存草稿", "暂存离开"].includes((el.innerText || "").trim()));
+    if (!button) return null;
+    button.click();
+    return (button.innerText || "").trim();
+  });
+  if (!saved) {
+    await finish({
+      ok: true,
+      manual: true,
+      draftSaved: false,
+      message: "视频号已上传成片并填写标题 / 简介 / 话题，没找到保存草稿按钮，停在发表前。",
+    });
+  }
+  await page.waitForTimeout(4000);
+  await finish({
+    ok: true,
+    manual: true,
+    draftSaved: true,
+    message: "视频号已上传成片并填写标题 / 简介 / 话题，点了「" + saved + "」，没有点发表。",
+  });
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, manual: true, message: "视频号草稿上传失败（页面结构可能变了）：" + String(error).slice(0, 200) });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+}
+`;
+
+async function uploadVideoDraft(job: VideoDraftJob): Promise<VideoDraftResult> {
+  const script = job.platform === "douyin" ? VIDEO_DOUYIN_SCRIPT(job) : VIDEO_WECHAT_SCRIPT(job);
+  const scriptPath = writeNamedScript(`video-draft-${job.jobId}`, script);
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<VideoDraftResult>(result.stdout, result.stderr);
+  if (parsed) return { ...parsed, proxy: result.proxy };
   return {
     ok: false,
     manual: true,
@@ -2946,6 +3270,7 @@ async function main(): Promise<void> {
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
           douyinMode: "image-text",
+          videoDraftPlatforms: ["douyin", "wechat_channels"],
           commentsReadOnly: true,
           commentsMaxWorks: 5,
           commentsMaxComments: 50,
@@ -3026,6 +3351,24 @@ async function main(): Promise<void> {
             throw new Error("结构脚本配置生成失败");
           })(),
         ),
+        video_douyin: VIDEO_DOUYIN_SCRIPT({
+          jobId: "check-video-douyin",
+          platform: "douyin",
+          videoPath: "data/video-test/check.mp4",
+          title: "测试草稿标题",
+          body: "测试简介",
+          tags: ["测试"],
+          coverPath: null,
+        }),
+        video_wechat: VIDEO_WECHAT_SCRIPT({
+          jobId: "check-video-wechat",
+          platform: "wechat_channels",
+          videoPath: "data/video-test/check.mp4",
+          title: "测试草稿标题",
+          body: "测试简介",
+          tags: ["测试"],
+          coverPath: null,
+        }),
       }),
     );
     return;
@@ -3079,6 +3422,7 @@ await task.handOff();
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
           douyinMode: "image-text",
+          videoDraftPlatforms: ["douyin", "wechat_channels"],
           commentsReadOnly: true,
           radarReadOnly: true,
           metricsReadOnly: true,
@@ -3120,6 +3464,36 @@ await task.handOff();
         const result = await handlePublish(job);
         log("工单结果", job.jobId, result.ok, result.message ?? "");
         return sendJson(res, result.ok || result.manual ? 200 : 502, result);
+      }
+
+      if (req.method === "POST" && req.url === "/video-draft") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as Partial<VideoDraftJob>;
+        if (
+          !body.jobId ||
+          !body.title ||
+          !body.body ||
+          !body.videoPath ||
+          (body.platform !== "douyin" && body.platform !== "wechat_channels")
+        ) {
+          return sendJson(res, 400, { ok: false, message: "草稿工单缺字段或平台不支持" });
+        }
+        if (!existsSync(body.videoPath)) {
+          return sendJson(res, 400, { ok: false, message: "成片文件不存在" });
+        }
+        const job: VideoDraftJob = {
+          jobId: String(body.jobId),
+          platform: body.platform,
+          videoPath: absolute(String(body.videoPath)) ?? String(body.videoPath),
+          title: String(body.title),
+          body: String(body.body),
+          tags: Array.isArray(body.tags) ? body.tags.map(String).slice(0, 10) : [],
+          coverPath: body.coverPath ? absolute(String(body.coverPath)) : null,
+        };
+        log("收到成片草稿", job.jobId, job.platform, "不点发布");
+        const result = await uploadVideoDraft(job);
+        log("成片草稿结果", job.jobId, result.ok, result.draftSaved ?? false, result.message ?? "");
+        return sendJson(res, result.ok || result.manual || result.skipped ? 200 : 502, result);
       }
 
       if (req.method === "POST" && req.url === "/comments/collect") {

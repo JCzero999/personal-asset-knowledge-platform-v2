@@ -81,7 +81,7 @@ describe("视频素材包导出", () => {
     return markVideoJobReviewed(handle.db, actor, job.id);
   }
 
-  it("导出四个文件，内容与脚本、时间码、分镜、素材占位一致", async () => {
+  it("导出五个文件，内容与脚本、时间码、分镜、素材占位一致", async () => {
     const job = await reviewedJob();
     const root = mkdtempSync(path.join(tmpdir(), "video-export-"));
     const result = exportVideoMaterials(handle.db, actor, job.id, { rootDir: root });
@@ -119,6 +119,12 @@ describe("视频素材包导出", () => {
       placeholder: true,
       path: "materials/02-tts.mp3",
     });
+
+    const steps = readFileSync(path.join(dir, "import-steps.md"), "utf8");
+    expect(steps).toContain("打开剪映 → 开始创作");
+    expect(steps).toContain("智能字幕");
+    expect(steps).toContain("subtitles.srt");
+    expect(steps).toContain("草稿文件是加密的");
   });
 
   it("重复导出只覆盖同名文件，不追加也不删其他文件", async () => {

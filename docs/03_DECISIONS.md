@@ -4959,3 +4959,38 @@ ADR-084 只采集小红书公开页。主人 2026-12-08 拍板：抖音作品数
 ### 不做
 
 不做发布、草稿箱上传、剪映工程导出、视频合成、TTS、平台推送；不接未审核题目；不自动写知识库；不改公众号流程与图文发布 / 反馈逻辑；不绕风控；不存密钥；不删除任何数据或文件。
+
+## ADR-100｜自媒体视频 V1 第二期：本地质检、剪映导入包与平台草稿箱
+
+- 状态：已采纳（2026-12-08）
+- 关联：条目 44、ADR-099、`docs/modules/video.md`、`src/modules/video/`、`scripts/media-bridge.mts`
+
+### 背景
+
+第一期完成了脚本、字幕、分镜生成与人工审、文本素材包导出，但没有质量闸门、没有剪映衔接、也不能把成片送进平台草稿箱。第二期补齐这三块，仍然不做正式发布：视频号与公众号永远由人点发表。
+
+剪映本机版本为 11.6.0，草稿根目录是 `D:\projects_software\JianyingPro Drafts`。实际只读检查确认 `draft_content.json` / `draft_meta_info.json` 为加密形态；`jianying-agent-cli.exe` 只有 fetch-feishu-doc / query-content / plan-patch / validate-patch / apply-patch，能修补已有草稿但不能从零创建，`canvas-draft.exe` 只有 inspect / downgrade。因此不能可靠地产出「双击就能打开」的工程文件，也不应伪造一个打不开的草稿。
+
+### 决策
+
+1. **质检是纯本地规则，不调模型。** `src/modules/video/logic/qa.ts` 定义八项检查：`hook_3s`（钩子非空且第一段从 0 秒开始）、`speech_rate`（每段字数 ÷ 时长 ≤ 5 字/秒）、`subtitle_length`（单行字幕平台上限：抖音 / 视频号 20、小红书 18、B站 24 字）、`timecode`（口播首尾相接、不重叠不断档；字幕落在总时长内）、`duration`（5 秒到平台上限：抖音 180、视频号 / B站 600、小红书 300 秒）、`materials`（清单非空、分镜有素材、路径不重复；名称对不上只 warn）、`sensitive_words`（本地保守违禁词表）、`title_hashtags`（标题数量 / 长度、话题数量 / 单话题长度按平台上限）。任一 `fail` 即整体 `failed`，`warn` 不拖成失败。词表只做提前拦截，不替代平台审核。
+2. **状态机插在草稿与已审之间。** `video_jobs.status` 扩为 `draft / qa_passed / qa_failed / reviewed / exported`。生成成功即按质检结果落 `qa_passed` 或 `qa_failed`；生成失败仍是 `draft`。`reviewed` 只能由 `qa_passed` 直接标记；`qa_failed` 必须提交 `overrideReason`，理由与时间写入 `qa_json.review.override`，否则 400。质检未运行不能标记已审；已审 / 已导出不能重跑质检。重生成会重新质检，`exported` 仍不允许原地重生成。原有「未审不能导出」不变。
+3. **质检结果落 `qa_json.review`。** 结构为 `{ version, status: pending|passed|failed, platform, checks[], runAt, override }`，页面逐项显示通过 / 注意 / 未通过；新增 `POST /api/admin/media/video-jobs/{id}/qa` 手动重跑。
+4. **剪映只出导入包，不伪造工程。** 导出目录增加 `import-steps.md`，连同 `script.md`、`subtitles.srt`、`storyboard.md`、`materials.json` 共五个文件。`import-steps.md` 写明：打开剪映开始创作并按分镜排画面；按 `materials.json` 补素材；用「文本 → 智能字幕 → 导入字幕」选 `subtitles.srt`。不修改、不删除主人已有剪映工程。
+5. **成片先登记再传。** `video_jobs` 增加 `final_video_path`、`draft_status`、`draft_url`、`draft_uploaded_at`、`draft_note`。页面支持填本机路径或直接上传 `.mp4 / .mov / .m4v`（≤500MB），上传文件落 `data/uploads/videos/`；换一条成片会清空上一次草稿结果。新增 `POST /api/admin/media/video-jobs/{id}/video-file`。
+6. **桥接新增 `/video-draft`，只填不发布。** `scripts/media-bridge.mts` 新增 `video_douyin` / `video_wechat` 两个 ego 脚本与 `POST /video-draft`。抖音打开创作页上传成片、填标题 / 简介 / 话题，然后找「暂存离开 / 存草稿 / 保存草稿」并点击，**代码里没有点「发布」的分支**；视频号同理，只在已登录时填写并停发表前，**永不点「发表」**。结果分 `uploaded`（存了草稿）、`manual`（只填没存）、`skipped`（未登录 / 没桥接）、`failed`（异常），并写 `draft_note`。抖音若提示上次未发布视频，点「继续编辑」；若已有视频 / 标题 / 简介，不覆盖，返回 `manual`；不删除任何平台草稿。
+7. **草稿箱只支持抖音与视频号。** 小红书 / B站 本期不传。视频号未登录时返回 `skipped` 并写明「不自动扫码」，本期不做视频号扫码登录。公众号流程完全不动。草稿箱上传要求 `reviewed / exported` 且已有成片。
+8. **迁移只增不删。** `0042_video_qa_drafts.sql` 重建 `video_jobs` 以扩状态约束、加五个字段、把 `qa_json` 上限提到 20000；旧行 `final_video_path=NULL`、`draft_status='none'`，数据原样保留，索引重建。
+
+### 后果
+
+- 2026-12-08 迁移 `0042` 已按既有 `openDatabase` 路径应用到真实库：应用前自动备份 `data/app.db.bak-2026-12-08T14-45-34-809Z`；迁移后 `__drizzle_migrations=43`、新列齐全、`foreign_key_check=0`、`integrity_check=ok`。迁移前 `video_jobs` 0 行；之后真实测试写入 2 行，未清理。
+- 抖音真实草稿验证：测试记录 `01M9B1X5N0R0F1RZJVBD80TEEY`，标题「测试：抖音草稿箱上传验证 2026-12-08」，成片为 4 秒 720×1280 的 `data/video-test/douyin-draft-test-2026-12-08.mp4`。真实模型生成后质检因字速 5.6 字/秒未通过，按页面规则填写覆盖理由「测试记录：只验证草稿箱上传，不发布；质检问题已知，人工覆盖」后标记已审。桥接上传后返回 `draft_status=uploaded`、`draft_uploaded_at=2026-12-08T14:46:14.952Z`、备注「已上传成片并填写标题 / 简介 / 话题，点了『暂存离开』，没有点发布」。随后用 ego 从抖音草稿箱「继续编辑」复核：标题、简介 `#测试`、4 秒视频都在，页面停在编辑态，未发布。该测试草稿保留，由主人决定是否删除。
+- 视频号真实降级验证：测试记录 `01M9B21N8KXCRZGFTDQM4RZSV7`，打开 `channels.weixin.qq.com` 被重定向到登录页，桥接返回 `draft_status=skipped`、备注「视频号没有登录，已跳过；本轮不自动扫码，登录视频号助手后再传。」没有尝试扫码，没有伪造成功。
+- 剪映结论：11.6.0 草稿加密且现有工具不能新建工程，因此第二期交付导入包而不是草稿目录；导入包落在 `data/exports/video-<id>/`，导入说明写进 `import-steps.md`。
+- 测试：新增 `tests/modules/video-qa.test.ts`（八项规则逐项覆盖、平台上限差异、warn 不失败）与 `tests/modules/video-draft.test.ts`（未审 / 无成片拒绝、uploaded / manual / skipped / failed 落库、换片清空、平台限制、质检失败必须填理由、已审不重跑质检）；桥接脚本测试覆盖 12 个脚本且断言视频脚本没有「发布 / 发表」点击分支。全量 136 文件通过 / 3 跳过，1516 条通过 / 5 跳过；lint 0 error，`tsc --noEmit`、`npm run build`、主题与对比度检查全过。
+- 边界：不发布、不自动点发表、不做多账号、不绕风控、不存密钥 / 密码 / Cookie；不修改或删除剪映工程、平台草稿与真实库测试记录；公众号流程不动。
+
+### 不做
+
+不做正式发布与定时发布；不做视频号扫码登录；不做小红书 / B站 草稿箱；不伪造剪映工程；不合成视频、不做 TTS；不改公众号图文流程、评分、收入与反馈逻辑；不删除任何数据或文件。

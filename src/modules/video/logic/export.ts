@@ -27,6 +27,7 @@ export const VIDEO_EXPORT_FILES = [
   "subtitles.srt",
   "storyboard.md",
   "materials.json",
+  "import-steps.md",
 ] as const;
 
 export interface ExportVideoOptions {
@@ -160,6 +161,26 @@ function materialsJson(job: VideoJobView, exportedAt: string): string {
   )}\n`;
 }
 
+/**
+ * 剪映 11.6 的草稿 JSON 是加密的，不能伪造一个能打开的工程；这里给三步
+ * 人工导入说明，配合同目录的 srt、分镜与素材清单，几十秒能进剪映。
+ */
+function importStepsMarkdown(job: VideoJobView): string {
+  return `${[
+    `# 导入剪映 · ${job.title}`,
+    "",
+    "剪映 11.6 的草稿文件是加密的，本工具不生成、也不修改已有工程。",
+    "按下面三步人工导入，不会动到原有草稿：",
+    "",
+    "1. 打开剪映 → 开始创作：先导入成片 / 出镜素材，按 `storyboard.md` 的镜号与时长排到时间线。",
+    "2. 按 `materials.json` 补齐素材：图片、录屏、B-roll、TTS 和 BGM；路径只是占位名，文件需要自己放进去。",
+    "3. 文本 → 智能字幕 → 导入字幕：选 `subtitles.srt`，核对时间码后微调，再导出 mp4。",
+    "",
+    "导出的 mp4 回到「视频工位 → 成片与草稿箱」登记，才能传到平台草稿箱。",
+    "",
+  ].join("\n")}\n`;
+}
+
 function assertExportable(job: VideoJobView): void {
   if (job.status !== "reviewed" && job.status !== "exported") {
     throw new DomainError("INVALID_TRANSITION", "只有已审的视频才能导出素材包", {
@@ -196,6 +217,11 @@ export function exportVideoMaterials(
   writeFileSync(
     path.join(targetDir, "materials.json"),
     materialsJson(job, exportedAt),
+    "utf8",
+  );
+  writeFileSync(
+    path.join(targetDir, "import-steps.md"),
+    importStepsMarkdown(job),
     "utf8",
   );
 

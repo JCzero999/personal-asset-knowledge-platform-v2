@@ -75,18 +75,20 @@ describe("视频工位状态流转", () => {
       { chat: async () => modelOutput, model: "injected" },
     );
 
-    expect(job.status).toBe("draft");
+    expect(job.status).toBe("qa_passed");
     expect(job.script?.titleCandidates).toHaveLength(3);
     expect(job.storyboard?.shots).toHaveLength(2);
     expect(job.qa.status).toBe("ok");
+    expect(job.qa.review.status).toBe("passed");
     expect(job.durationSec).toBe(9);
     expect(listVideoJobs(handle.db, actor.sub)).toHaveLength(1);
     expect(listVideoJobs(handle.db, "someone-else")).toHaveLength(0);
     expect(() => getVideoJob(handle.db, "someone-else", job.id)).toThrow();
   });
 
-  it("草稿可以标记已审；已审才能导出；导出后不能原地重生成", async () => {
+  it("草稿质检通过后可以标记已审；已审才能导出；导出后不能原地重生成", async () => {
     const draft = listVideoJobs(handle.db, actor.sub)[0]!;
+    expect(draft.status).toBe("qa_passed");
     const reviewed = markVideoJobReviewed(handle.db, actor, draft.id);
     expect(reviewed.status).toBe("reviewed");
 
@@ -128,7 +130,7 @@ describe("视频工位状态流转", () => {
       chat: async () => modelOutput,
       model: "injected",
     });
-    expect(regenerated.status).toBe("draft");
+    expect(regenerated.status).toBe("qa_passed");
 
     markVideoJobReviewed(handle.db, actor, job.id);
     const failed = await regenerateVideoJob(handle.db, actor, job.id, {
