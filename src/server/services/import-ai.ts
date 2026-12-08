@@ -63,6 +63,8 @@ export interface ClassifyPromptInput {
   tags: readonly string[];
   /** 指定大类（ADR-036）：标签改成「本篇主题的小类」，允许按主题新建。 */
   topicTags?: boolean;
+  /** 追加到系统提示词的额外规则；不传时行为不变（批量导入仍用默认规则）。 */
+  extraRules?: readonly string[];
 }
 
 const TOPIC_TAG_RULE =
@@ -71,10 +73,26 @@ const TOPIC_TAG_RULE =
 const DEFAULT_TAG_RULE =
   "3. tags：1–3 个，优先复用「现有标签」里的词；没有合适的再给新的短词（不超过 12 个字）。";
 
-/** 指定大类时换掉「优先复用标签」那一条，其余规则不变。 */
-export function classifySystemPrompt(topicTags: boolean): string {
-  if (!topicTags) return CLASSIFY_SYSTEM_PROMPT;
-  return CLASSIFY_SYSTEM_PROMPT.replace(DEFAULT_TAG_RULE, TOPIC_TAG_RULE);
+/**
+ * 指定大类时换掉「优先复用标签」那一条，其余规则不变。
+ * `extraRules` 追加在输出格式前；调用方按路径传自己的额外约束。
+ */
+export function classifySystemPrompt(
+  topicTags: boolean,
+  extraRules: readonly string[] = [],
+): string {
+  const prompt = topicTags
+    ? CLASSIFY_SYSTEM_PROMPT.replace(DEFAULT_TAG_RULE, TOPIC_TAG_RULE)
+    : CLASSIFY_SYSTEM_PROMPT;
+
+  if (extraRules.length === 0) return prompt;
+
+  const extraBlock = ["", "额外规则：", ...extraRules.map((rule) => `- ${rule}`)].join("\n");
+  const marker = "\n\n只输出一个 JSON 对象";
+
+  const at = prompt.indexOf(marker);
+  if (at === -1) return `${prompt}${extraBlock}`;
+  return `${prompt.slice(0, at)}${extraBlock}${prompt.slice(at)}`;
 }
 
 export function buildClassifyUserPrompt(input: ClassifyPromptInput): string {
@@ -163,7 +181,7 @@ export async function classifyImportContent(
   }
 
   const text = await ai.complete({
-    system: classifySystemPrompt(input.topicTags === true),
+    system: classifySystemPrompt(input.topicTags === true, input.extraRules ?? []),
     user: buildClassifyUserPrompt(input),
     maxTokens: CLASSIFY_MAX_TOKENS,
     temperature: 0.2,

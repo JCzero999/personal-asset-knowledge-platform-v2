@@ -41,6 +41,8 @@ export interface TaggingInput {
   categoryScope?: readonly string[] | null;
   /** true = 指定大类，标签按本篇主题起名（ADR-036）。 */
   topicTags?: boolean;
+  /** 追加到分类系统提示词的额外规则；只有传它的路径生效。 */
+  extraRules?: readonly string[];
 }
 
 export interface TaggingOptions {
@@ -60,6 +62,11 @@ export interface TaggingOptions {
   rejectBelowConfidence?: number;
   /** 分类模型的异常要不要吞掉并降级；默认 false（批量导入靠失败重试）。 */
   degradeOnError?: boolean;
+  /**
+   * 最终标签里要排除的词（按归一化比较）。只影响写进对象的结果，
+   * 不做词表删除；生成知识包用它挡掉「批量导入」这类流程 / 系统标签。
+   */
+  excludedTagLabels?: readonly string[];
 }
 
 export interface TaggingResult {
@@ -138,6 +145,9 @@ export async function classifyAndTag(
         categories: scopeLabels,
         tags: tagList.map((row) => row.label),
         topicTags: input.topicTags === true,
+        ...(input.extraRules && input.extraRules.length > 0
+          ? { extraRules: input.extraRules }
+          : {}),
       },
       deps,
     );
@@ -241,11 +251,30 @@ export async function classifyAndTag(
     );
   }
 
+  // 排除清单只作用于最终写进对象的标签；不改词表、不影响批量导入（默认不传）。
+  const excludedNormalized = new Set(
+    (options.excludedTagLabels ?? []).map((label) => normalizeTag(label)).filter(Boolean),
+  );
+  const keptTagLabels: string[] = [];
+  const excludedHits: string[] = [];
+
+  for (const label of dedupeByNormalized(tagLabels)) {
+    if (excludedNormalized.has(normalizeTag(label))) {
+      excludedHits.push(label);
+      continue;
+    }
+    keptTagLabels.push(label);
+  }
+
+  if (excludedHits.length > 0) {
+    notes.push(`已排除流程 / 系统标签：${excludedHits.join("、")}`);
+  }
+
   return {
     classification,
     categoryCode: categoryCode ?? null,
     categoryLabel,
-    tagLabels: dedupeByNormalized(tagLabels),
+    tagLabels: keptTagLabels,
     title: plan.title,
     summary: classification.summary || null,
     confidence: classification.confidence,

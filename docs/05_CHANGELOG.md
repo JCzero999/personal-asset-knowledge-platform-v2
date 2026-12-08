@@ -1,3 +1,10 @@
+## 2026-12-08（生成知识包草稿过滤流程 / 系统标签）
+
+- 生成知识包路径不再把「批量导入」这类导入流程标签写进草稿：`pack-draft.ts` 维护一份流程 / 系统标签排除清单（默认 `["批量导入"]`），`tagging-service.ts` 在返回最终标签前按归一化过滤，只影响写进对象的标签，不删词表、不改批量导入本身。
+- 分类 prompt 追加「不要用导入方式、系统、流程类词作标签」，并提示用内容主题词；只有生成知识包路径传这条额外规则，批量导入提示词不变。
+- 补测试：模型返回 `["批量导入", "复盘"]` 时草稿只写「复盘」，并断言分类 prompt 含上述规则。
+- 文档：`docs/03_DECISIONS.md` ADR-087 第 4 条、`docs/modules/studio.md`；四项闸门全过。
+
 ## 2026-12-08（生成知识包自动进外库草稿，带 AI 大类 / 标签）
 
 - 生成知识包成功后自动建一条外库作品草稿：`type=work / library=external / status=draft / source=ai_extracted / origin=self`，`source_type` 对作品恒为 NULL；不打分、不自动进内库，`draft → finished → published → practiced` 流水线原样可用。

@@ -33,6 +33,20 @@ import type { GeneratedPackView } from "./pack-service";
 const CLASSIFY_PREVIEW_CHARS = 4_000;
 const SOURCE_NOTE_MAX = 200;
 
+/**
+ * 生成知识包不写进草稿的流程 / 系统标签。
+ *
+ * 「批量导入」是导入流程自己的标记，不是内容主题；出现在知识包草稿上会
+ * 污染星系的小类节点。清单集中在这里，后续要加别的流程词只改这一处。
+ * 只过滤写进对象的结果，不删除词表标签，也不影响批量导入路径。
+ */
+const EXCLUDED_PROCESS_TAG_LABELS = ["批量导入"] as const;
+
+const PACK_TAG_EXTRA_RULES = [
+  "不要用导入方式、系统、流程类词作标签。",
+  "tags 必须是内容主题词，例如「简历筛选」「转行路径」；不要用「批量导入」「系统」「流程」这类过程词。",
+];
+
 export interface PackDraftResult {
   objectId: string;
   categoryCode: string;
@@ -82,6 +96,7 @@ export async function createDraftFromGeneratedPack(
       text: preview(pack.bodyMarkdown),
       categoryScope: null,
       topicTags: false,
+      extraRules: PACK_TAG_EXTRA_RULES,
     },
     {
       // 只复用现有词表：不新建分类、不新建标签（ADR-023 / 本轮需求）。
@@ -89,6 +104,7 @@ export async function createDraftFromGeneratedPack(
       allowNewTags: false,
       rejectBelowConfidence: TAGGING_MIN_CONFIDENCE,
       degradeOnError: true,
+      excludedTagLabels: EXCLUDED_PROCESS_TAG_LABELS,
     },
     deps,
   );

@@ -5,6 +5,7 @@ import { createManualDemandTopic, reviewDemandTopic } from "../../src/modules/de
 import { generateKnowledgePack } from "../../src/modules/studio/logic/generation";
 import { listObjects } from "../../src/modules/asset/logic/object-service";
 import type { AiChatFn } from "../../src/modules/asset/logic/asset-ai";
+import { normalizeTag } from "../../src/domain/vocabulary";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
 import { seedCategory, seedTag } from "../helpers/seed";
 
@@ -101,6 +102,17 @@ describe("生成知识包自动进外库草稿", () => {
     ).map((row) => row.label);
   }
 
+  /** 直接补一行词表；id 固定，避免 seedTag 对中文标签生成同一个 id。 */
+  function ensureTag(label: string, id: string): void {
+    handle.sqlite
+      .prepare(
+        `insert into tags (id, label, normalized, sort_order, created_at, updated_at)
+         values (?, ?, ?, 0, ?, ?)
+         on conflict(normalized) do nothing`,
+      )
+      .run(id, label, normalizeTag(label), "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+  }
+
   it("AI 命中现有分类与标签时，草稿带分类与标签，并回写 object_id", async () => {
     const categoryCode = seedCategory(handle, "课程");
     seedTag(handle, "复盘");
@@ -184,6 +196,35 @@ describe("生成知识包自动进外库草稿", () => {
     expect(draft?.status).toBe("draft");
     expect(draft?.category_code).toBe("uncategorized");
     expect(tagLabels(pack.objectId!)).toEqual([]);
+  });
+
+  it("流程标签「批量导入」被过滤，其他主题标签保留", async () => {
+    seedCategory(handle, "项目");
+    ensureTag("复盘", "tag_fupan");
+    ensureTag("批量导入", "tag_batch_import");
+
+    let classifyPrompt = "";
+    const chat: AiChatFn = async (request) => {
+      if (request.system.includes("导入分类助手")) {
+        classifyPrompt = request.system;
+        return JSON.stringify({
+          category: "项目",
+          tags: ["批量导入", "复盘"],
+          confidence: 0.9,
+        });
+      }
+      if (request.system.includes("知识包编辑")) return PACK_OUTPUT;
+      throw new Error(`未预期的模型调用：${request.system.slice(0, 40)}`);
+    };
+
+    const topicId = approvedTopic("流程标签不该出现在知识包草稿上");
+    const pack = await generateKnowledgePack(handle.db, actor, topicId, {
+      chat,
+      model: "test-model",
+    });
+
+    expect(tagLabels(pack.objectId!)).toEqual(["复盘"]);
+    expect(classifyPrompt).toContain("不要用导入方式、系统、流程类词作标签");
   });
 
   it("星系查询能取到草稿的分类与标签", async () => {
