@@ -39,6 +39,9 @@ import {
   splitWechatImageBlocks,
 } from "../src/modules/media/logic/wechat-html";
 import {
+  wechatPageHelperSource,
+} from "../src/modules/media/logic/wechat-page-selectors";
+import {
   getRadarSource,
   RADAR_SOURCES,
   resolveRadarTarget,
@@ -608,6 +611,7 @@ const job = ${JSON.stringify({
     collectionDescription: job.collectionDescription,
   })};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+${wechatPageHelperSource()}
 let task;
 try {
 ${spaceOwnershipSource({
@@ -834,40 +838,285 @@ ${spaceOwnershipSource({
 
   let coverDone = false;
   if (job.cover && job.coverName) {
-    const point = await editor.evaluate(() => {
-      const el = document.querySelector(".js_cover_btn_area");
-      if (!el) return null;
-      el.scrollIntoView({ block: "center" });
-      const rect = el.getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    // 封面：图片库 → 选中 → 下一步 → 裁剪 → 确认。
+    // 真实页面里「下一步」在未选中图片时是 disabled，点早了不生效；
+    // 裁剪页的「确认」要等裁剪图加载完才可见。这里每一步都先等状态，
+    // 任何一步找不到就跳过封面继续填正文，不让封面把整篇卡死。
+    const readCoverPicker = () => editor.evaluate(() => {
+      const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")].filter((dialog) => {
+        const rect = dialog.getBoundingClientRect();
+        const style = getComputedStyle(dialog);
+        return (
+          rect.width > 100 &&
+          rect.height > 100 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          (dialog.querySelector(".weui-desktop-dialog__title")?.innerText || "").trim() === "选择图片"
+        );
+      });
+      const dialog = dialogs[dialogs.length - 1];
+      if (!dialog) return { items: [], nextEnabled: false };
+      const items = [...dialog.querySelectorAll(".weui-desktop-img-picker__item")].map((item) => {
+        const label = item.querySelector(".weui-desktop-img-picker__img-title");
+        const rect = item.getBoundingClientRect();
+        return {
+          title: (label ? label.textContent || "" : "").trim(),
+          selected: /selected/.test(String(item.className)),
+          visible: rect.width > 0 && rect.height > 0,
+          x: rect.x + rect.width / 2,
+          y: rect.y + rect.height / 2,
+        };
+      });
+      const next = [...dialog.querySelectorAll("button")].find(
+        (button) => (button.innerText || "").trim() === "下一步",
+      );
+      return {
+        items,
+        nextEnabled: Boolean(
+          next && !next.disabled && !/disabled/.test(String(next.className)),
+        ),
+      };
     });
-    if (point) {
+
+    const readCropButtons = () => editor.evaluate(() => {
+      const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")].filter((dialog) => {
+        const rect = dialog.getBoundingClientRect();
+        const style = getComputedStyle(dialog);
+        return (
+          rect.width > 100 &&
+          rect.height > 100 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          (dialog.querySelector(".weui-desktop-dialog__title")?.innerText || "").trim() === "编辑封面"
+        );
+      });
+      const dialog = dialogs[dialogs.length - 1];
+      if (!dialog) return [];
+      return [...dialog.querySelectorAll("button")].map((button) => {
+        const rect = button.getBoundingClientRect();
+        const style = getComputedStyle(button);
+        return {
+          text: (button.innerText || "").trim(),
+          visible:
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden",
+          enabled: !button.disabled && !/disabled/.test(String(button.className)),
+          x: rect.x + rect.width / 2,
+          y: rect.y + rect.height / 2,
+        };
+      });
+    });
+
+    const setCover = async () => {
+      const point = await editor.evaluate(() => {
+        const el = document.querySelector(".js_cover_btn_area");
+        if (!el) return null;
+        el.scrollIntoView({ block: "center" });
+        const rect = el.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+      if (!point) return false;
       await editor.mouse.click(point.x, point.y, { label: "选择封面" });
-      await editor.waitForSelector('loc=role:link[name="从图片库选择"]', { state: "visible", timeout: 15000 });
+
+      const linkReady = await editor
+        .waitForSelector('loc=role:link[name="从图片库选择"]', {
+          state: "visible",
+          timeout: 8000,
+        })
+        .then(() => true)
+        .catch(() => false);
+      if (!linkReady) return false;
       await editor.click('loc=role:link[name="从图片库选择"]', { label: "打开图片库" });
-      await editor.waitForFunction(() => document.querySelectorAll(".weui-desktop-img-picker__item").length > 0, undefined, { timeout: 20000 });
-      const existing = await editor.evaluate((name) => {
-        const items = [...document.querySelectorAll(".weui-desktop-img-picker__item")];
-        return items.findIndex((item) => {
-          const label = item.querySelector(".weui-desktop-img-picker__img-title");
-          return (label ? label.textContent || "" : "").trim() === name;
+
+      const itemsReady = await editor
+        .waitForFunction(
+          () => {
+            const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")].filter((dialog) => {
+              const rect = dialog.getBoundingClientRect();
+              const style = getComputedStyle(dialog);
+              return (
+                rect.width > 100 &&
+                rect.height > 100 &&
+                style.display !== "none" &&
+                style.visibility !== "hidden" &&
+                (dialog.querySelector(".weui-desktop-dialog__title")?.innerText || "").trim() === "选择图片"
+              );
+            });
+            const dialog = dialogs[dialogs.length - 1];
+            return Boolean(
+              dialog && dialog.querySelectorAll(".weui-desktop-img-picker__item").length > 0,
+            );
+          },
+          undefined,
+          { timeout: 15000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+      if (!itemsReady) return false;
+
+      let picker = await readCoverPicker();
+      let index = pickWechatImageIndex(
+        picker.items.map((item) => item.title),
+        job.coverName,
+      );
+      if (index < 0) {
+        // 图片库没有同名图才上传；只给当前可见弹窗里的 input 挂唯一标记，
+        // 避免点到正文图片选择框遗留的隐藏 input。
+        const uploadReady = await editor.evaluate(() => {
+          const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")].filter((dialog) => {
+            const rect = dialog.getBoundingClientRect();
+            const style = getComputedStyle(dialog);
+            return (
+              rect.width > 100 &&
+              rect.height > 100 &&
+              style.display !== "none" &&
+              style.visibility !== "hidden" &&
+              (dialog.querySelector(".weui-desktop-dialog__title")?.innerText || "").trim() === "选择图片"
+            );
+          });
+          const dialog = dialogs[dialogs.length - 1];
+          const input = dialog ? dialog.querySelector("input[type=file]") : null;
+          if (!input) return false;
+          input.setAttribute("data-media-cover-upload", "1");
+          return true;
         });
-      }, job.coverName);
-      if (existing >= 0) {
-        await editor.click("css=.weui-desktop-img-picker__item >> nth=" + existing, { label: "选中封面图" });
-      } else {
-        await editor.setInputFiles("css=input[type=file] >> nth=-1", job.cover);
-        await editor.waitForFunction((name) => [...document.querySelectorAll(".weui-desktop-img-picker__img-title")].some((el) => (el.textContent || "").trim() === name), job.coverName, { timeout: 60000 });
-        await editor.click("css=.weui-desktop-img-picker__item >> nth=0", { label: "选中新上传封面" });
+        if (!uploadReady) return false;
+        await editor.setInputFiles('css=input[data-media-cover-upload="1"]', job.cover);
+        const appeared = await editor
+          .waitForFunction(
+            (name) => {
+              const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")].filter((dialog) => {
+                const rect = dialog.getBoundingClientRect();
+                const style = getComputedStyle(dialog);
+                return (
+                  rect.width > 100 &&
+                  rect.height > 100 &&
+                  style.display !== "none" &&
+                  style.visibility !== "hidden" &&
+                  (dialog.querySelector(".weui-desktop-dialog__title")?.innerText || "").trim() === "选择图片"
+                );
+              });
+              const dialog = dialogs[dialogs.length - 1];
+              return Boolean(
+                dialog &&
+                  [...dialog.querySelectorAll(".weui-desktop-img-picker__img-title")].some(
+                    (el) => (el.textContent || "").trim() === name,
+                  ),
+              );
+            },
+            job.coverName,
+            { timeout: 60000 },
+          )
+          .then(() => true)
+          .catch(() => false);
+        if (!appeared) return false;
+        picker = await readCoverPicker();
+        index = pickWechatImageIndex(
+          picker.items.map((item) => item.title),
+          job.coverName,
+        );
       }
+      const chosen = picker.items[index];
+      if (index < 0 || !chosen || !chosen.visible) return false;
+      if (!chosen.selected) {
+        await editor.mouse.click(chosen.x, chosen.y, { label: "选中封面图" });
+      }
+
+      // 等选中态生效、下一步真正可点，再点，避免点 disabled 按钮空转。
+      const selectedReady = await editor
+        .waitForFunction(
+          () => {
+            const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")].filter((dialog) => {
+              const rect = dialog.getBoundingClientRect();
+              const style = getComputedStyle(dialog);
+              return (
+                rect.width > 100 &&
+                rect.height > 100 &&
+                style.display !== "none" &&
+                style.visibility !== "hidden" &&
+                (dialog.querySelector(".weui-desktop-dialog__title")?.innerText || "").trim() === "选择图片"
+              );
+            });
+            const dialog = dialogs[dialogs.length - 1];
+            if (!dialog) return false;
+            const selected = [...dialog.querySelectorAll(".weui-desktop-img-picker__item")].some(
+              (item) => /selected/.test(String(item.className)),
+            );
+            const next = [...dialog.querySelectorAll("button")].find(
+              (button) => (button.innerText || "").trim() === "下一步",
+            );
+            return (
+              selected &&
+              Boolean(next) &&
+              !next.disabled &&
+              !/disabled/.test(String(next.className))
+            );
+          },
+          undefined,
+          { timeout: 8000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+      if (!selectedReady) return false;
       await editor.click('loc=role:button[name="下一步"]', { label: "进入封面裁剪" });
-      await editor.waitForSelector('loc=role:button[name="确认"]', { state: "visible", timeout: 15000 });
-      await editor.click('loc=role:button[name="确认"]', { label: "确认封面" });
-      await editor.waitForFunction(() => {
-        const el = document.querySelector(".js_cover_preview_new");
-        return Boolean(el && el.getBoundingClientRect().width > 50);
-      }, undefined, { timeout: 30000 });
-      coverDone = true;
+
+      // 裁剪页的「确认」在图片加载后才可见。短轮询，找不到就跳过封面。
+      let confirmButton = null;
+      const confirmDeadline = Date.now() + 15000;
+      while (Date.now() < confirmDeadline) {
+        const buttons = await readCropButtons();
+        const confirmIndex = pickWechatConfirmButton(buttons);
+        if (confirmIndex !== null) {
+          confirmButton = buttons[confirmIndex];
+          break;
+        }
+        await editor.waitForTimeout(300);
+      }
+      if (!confirmButton) return false;
+      await editor.mouse.click(confirmButton.x, confirmButton.y, { label: "确认封面" });
+
+      return editor
+        .waitForFunction(
+          () => {
+            const el = document.querySelector(".js_cover_preview_new");
+            return Boolean(el && el.getBoundingClientRect().width > 50);
+          },
+          undefined,
+          { timeout: 15000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+    };
+
+    try {
+      coverDone = await setCover();
+    } catch {
+      coverDone = false;
+    }
+    if (!coverDone) {
+      // 关掉可能还开着的封面弹窗，别挡住后面的合集和最终检查。
+      await editor.evaluate(() => {
+        const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")].filter((dialog) => {
+          const rect = dialog.getBoundingClientRect();
+          const style = getComputedStyle(dialog);
+          if (
+            rect.width < 100 ||
+            rect.height < 100 ||
+            style.display === "none" ||
+            style.visibility === "hidden"
+          ) {
+            return false;
+          }
+          const title = (dialog.querySelector(".weui-desktop-dialog__title")?.innerText || "").trim();
+          return title === "选择图片" || title === "编辑封面";
+        });
+        const target = dialogs[dialogs.length - 1];
+        const close = target ? target.querySelector(".weui-desktop-dialog__close-btn") : null;
+        if (close) close.click();
+      }).catch(() => {});
+      await editor.waitForTimeout(400);
     }
   }
 
@@ -931,27 +1180,29 @@ ${spaceOwnershipSource({
       await editor.mouse.click(optionPoint.x, optionPoint.y, { label: "选中合集" });
       await editor.waitForTimeout(600);
 
-      const confirmPoint = await editor.evaluate(() => {
+      const confirmButtons = await editor.evaluate(() => {
         const dialogs = [...document.querySelectorAll(".weui-desktop-dialog")];
         const dialog = dialogs.find((el) => {
           const rect = el.getBoundingClientRect();
           const style = getComputedStyle(el);
           return rect.width > 100 && rect.height > 100 && style.display !== "none" && style.visibility !== "hidden" && Boolean(el.querySelector('input[placeholder="请选择合集"]'));
         });
-        if (!dialog) return null;
-        const buttons = [...dialog.querySelectorAll("button.weui-desktop-btn_primary")];
-        const button = buttons.find((el) => {
+        if (!dialog) return [];
+        return [...dialog.querySelectorAll("button.weui-desktop-btn_primary")].map((el) => {
           const rect = el.getBoundingClientRect();
           const style = getComputedStyle(el);
-          const text = (el.innerText || "").trim();
-          return (text === "确认" || text === "确定") && rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && !/disabled/.test(String(el.className)) && !el.disabled;
+          return {
+            text: (el.innerText || "").trim(),
+            visible: rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden",
+            enabled: !el.disabled && !/disabled/.test(String(el.className)),
+            x: rect.x + rect.width / 2,
+            y: rect.y + rect.height / 2,
+          };
         });
-        if (!button) return null;
-        button.scrollIntoView({ block: "center" });
-        const rect = button.getBoundingClientRect();
-        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
       });
-      if (!confirmPoint) return false;
+      const confirmIndex = pickWechatConfirmButton(confirmButtons);
+      if (confirmIndex === null) return false;
+      const confirmPoint = confirmButtons[confirmIndex];
       await editor.mouse.click(confirmPoint.x, confirmPoint.y, { label: "确认合集" });
       await editor.waitForFunction(() => {
         return ![...document.querySelectorAll(".weui-desktop-dialog")].some((el) => {

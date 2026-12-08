@@ -1,3 +1,12 @@
+## 2026-12-08（公众号页面填写：修封面「确认」超时，按真实弹窗状态走）
+
+- 现象：「选资产直接发布」真实提交时，公众号桥接卡在封面，`waitForSelector('role=button[name="确认"]')` 15 秒超时，文案记 `failed`、未点发表、未写假链接。
+- 真实页面检查：图片库未选中图片时「下一步」是 `disabled`，旧代码选图后立即点，点击落在 disabled 按钮上，弹窗停在第一步；裁剪页的「确认」要等裁剪图加载后才可见。图片项查找也没限定在当前可见弹窗里。
+- 修 `scripts/media-bridge.mts`：图片库项 / 标题 / 按钮 / 上传 input 只在可见的「选择图片」弹窗内取；选图后等 `selected` 与「下一步」可用再点；裁剪页 15 秒短轮询找可见、可用的 `确认 / 完成 / 确定` 并用坐标点击；封面任一步失败只记 `coverDone=false`，关闭残留弹窗后继续填正文 / 合集，最终返回 `manual` 并写明封面未设置。合集确认复用同一判定；`发表 / 发布` 显式排除。
+- 新增 `src/modules/media/logic/wechat-page-selectors.ts`：确认键与图片标题匹配纯函数、`wechatPageHelperSource()` 把同一份源码注入 ego lite 脚本；新增 `tests/modules/wechat-page-selectors.test.ts` 10 条。
+- 真实验证：用失败前的同一份已确认文案（2 张正文图 + 封面 + 合集「简历与求职」）跑桥接，返回 `ok:true / manual:true / externalUrl:null`；编辑页标题、1061 字正文、2 张 mmbiz 图、封面预览、合集与可点的「发表」都在，**未点发表**，产物留在编辑器。截图 `docs/reviews/assets/2026-12-08-wechat-page/`，证据 `docs/reviews/2026-12-08-wechat-selector.md`。
+- 文档：`docs/03_DECISIONS.md` ADR-090、`docs/modules/media.md`、`plan.md`、`HANDOFF_PROMPT.md`。四项闸门全过。
+
 ## 2026-12-08（选资产直接发布：多平台同时发，可立即或排期）
 
 - `/admin/media` 顶部新增「选资产发布」区（锚点 `media-asset-publish`，已进页内目录）：可按关键字 / 内外库筛选并勾选多条资产，选小红书 / 公众号 / 抖音图文，选择立即发或排期；下方「最近提交」直接读 `media_copies` 的资产来源记录（资产、平台、状态、链接），不另建提交表。

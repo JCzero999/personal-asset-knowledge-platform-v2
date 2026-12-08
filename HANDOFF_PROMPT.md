@@ -143,6 +143,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 抖音创作中心的视频和图文是两个入口：桥接先找图片输入框，找不到才点「发布图文」，再找不到就按页面改版返回 `manual`，不要点视频上传。抖音真实发布前先 `npm run media:login` 扫码，登录态只留在 `media-publish` Space。
 - 桥接生成的是 ES module：顶层不许 `return`，路径要在生成时转成绝对路径（ego lite 运行时没有桥接侧的 `absolute()`），`task.finish({ keep })` 只收数组或 `"all"`；抖音点发布后会跳到内容管理列表，成功判定不能只看一闪而过的「发布成功」toast。六类脚本用 `--dump-scripts` + `node --check` 做语法回归，见 `tests/scripts/media-bridge-scripts.test.ts`。
 - 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。
+- 公众号封面弹窗别硬等「确认」（ADR-090）：图片库未选中图片时「下一步」是 `disabled`，选图后要等 `selected` 和按钮可用再点；裁剪页的「确认」要等裁剪图加载后才可见。图片库项 / 按钮 / 上传 input 只在当前可见的「选择图片」弹窗里找，不要全局 `nth=-1`。封面任一步失败只关掉弹窗继续填正文和合集，最终返回 `manual` 并写明封面未设置，不要让整篇 `failed`。判定函数在 `src/modules/media/logic/wechat-page-selectors.ts`，用 `wechatPageHelperSource()` 注入脚本，别在桥接里另写一份。
 - 选题雷达的选择器只在 `src/modules/radar/logic/adapters.ts` 里改，不要在桥接脚本里另写一套。公众号与视频号没有公开发现页，固定 `skipped`，不要为了「抓满」去读登录后台或接第三方搜索。小红书 / 抖音读到登录 / 验证提示时只记 `skipped`；不要循环重试、不要绕过验证。
 - 雷达关键词（ADR-086）存在 `radar_settings.keywords`，空数组表示回退 feed；轮换索引在通用 `settings` 表的 `radar:keyword_index:<platform>`。只有 `ok` 轮才前进，skipped / failed 留在同一个词上，否则登录失效时会空转掉全部关键词。搜索 URL 模板的 `{keyword}` 由 `resolveRadarTarget` 编码替换，别在桥接里手拼 URL。
 - 小红书作品数据采集与评论读取一样：直接打开笔记链接缺 `xsec_token` 会 404，必须先打开自己的主页再点开笔记。公开页通常不显示浏览数，桥接返回 `null`，库里记 0 并写备注；不要为了「填满」去猜或用创作后台的数字冒充公开数据。点赞 / 收藏 / 评论选择器失效时整条记 `failed`，不要把 0 写成真实值。
