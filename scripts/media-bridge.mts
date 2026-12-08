@@ -150,6 +150,8 @@ interface MetricCollectItem {
   comments?: number | null;
   collects?: number | null;
   shares?: number | null;
+  /** 完播率 0–1；后台列表不显示时为 null（ADR-101）。 */
+  completionRate?: number | null;
   publishedAt?: string | null;
   reason?: string | null;
 }

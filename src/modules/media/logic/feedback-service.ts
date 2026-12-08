@@ -2,6 +2,7 @@ import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 
 import { localDateKey } from "@/lib/commerce";
 import { testBaseUrl } from "@/lib/llm-settings";
+import { VIDEO_PLATFORM_LABEL } from "@/lib/video";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
@@ -19,6 +20,11 @@ import {
 } from "@/server/services/llm-settings-service";
 import { writeAudit } from "@/server/services/audit-service";
 import { listStructureTemplatesByIds } from "@/shared/contracts/structure-templates";
+import {
+  collectVideoFeedbackWorks,
+  type VideoFeedbackTemplateSource,
+  type VideoFeedbackWorkSource,
+} from "@/shared/contracts/video-feedback";
 
 import { shiftDateKey } from "./metrics-service";
 import {
@@ -54,6 +60,26 @@ export const FEEDBACK_PLATFORM_LABEL: Record<FeedbackPlatform, string> = {
   douyin: "抖音",
   wechat_mp: "公众号",
 };
+
+/** 视频平台与图文分开统计，抖音 / 小红书同名也不同口径（ADR-101）。 */
+export const FEEDBACK_VIDEO_PLATFORMS = [
+  "douyin",
+  "wechat_channels",
+  "xiaohongshu",
+  "bilibili",
+] as const;
+export type FeedbackVideoPlatform = (typeof FEEDBACK_VIDEO_PLATFORMS)[number];
+
+export const FEEDBACK_VIDEO_DIMENSION_LABEL = {
+  template: "结构模板",
+  hookType: "钩子类型",
+  duration: "时长档",
+  publishHour: "发布时段",
+} as const;
+
+export type FeedbackVideoDimension = keyof typeof FEEDBACK_VIDEO_DIMENSION_LABEL;
+
+export type FeedbackKind = "article" | "video";
 
 export const FEEDBACK_DIMENSION_LABEL = {
   template: "结构模板",
@@ -92,6 +118,32 @@ export interface FeedbackBucketView {
   sufficient: boolean;
 }
 
+export interface VideoFeedbackBucketView {
+  dimension: FeedbackVideoDimension;
+  key: string;
+  label: string;
+  works: number;
+  /** 以下均值只按读到的作品算；一条都没有时为 null，不当 0。 */
+  viewsAvg: number | null;
+  likesAvg: number | null;
+  commentsAvg: number | null;
+  sharesAvg: number | null;
+  collectsAvg: number | null;
+  /** 0–1；读不到完播率时为 null。 */
+  completionRateAvg: number | null;
+  sufficient: boolean;
+}
+
+export interface VideoFeedbackPlatformView {
+  platform: FeedbackVideoPlatform;
+  label: string;
+  works: number;
+  observationDays: number;
+  sufficient: boolean;
+  reason: string | null;
+  buckets: VideoFeedbackBucketView[];
+}
+
 export interface FeedbackPlatformView {
   platform: FeedbackPlatform;
   label: string;
@@ -106,9 +158,12 @@ export interface FeedbackSummary {
   windowDays: number;
   startDate: string;
   endDate: string;
-  /** 模板 id → 名称与版本（updatedAt），供人回查。 */
+  /** 模板 id → 名称与版本（updatedAt），供人回查；图文与视频共用。 */
   templates: Record<string, { name: string; updatedAt: string }>;
+  /** 图文平台；口径与 ADR-096 一致。 */
   platforms: FeedbackPlatformView[];
+  /** 视频平台；与图文并列，不混算（ADR-101）。 */
+  videos: VideoFeedbackPlatformView[];
 }
 
 export interface FeedbackRunView {
@@ -120,6 +175,8 @@ export interface FeedbackRunView {
   windowDays: number;
   sampleCount: number;
   sufficientPlatforms: number;
+  videoSampleCount: number;
+  videoSufficientPlatforms: number;
   summary: FeedbackSummary;
   reason: string | null;
   startedAt: string;
@@ -129,7 +186,8 @@ export interface FeedbackRunView {
 export interface FeedbackInsightView {
   id: string;
   runId: string;
-  platform: FeedbackPlatform;
+  kind: FeedbackKind;
+  platform: FeedbackPlatform | FeedbackVideoPlatform;
   rank: number;
   text: string;
   confidence: FeedbackConfidence;
@@ -422,6 +480,209 @@ function addWorkToPlatform(platform: PlatformAccumulator, work: FeedbackWork): v
   }
 }
 
+const VIDEO_DURATION_BINS: RangeBin[] = [
+  { key: "<=30", label: "30 秒以内", min: 0, max: 30 },
+  { key: "31-60", label: "31–60 秒", min: 31, max: 60 },
+  { key: "61-120", label: "61–120 秒", min: 61, max: 120 },
+  { key: "121+", label: "121 秒以上", min: 121, max: Number.POSITIVE_INFINITY },
+];
+
+const VIDEO_DIMENSION_ORDER: FeedbackVideoDimension[] = [
+  "template",
+  "hookType",
+  "duration",
+  "publishHour",
+];
+
+function nullAverage(values: Array<number | null>): number | null {
+  const usable = values.filter((value): value is number => value !== null);
+  if (usable.length === 0) return null;
+  return average(
+    usable.reduce((total, value) => total + value, 0),
+    usable.length,
+  );
+}
+
+interface VideoBucketAccumulator {
+  dimension: FeedbackVideoDimension;
+  key: string;
+  label: string;
+  works: number;
+  views: Array<number | null>;
+  likes: Array<number | null>;
+  comments: Array<number | null>;
+  shares: Array<number | null>;
+  collects: Array<number | null>;
+  completionRates: Array<number | null>;
+}
+
+function addVideoBucket(
+  buckets: Map<string, VideoBucketAccumulator>,
+  dimension: FeedbackVideoDimension,
+  key: string,
+  label: string,
+  work: VideoFeedbackWorkSource,
+): void {
+  const id = `${dimension}|${key}`;
+  const bucket =
+    buckets.get(id) ??
+    {
+      dimension,
+      key,
+      label,
+      works: 0,
+      views: [],
+      likes: [],
+      comments: [],
+      shares: [],
+      collects: [],
+      completionRates: [],
+    };
+  bucket.works += 1;
+  bucket.views.push(work.views);
+  bucket.likes.push(work.likes);
+  bucket.comments.push(work.comments);
+  bucket.shares.push(work.shares);
+  bucket.collects.push(work.collects);
+  bucket.completionRates.push(work.completionRate);
+  buckets.set(id, bucket);
+}
+
+interface VideoPlatformAccumulator {
+  platform: FeedbackVideoPlatform;
+  works: VideoFeedbackWorkSource[];
+  buckets: Map<string, VideoBucketAccumulator>;
+  earliestDate: string | null;
+  latestDate: string | null;
+}
+
+function addVideoWorkToPlatform(
+  platform: VideoPlatformAccumulator,
+  work: VideoFeedbackWorkSource,
+): void {
+  platform.works.push(work);
+  const startDate = work.publishedDate ?? work.collectedAt;
+  if (!platform.earliestDate || startDate < platform.earliestDate) {
+    platform.earliestDate = startDate;
+  }
+  if (!platform.latestDate || work.collectedAt > platform.latestDate) {
+    platform.latestDate = work.collectedAt;
+  }
+
+  if (work.templateIds.length === 0) {
+    addVideoBucket(platform.buckets, "template", "none", "未使用视频模板", work);
+  } else {
+    for (const templateId of work.templateIds) {
+      addVideoBucket(
+        platform.buckets,
+        "template",
+        templateId,
+        `模板 ${templateId.slice(0, 8)}`,
+        work,
+      );
+    }
+  }
+
+  if (work.hookTypes.length === 0) {
+    addVideoBucket(platform.buckets, "hookType", "none", "未记录钩子类型", work);
+  } else {
+    for (const hookType of work.hookTypes) {
+      addVideoBucket(platform.buckets, "hookType", hookType, hookType, work);
+    }
+  }
+
+  if (work.durationSec === null) {
+    addVideoBucket(platform.buckets, "duration", "unknown", "未知时长", work);
+  } else {
+    const bin = binFor(work.durationSec, VIDEO_DURATION_BINS);
+    addVideoBucket(platform.buckets, "duration", bin.key, bin.label, work);
+  }
+
+  if (work.publishedAt) {
+    const hour = new Date(work.publishedAt).getHours();
+    if (Number.isFinite(hour)) {
+      const bin = binFor(hour, HOUR_BINS);
+      addVideoBucket(platform.buckets, "publishHour", bin.key, bin.label, work);
+    }
+  }
+}
+
+function buildVideoSummary(
+  works: VideoFeedbackWorkSource[],
+  videoTemplates: Record<string, VideoFeedbackTemplateSource>,
+): VideoFeedbackPlatformView[] {
+  const platforms = new Map<FeedbackVideoPlatform, VideoPlatformAccumulator>();
+  for (const platform of FEEDBACK_VIDEO_PLATFORMS) {
+    platforms.set(platform, {
+      platform,
+      works: [],
+      buckets: new Map(),
+      earliestDate: null,
+      latestDate: null,
+    });
+  }
+  for (const work of works) {
+    const target = platforms.get(work.platform as FeedbackVideoPlatform);
+    if (target) addVideoWorkToPlatform(target, work);
+  }
+
+  return FEEDBACK_VIDEO_PLATFORMS.map((platform) => {
+    const entry = platforms.get(platform)!;
+    const worksCount = entry.works.length;
+    const observationDays =
+      entry.earliestDate && entry.latestDate
+        ? daysBetween(entry.earliestDate, entry.latestDate)
+        : 0;
+    const reasons: string[] = [];
+    if (worksCount < FEEDBACK_MIN_BUCKET_WORKS) {
+      reasons.push(
+        `只有 ${worksCount} 条带数据的已发布视频（至少 ${FEEDBACK_MIN_BUCKET_WORKS} 条）`,
+      );
+    }
+    if (observationDays < FEEDBACK_MIN_OBSERVATION_DAYS) {
+      reasons.push(`观测期 ${observationDays} 天（至少 ${FEEDBACK_MIN_OBSERVATION_DAYS} 天）`);
+    }
+    const sufficient =
+      worksCount >= FEEDBACK_MIN_BUCKET_WORKS &&
+      observationDays >= FEEDBACK_MIN_OBSERVATION_DAYS;
+
+    const buckets = [...entry.buckets.values()]
+      .map((bucket) => ({
+        dimension: bucket.dimension,
+        key: bucket.key,
+        label:
+          bucket.dimension === "template" && bucket.key !== "none"
+            ? videoTemplates[bucket.key]?.name ?? bucket.label
+            : bucket.label,
+        works: bucket.works,
+        viewsAvg: nullAverage(bucket.views),
+        likesAvg: nullAverage(bucket.likes),
+        commentsAvg: nullAverage(bucket.comments),
+        sharesAvg: nullAverage(bucket.shares),
+        collectsAvg: nullAverage(bucket.collects),
+        completionRateAvg: nullAverage(bucket.completionRates),
+        sufficient: bucket.works >= FEEDBACK_MIN_BUCKET_WORKS,
+      }))
+      .sort(
+        (a, b) =>
+          VIDEO_DIMENSION_ORDER.indexOf(a.dimension) -
+            VIDEO_DIMENSION_ORDER.indexOf(b.dimension) ||
+          b.works - a.works ||
+          a.label.localeCompare(b.label, "zh-CN"),
+      );
+
+    return {
+      platform,
+      label: VIDEO_PLATFORM_LABEL[platform],
+      works: worksCount,
+      observationDays,
+      sufficient,
+      reason: reasons.length > 0 ? `样本不足：${reasons.join("；")}，不下结论` : null,
+      buckets,
+    };
+  });
+}
+
 const DIMENSION_ORDER: FeedbackDimension[] = [
   "template",
   "titleLength",
@@ -435,6 +696,8 @@ function buildSummary(
   db: AppDatabase,
   ownerSub: string,
   works: FeedbackWork[],
+  videoWorks: VideoFeedbackWorkSource[],
+  videoTemplates: Record<string, VideoFeedbackTemplateSource>,
   windowDays: number,
   startDate: string,
   endDate: string,
@@ -455,7 +718,10 @@ function buildSummary(
   }
 
   const templateIds = [
-    ...new Set(works.flatMap((work) => work.templateIds)),
+    ...new Set([
+      ...works.flatMap((work) => work.templateIds),
+      ...Object.keys(videoTemplates),
+    ]),
   ];
   const templateRows = listStructureTemplatesByIds(db, ownerSub, templateIds);
   const templates: FeedbackSummary["templates"] = Object.fromEntries(
@@ -523,6 +789,7 @@ function buildSummary(
     endDate,
     templates,
     platforms: platformViews,
+    videos: buildVideoSummary(videoWorks, videoTemplates),
   };
 }
 
@@ -538,6 +805,7 @@ function parseSummary(raw: string): FeedbackSummary {
     endDate: "",
     templates: {},
     platforms: [],
+    videos: [],
   });
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -551,6 +819,12 @@ function parseSummary(raw: string): FeedbackSummary {
         ? (parsed.templates as FeedbackSummary["templates"])
         : {},
       platforms: (parsed.platforms as FeedbackPlatformView[])
+        .filter((platform) => isRecord(platform))
+        .map((platform) => ({
+          ...platform,
+          buckets: Array.isArray(platform.buckets) ? platform.buckets : [],
+        })),
+      videos: (Array.isArray(parsed.videos) ? (parsed.videos as VideoFeedbackPlatformView[]) : [])
         .filter((platform) => isRecord(platform))
         .map((platform) => ({
           ...platform,
@@ -572,6 +846,8 @@ function toRunView(row: typeof feedbackAnalysisRuns.$inferSelect): FeedbackRunVi
     windowDays: row.windowDays,
     sampleCount: row.sampleCount,
     sufficientPlatforms: row.sufficientPlatforms,
+    videoSampleCount: row.videoSampleCount,
+    videoSufficientPlatforms: row.videoSufficientPlatforms,
     summary: parseSummary(row.summary),
     reason: row.reason,
     startedAt: row.startedAt,
@@ -583,7 +859,8 @@ function toInsightView(row: typeof feedbackInsights.$inferSelect): FeedbackInsig
   return {
     id: row.id,
     runId: row.runId,
-    platform: row.platform as FeedbackPlatform,
+    kind: row.kind as FeedbackKind,
+    platform: row.platform as FeedbackPlatform | FeedbackVideoPlatform,
     rank: row.rank,
     text: row.text,
     confidence: row.confidence as FeedbackConfidence,
@@ -639,7 +916,8 @@ function existingRun(
 }
 
 interface LlmSuggestion {
-  platform: FeedbackPlatform;
+  kind: FeedbackKind;
+  platform: FeedbackPlatform | FeedbackVideoPlatform;
   text: string;
   confidence: FeedbackConfidence;
   sampleCount: number;
@@ -650,6 +928,7 @@ function buildLlmPayload(summary: FeedbackSummary): string {
   const platforms = summary.platforms
     .filter((platform) => platform.sufficient)
     .map((platform) => ({
+      kind: "article",
       platform: platform.platform,
       label: platform.label,
       works: platform.works,
@@ -670,22 +949,54 @@ function buildLlmPayload(summary: FeedbackSummary): string {
         })),
     }));
 
+  const videos = summary.videos
+    .filter((platform) => platform.sufficient)
+    .map((platform) => ({
+      kind: "video",
+      platform: platform.platform,
+      label: platform.label,
+      works: platform.works,
+      observationDays: platform.observationDays,
+      buckets: platform.buckets
+        .filter((bucket) => bucket.sufficient)
+        .map((bucket) => ({
+          dimension: bucket.dimension,
+          dimensionLabel: FEEDBACK_VIDEO_DIMENSION_LABEL[bucket.dimension],
+          key: bucket.key,
+          label: bucket.label,
+          works: bucket.works,
+          viewsAvg: bucket.viewsAvg,
+          likesAvg: bucket.likesAvg,
+          commentsAvg: bucket.commentsAvg,
+          sharesAvg: bucket.sharesAvg,
+          collectsAvg: bucket.collectsAvg,
+          completionRatePct:
+            bucket.completionRateAvg === null
+              ? null
+              : Math.round(bucket.completionRateAvg * 1000) / 10,
+        })),
+    }));
+
   return [
     `统计窗口：${summary.startDate} 至 ${summary.endDate}，共 ${summary.windowDays} 天。`,
     "以下只保留达到样本门槛的桶（每桶至少 3 条作品，平台观测期至少 7 天）。",
-    "平台之间不要混算；没有列出的平台 / 桶一律不下结论。",
-    "各桶统计（JSON）：",
+    "图文与视频是两套口径，平台之间也不要混算；没有列出的平台 / 桶一律不下结论。",
+    "图文统计（JSON）：",
     JSON.stringify(platforms),
+    "视频统计（JSON）：",
+    JSON.stringify(videos),
   ].join("\n");
 }
 
 function llmSystemPrompt(): string {
   return [
     "你是自媒体内容复盘助手。只根据给定统计表给建议，不编造数据，不引用没有列出的平台或桶。",
-    "最多 5 条，按影响从大到小。每条必须可执行，针对结构模板、标题、段落组织、配图数量或发布时段之一。",
+    "最多 5 条，按影响从大到小。每条必须可执行，并且明确是图文还是视频。",
+    "图文建议针对结构模板、标题、段落组织、配图数量或发布时段；视频建议针对结构模板、钩子类型、时长档或发布时段。",
     "不要建议自动改模板、改评分、改发布流程，也不要承诺收益。",
     "只输出 JSON 数组，不要 Markdown 代码块，不要解释。",
-    '每项字段：{"platform":"xiaohongshu|douyin|wechat_mp","text":"一句可执行建议","confidence":"high|medium|low","sampleCount":整数,"basis":["维度:分桶键"]}。',
+    '每项字段：{"kind":"article|video","platform":"平台 id","text":"一句可执行建议","confidence":"high|medium|low","sampleCount":整数,"basis":["维度:分桶键"]}。',
+    "图文平台：xiaohongshu|douyin|wechat_mp；视频平台：douyin|wechat_channels|xiaohongshu|bilibili。",
     "sampleCount 必须来自统计里该平台或所引用桶的实际作品数；不足 10 条不要标 high，不足 5 条只能标 low。",
   ].join("\n");
 }
@@ -752,23 +1063,42 @@ function validateSuggestions(
   raw: unknown[],
   summary: FeedbackSummary,
 ): LlmSuggestion[] {
-  const sufficient = new Map(
+  const article = new Map(
     summary.platforms
+      .filter((platform) => platform.sufficient)
+      .map((platform) => [platform.platform, platform.works] as const),
+  );
+  const video = new Map(
+    summary.videos
       .filter((platform) => platform.sufficient)
       .map((platform) => [platform.platform, platform.works] as const),
   );
   const suggestions: LlmSuggestion[] = [];
   const seen = new Set<string>();
 
+  const inferKind = (platform: string, rawKind: unknown): FeedbackKind | null => {
+    if (rawKind === "article" || rawKind === "video") return rawKind;
+    if (article.has(platform as FeedbackPlatform)) return "article";
+    if (video.has(platform as FeedbackVideoPlatform)) return "video";
+    return null;
+  };
+
   for (const entry of raw) {
     if (suggestions.length >= FEEDBACK_MAX_INSIGHTS) break;
     if (!isRecord(entry)) continue;
     const platform = entry.platform;
-    if (typeof platform !== "string" || !sufficient.has(platform as FeedbackPlatform)) continue;
-    const platformWorks = sufficient.get(platform as FeedbackPlatform)!;
+    if (typeof platform !== "string") continue;
+    const kind = inferKind(platform, entry.kind);
+    if (!kind) continue;
+    const platformWorks =
+      kind === "article"
+        ? article.get(platform as FeedbackPlatform)
+        : video.get(platform as FeedbackVideoPlatform);
+    if (platformWorks === undefined) continue;
+
     const text = typeof entry.text === "string" ? entry.text.replace(/\s+/g, " ").trim() : "";
     if (text.length < 4 || text.length > 300) continue;
-    if (seen.has(text)) continue;
+    if (seen.has(`${kind}|${text}`)) continue;
 
     const rawCount = Number(entry.sampleCount);
     const sampleCount =
@@ -784,9 +1114,10 @@ function validateSuggestions(
           .slice(0, 10)
       : [];
 
-    seen.add(text);
+    seen.add(`${kind}|${text}`);
     suggestions.push({
-      platform: platform as FeedbackPlatform,
+      kind,
+      platform: platform as FeedbackPlatform | FeedbackVideoPlatform,
       text,
       confidence: clampConfidence(entry.confidence, sampleCount),
       sampleCount,
@@ -807,7 +1138,8 @@ async function generateSuggestions(
   suggestions: LlmSuggestion[];
 }> {
   const sufficientPlatforms = summary.platforms.filter((platform) => platform.sufficient);
-  if (sufficientPlatforms.length === 0) {
+  const sufficientVideos = summary.videos.filter((platform) => platform.sufficient);
+  if (sufficientPlatforms.length === 0 && sufficientVideos.length === 0) {
     return { status: "skipped", reason: "没有平台达到样本门槛，不下结论", suggestions: [] };
   }
 
@@ -866,6 +1198,8 @@ function writeRun(
     windowDays: number;
     sampleCount: number;
     sufficientPlatforms: number;
+    videoSampleCount: number;
+    videoSufficientPlatforms: number;
     summary: FeedbackSummary;
     reason: string | null;
     startedAt: string;
@@ -886,6 +1220,8 @@ function writeRun(
     windowDays: input.windowDays,
     sampleCount: input.sampleCount,
     sufficientPlatforms: input.sufficientPlatforms,
+    videoSampleCount: input.videoSampleCount,
+    videoSufficientPlatforms: input.videoSufficientPlatforms,
     summary: summaryText(input.summary),
     reason: input.reason,
     startedAt: input.startedAt,
@@ -905,6 +1241,8 @@ function writeRun(
           windowDays: values.windowDays,
           sampleCount: values.sampleCount,
           sufficientPlatforms: values.sufficientPlatforms,
+          videoSampleCount: values.videoSampleCount,
+          videoSufficientPlatforms: values.videoSufficientPlatforms,
           summary: values.summary,
           reason: values.reason,
           startedAt: values.startedAt,
@@ -924,6 +1262,7 @@ function writeRun(
           id: ulid(),
           runId,
           ownerSub: actor.sub,
+          kind: suggestion.kind,
           platform: suggestion.platform,
           rank: index + 1,
           text: suggestion.text,
@@ -946,6 +1285,7 @@ function writeRun(
         status: input.status,
         llmStatus: input.llmStatus,
         sampleCount: input.sampleCount,
+        videoSampleCount: input.videoSampleCount,
         insights: input.suggestions.length,
       },
       createdAt: nowIso,
@@ -981,15 +1321,29 @@ export async function runFeedbackAnalysis(
   const endDate = runDate;
   const startDate = shiftDateKey(endDate, -(windowDays - 1));
   const works = collectWorks(db, actor.sub, startDate, endDate);
-  const summary = buildSummary(db, actor.sub, works, windowDays, startDate, endDate);
+  const videoData = collectVideoFeedbackWorks(db, actor.sub, startDate, endDate);
+  const summary = buildSummary(
+    db,
+    actor.sub,
+    works,
+    videoData.works,
+    videoData.templates,
+    windowDays,
+    startDate,
+    endDate,
+  );
   const sufficientPlatforms = summary.platforms.filter((platform) => platform.sufficient).length;
+  const videoSufficientPlatforms = summary.videos.filter(
+    (platform) => platform.sufficient,
+  ).length;
+  const totalSufficientPlatforms = sufficientPlatforms + videoSufficientPlatforms;
 
   let llmStatus: FeedbackLlmStatus = "skipped";
   let reason: string | null = null;
   let suggestions: LlmSuggestion[] = [];
-  if (works.length === 0) {
+  if (works.length === 0 && videoData.works.length === 0) {
     reason = "窗口内没有带数据的已发布作品，样本不足，不下结论";
-  } else if (sufficientPlatforms === 0) {
+  } else if (totalSufficientPlatforms === 0) {
     reason = "没有平台同时满足每桶 ≥3 条作品且观测 ≥7 天，样本不足，不下结论";
   } else {
     const generated = await generateSuggestions(db, summary, options.deps);
@@ -1002,11 +1356,13 @@ export async function runFeedbackAnalysis(
   }
 
   const status: FeedbackRunStatus =
-    works.length === 0 || sufficientPlatforms === 0
+    works.length === 0 && videoData.works.length === 0
       ? "insufficient"
-      : llmStatus === "failed"
-        ? "partial"
-        : "ok";
+      : totalSufficientPlatforms === 0
+        ? "insufficient"
+        : llmStatus === "failed"
+          ? "partial"
+          : "ok";
 
   const finishedAt = new Date().toISOString();
   const runId = writeRun(
@@ -1020,6 +1376,8 @@ export async function runFeedbackAnalysis(
       windowDays,
       sampleCount: works.length,
       sufficientPlatforms,
+      videoSampleCount: videoData.works.length,
+      videoSufficientPlatforms,
       summary,
       reason,
       startedAt,

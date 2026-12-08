@@ -4,6 +4,7 @@ import {
   douyinTitleMatches,
   matchDouyinWorks,
   normalizeDouyinTitle,
+  parseDouyinCompletionRate,
   parseDouyinCount,
   parseDouyinDate,
   parseDouyinManageRows,
@@ -73,6 +74,20 @@ describe("抖音创作中心计数解析", () => {
     expect(parseDouyinCount("2026年")).toBeNull();
     expect(parseDouyinCount("")).toBeNull();
     expect(parseDouyinCount(null)).toBeNull();
+  });
+
+  it("完播率只读明确的「完播率 xx%」；划走率不算，超过 100% 丢弃", () => {
+    expect(parseDouyinCompletionRate("完播率 12.3%")).toBe(0.123);
+    expect(parseDouyinCompletionRate("完播\n45%")).toBe(0.45);
+    expect(parseDouyinCompletionRate("划走率 32%")).toBeNull();
+    expect(parseDouyinCompletionRate("文案展开率 0%")).toBeNull();
+    expect(parseDouyinCompletionRate("完播率 120%")).toBeNull();
+    expect(parseDouyinCompletionRate("完播率 —")).toBeNull();
+  });
+
+  it("列表没有完播率时保持 null，不拿划走率反推", () => {
+    const rows = parseDouyinManageRows([card("没有完播率")]);
+    expect(rows[0]?.completionRate).toBeNull();
   });
 
   it("发布日期归一成日期键，其他格式保留原文", () => {

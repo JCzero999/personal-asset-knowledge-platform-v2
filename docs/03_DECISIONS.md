@@ -4994,3 +4994,39 @@ ADR-084 只采集小红书公开页。主人 2026-12-08 拍板：抖音作品数
 ### 不做
 
 不做正式发布与定时发布；不做视频号扫码登录；不做小红书 / B站 草稿箱；不伪造剪映工程；不合成视频、不做 TTS；不改公众号图文流程、评分、收入与反馈逻辑；不删除任何数据或文件。
+
+## ADR-101｜自媒体视频 V2：数据回流与反哺（视频指标 + 视频分桶）
+
+- 状态：已采纳（2026-12-08）
+- 关联：条目 44、ADR-096（图文数据反馈）、ADR-100（视频第二期）、`docs/modules/video.md`、`docs/modules/media.md`、`src/modules/video/logic/metrics.ts`、`src/shared/contracts/video-feedback.ts`、`scripts/ops-loop.mts`
+
+### 背景
+
+视频 V1 已经能生成、质检、导出并把成片送进草稿箱，但没有「发出去之后」的数据。当前 `video_jobs` 只记工位内状态，成片是否真的发布、平台实际标题与公开链接、播放 / 点赞 / 评论 / 分享 / 收藏 / 完播率都无从得知；图文已有的数据反馈也只按图文分桶，不能回答「哪种视频结构、钩子、时长、发布时间更有效」。
+
+平台只读能力必须如实看待：本机桥接的 `metricsPlatforms` 只有 `xiaohongshu` 与 `douyin`，视频号未登录时只能跳过，B站没有指标通道；抖音创作中心列表真实可见的是播放 / 点赞 / 评论 / 分享 / 收藏，实测列表还有划走率与文案展开率，但没有完播率。完播率不能拿划走率反推。
+
+### 决策
+
+1. **发布登记回 `video_jobs`，不另建作品主数据。** 迁移 `0043_video_metrics.sql` 给 `video_jobs` 只增 `published_at`（ISO 时间）、`published_title`（平台实际标题）、`external_url`（公开链接，可空）。人工在平台发布后回到工位登记；只允许 `reviewed / exported`，发布时间不能晚于当前时间，链接只接受 http(s) 且 ≤500 字。登记不改状态机、不触发发布、不删除任何数据。
+2. **视频指标独立成表。** 新建 `video_metrics`：`job_id` 外键、`collected_at`（本地日期键，每天一条）、`views / likes / comments / shares / collects` 五个可空整数、`completion_rate`（0–1，可空）、`followers_delta`（平台级，可空）、`note`、`source`（`auto / manual`）。唯一键 `(job_id, collected_at)`，同日重采 upsert；`note` 只记录「哪些字段后台未显示」，不写估算值。采集尝试另建 `video_metric_collect_runs`，每次尝试一条，`ok / skipped / failed` 都留平台与原因。
+3. **采集复用图文框架，不新开守护进程。** `src/modules/video/logic/metrics.ts` 沿用图文指标的时间窗、同日 upsert、每轮最多 5 条、作品间 2.5 秒间隔、跳过 30 分钟冷却、每作品每天最多 3 次、跳过不耗额度。运营循环在图文采集之后调用 `runAutoVideoMetricCollectTick`，本地每天 05:20 后跑一次；整轮都跳过时释放当天 `last_run`，允许当天重试；桥接连不上或抛错记 `skipped / failed`，不拖垮其它 tick。
+4. **平台路径按真实能力分流。** 抖音使用已登记的实际标题，交给桥接 `POST /metrics/collect`，桥接只读创作中心内容管理列表；小红书只在有公开链接时按链接交给桥接；视频号与 B站本期没有只读指标通道，直接记 `skipped` 并写明「视频号未登录 / B站未接入」，不打开浏览器、不猜数据。桥接地址或 token 未配置时整轮 skipped，不写半条记录。
+5. **字段只存能读到的。** 抖音列表解析扩展 `completionRate`，只匹配字面「完播率 / 完播」加百分数，且必须 0–100%；划走率、文案展开率明确不算，超过 100% 丢弃，读不到存 NULL。其余字段读不到同样存 NULL，不写 0 冒充真实值；`note` 列出缺失字段。粉丝增长只有平台级数据时先留空，本版不伪造到单条视频。
+6. **页面显示最新值与采集原因。** `/admin/media` 视频工位列表新增「最新数据」列；详情新增「发布与数据」区：发布状态、最新一条指标与采集日期、最近一次采集的 `ok / skipped / failed` 原因，以及发布时间 / 实际标题 / 公开链接输入和「登记发布」按钮。数据不可用时显示原因，不显示假数字。
+7. **视频分桶与图文分开。** `feedback-service` 新增视频汇总：只读有 `published_at` 的 `video_jobs`，按 `job_id` 取窗口内最新一条 `video_metrics`；维度为结构模板、钩子类型、时长档（≤30 / 31–60 / 61–120 / 121+ 秒）、发布时段（0–5 / 6–11 / 12–17 / 18–23）。图文原有计数、分桶与建议语义完全不变；视频使用独立的样本数 `video_sample_count`、达标平台数 `video_sufficient_platforms` 与建议 `kind='video'`。
+8. **门槛与图文一致。** 单桶 ≥3 条作品且平台观测 ≥7 天才下结论；不足写「样本不足，不下结论」，不调用模型。视频指标均值对 NULL 透明：只按有值的作品求平均，全部缺失显示 `—`。达到门槛后模型最多给 5 条建议，服务端校验平台、kind 与样本数，并按样本数收紧置信度；模型不可用只出统计表。
+9. **反馈页并列两个视图。** `/admin/media`「数据反馈」在同一区域先显示图文统计，再显示视频统计（均播放 / 均点赞 / 均评论 / 均分享 / 均收藏 / 均完播率），样本数与达标平台分别显示；建议列表标「图文 / 视频」。不把视频数据混进图文桶，也不改图文指标口径。
+10. **迁移只增不删。** `feedback_analysis_runs` 只增两个视频计数列（默认 0）；`feedback_insights` 重建以增加 `kind`（默认 `article`）并扩展平台约束到 `wechat_channels / bilibili`，旧建议原样复制为 `article`。`video_jobs` 三个新列可空，旧行保持原值。
+
+### 后果
+
+- 2026-12-08 迁移 `0043` 已按既有 `openDatabase` 路径应用到真实库：应用前自动 `VACUUM INTO` 备份为 `data/app.db.bak-2026-12-08T15-38-06-022Z`；迁移后 `__drizzle_migrations=44`，`video_jobs` 三个新列存在，`video_metrics` / `video_metric_collect_runs` 存在，`foreign_key_check` 为空，`integrity_check=ok`。
+- 真实库现状（只读）：`video_jobs` 2 条，均为 `reviewed`，`published_at` 全为 NULL；`video_metrics` 0 条、`video_metric_collect_runs` 0 条、`kind=video` 的结构模板 0 条、反馈分析 0 次。因此本次没有可采集的真实视频，也没有写入任何视频指标；页面会显示「尚未登记发布 / 未采到数据」。
+- 真实后端可见性核查：`npm run media:check` 返回 `token=true`、`metricsReadOnly=true`、`metricsPlatforms=["xiaohongshu","douyin"]`；视频号未登录、B站未接入。抖音创作中心真实列表（图文作品）可见播放 / 点赞 / 评论 / 分享 / 收藏，另有划走率与文案展开率，未见完播率；视频作品没有真实发布样本，未把图文列表的可见性当成视频结论。完播率读不到时保持 NULL，不做任何反推。
+- 测试：新增 `tests/modules/video-metrics.test.ts`（9 条）、`tests/modules/video-feedback.test.ts`（3 条）、`tests/server/video-metrics-migration.test.ts`（3 条），并给 `tests/modules/douyin-metrics.test.ts` 补 2 条完播率用例；全量 139 文件 / 1533 条通过、5 条跳过，`lint` 0 error，`tsc --noEmit` 与 `npm run build` 通过，主题 / 对比度检查通过。迁移计数断言由 43 更新为 44。
+- 边界：不改图文指标与反馈口径；不动公众号流程；不发布、不点任何平台发布按钮；不删除数据；不硬破解平台接口；测试使用内存库 fixture，不污染真实指标。
+
+### 不做
+
+不做自动发布与定时发布；不做视频号扫码登录；不做 B站 / 视频号指标；不从划走率、播放量或其它字段推导完播率；不做粉丝增长到单条视频的归因；不改图文反馈、评分、收入与交付逻辑；不新建视频作品主数据或跨平台账号体系；不删除任何数据。

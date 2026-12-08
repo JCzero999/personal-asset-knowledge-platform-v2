@@ -28,6 +28,12 @@ import {
   type VideoSourceContent,
 } from "./generation";
 import {
+  latestVideoCollectRunsForJobs,
+  latestVideoMetricsForJobs,
+  type VideoMetricCollectRunView,
+  type VideoMetricView,
+} from "./metrics";
+import {
   emptyQaPayload,
   emptyQaReview,
   type VideoJobView,
@@ -160,7 +166,11 @@ function parseQa(raw: string, platform: VideoPlatformId): VideoQaPayload {
   }
 }
 
-function toView(row: typeof videoJobs.$inferSelect): VideoJobView {
+function toView(
+  row: typeof videoJobs.$inferSelect,
+  latestMetric: VideoMetricView | null = null,
+  lastCollect: VideoMetricCollectRunView | null = null,
+): VideoJobView {
   const platform = row.platform as VideoPlatformId;
   const script = parseScript(row.scriptJson);
   return {
@@ -181,6 +191,11 @@ function toView(row: typeof videoJobs.$inferSelect): VideoJobView {
     draftUrl: row.draftUrl ?? null,
     draftUploadedAt: row.draftUploadedAt ?? null,
     draftNote: row.draftNote ?? null,
+    publishedAt: row.publishedAt ?? null,
+    publishedTitle: row.publishedTitle ?? null,
+    externalUrl: row.externalUrl ?? null,
+    latestMetric,
+    lastCollect,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -191,14 +206,17 @@ export function listVideoJobs(
   ownerSub: string,
   limit = 50,
 ): VideoJobView[] {
-  return db
+  const rows = db
     .select()
     .from(videoJobs)
     .where(eq(videoJobs.ownerSub, ownerSub))
     .orderBy(desc(videoJobs.updatedAt), desc(videoJobs.id))
     .limit(Math.max(1, Math.min(limit, LIST_LIMIT)))
-    .all()
-    .map(toView);
+    .all();
+  const ids = rows.map((row) => row.id);
+  const metrics = latestVideoMetricsForJobs(db, ownerSub, ids);
+  const runs = latestVideoCollectRunsForJobs(db, ownerSub, ids);
+  return rows.map((row) => toView(row, metrics.get(row.id) ?? null, runs.get(row.id) ?? null));
 }
 
 export function getVideoJob(
@@ -212,7 +230,9 @@ export function getVideoJob(
     .where(and(eq(videoJobs.id, id), eq(videoJobs.ownerSub, ownerSub)))
     .get();
   if (!row) throw new NotFoundError("没有这条视频工位记录");
-  return toView(row);
+  const metric = latestVideoMetricsForJobs(db, ownerSub, [id]).get(id) ?? null;
+  const run = latestVideoCollectRunsForJobs(db, ownerSub, [id]).get(id) ?? null;
+  return toView(row, metric, run);
 }
 
 /**
@@ -448,6 +468,13 @@ export async function regenerateVideoJob(
   options: GenerateVideoOptions = {},
 ): Promise<VideoJobView> {
   const current = getVideoJob(db, actor.sub, id);
+  if (current.publishedAt) {
+    throw new DomainError(
+      "INVALID_TRANSITION",
+      "已经登记发布的视频不能原地重生成，请新建一条",
+      { from: current.status },
+    );
+  }
   if (current.status === "exported") {
     throw new DomainError("INVALID_TRANSITION", "已导出的视频不能原地重生成，请新建一条", {
       from: current.status,
@@ -678,6 +705,103 @@ export function setVideoFinalFile(
       targetType: "video_job",
       targetId: id,
       detail: { from: current.finalVideoPath, to: path },
+      createdAt: nowIso,
+    });
+  });
+
+  return getVideoJob(db, actor.sub, id);
+}
+
+export interface RegisterVideoPublishInput {
+  /** 平台实际发布时间（ISO）；页面用 datetime-local 转成 ISO 后提交。 */
+  publishedAt: string;
+  /** 平台上的实际标题；不填退回工位标题。抖音按它对回创作中心列表。 */
+  publishedTitle?: string;
+  /** 小红书等平台的公开链接；可选，抖音不需要。 */
+  externalUrl?: string;
+}
+
+/**
+ * 登记视频已经在平台发布（ADR-101）。
+ *
+ * 只记录人工确认过的发布时间、实际标题与公开链接，不改状态机、不自动发布。
+ * 只有已审 / 已导出的视频能登记；登记后才会进入指标采集候选。
+ */
+export function registerVideoPublish(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  body: unknown,
+  now: Date = new Date(),
+): VideoJobView {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const current = getVideoJob(db, actor.sub, id);
+  if (current.status !== "reviewed" && current.status !== "exported") {
+    throw new DomainError(
+      "INVALID_TRANSITION",
+      "只有已审或已导出的视频才能登记发布",
+      { from: current.status },
+    );
+  }
+
+  if (typeof body.publishedAt !== "string" || !body.publishedAt.trim()) {
+    throw new ValidationError("发布时间不能为空", { field: "publishedAt" });
+  }
+  const publishedDate = new Date(body.publishedAt.trim());
+  if (Number.isNaN(publishedDate.getTime())) {
+    throw new ValidationError("发布时间不是有效时间", { field: "publishedAt" });
+  }
+  if (publishedDate.getTime() > now.getTime() + 5 * 60 * 1000) {
+    throw new ValidationError("发布时间不能晚于现在", { field: "publishedAt" });
+  }
+
+  const rawTitle =
+    typeof body.publishedTitle === "string"
+      ? body.publishedTitle.replace(/\s+/g, " ").trim()
+      : current.publishedTitle ?? "";
+  const publishedTitle = (rawTitle || current.title).slice(0, MAX_TITLE_CHARS);
+  if (!publishedTitle) {
+    throw new ValidationError("平台实际标题不能为空", { field: "publishedTitle" });
+  }
+
+  const rawUrl =
+    typeof body.externalUrl === "string"
+      ? body.externalUrl.trim()
+      : current.externalUrl ?? "";
+  if (rawUrl.length > 500) {
+    throw new ValidationError("公开链接太长", { field: "externalUrl" });
+  }
+  if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
+    throw new ValidationError("公开链接要以 http:// 或 https:// 开头", {
+      field: "externalUrl",
+    });
+  }
+
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(videoJobs)
+      .set({
+        publishedAt: publishedDate.toISOString(),
+        publishedTitle,
+        externalUrl: rawUrl || null,
+        updatedAt: nowIso,
+      })
+      .where(eq(videoJobs.id, id))
+      .run();
+
+    writeAudit(database, {
+      actor,
+      action: "video.job.publish_registered",
+      targetType: "video_job",
+      targetId: id,
+      detail: {
+        platform: current.platform,
+        publishedAt: publishedDate.toISOString(),
+        publishedTitle,
+        externalUrl: rawUrl || null,
+      },
       createdAt: nowIso,
     });
   });

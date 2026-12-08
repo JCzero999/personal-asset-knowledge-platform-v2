@@ -1641,6 +1641,9 @@ export const feedbackAnalysisRuns = sqliteTable(
     windowDays: integer("window_days").notNull().default(90),
     sampleCount: integer("sample_count").notNull().default(0),
     sufficientPlatforms: integer("sufficient_platforms").notNull().default(0),
+    /** 视频样本数与达标视频平台数；与图文的两个列分开，不混算（ADR-101）。 */
+    videoSampleCount: integer("video_sample_count").notNull().default(0),
+    videoSufficientPlatforms: integer("video_sufficient_platforms").notNull().default(0),
     /** JSON：各平台分桶统计与门槛结论。 */
     summary: text("summary").notNull().default("{}"),
     reason: text("reason"),
@@ -1692,6 +1695,8 @@ export const feedbackInsights = sqliteTable(
       .notNull()
       .references(() => feedbackAnalysisRuns.id),
     ownerSub: text("owner_sub").notNull(),
+    /** article = 图文；video = 视频。两套口径并列，不混算（ADR-101）。 */
+    kind: text("kind").notNull().default("article"),
     platform: text("platform").notNull(),
     rank: integer("rank").notNull(),
     text: text("text").notNull(),
@@ -1703,8 +1708,12 @@ export const feedbackInsights = sqliteTable(
   },
   (table) => [
     check(
+      "feedback_insights_kind_check",
+      sql`kind in ('article', 'video')`,
+    ),
+    check(
       "feedback_insights_platform_check",
-      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp')`,
+      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp', 'wechat_channels', 'bilibili')`,
     ),
     check("feedback_insights_rank_check", sql`rank between 1 and 5`),
     check(
@@ -2203,6 +2212,12 @@ export const videoJobs = sqliteTable(
     draftUrl: text("draft_url"),
     draftUploadedAt: text("draft_uploaded_at"),
     draftNote: text("draft_note"),
+    /** 人工在平台发布后登记的时间；为空表示还没发布，不参与指标采集（ADR-101）。 */
+    publishedAt: text("published_at"),
+    /** 平台上的实际标题；抖音按它对回创作中心列表，为空时退回 title。 */
+    publishedTitle: text("published_title"),
+    /** 小红书等平台的公开链接；抖音不要求。 */
+    externalUrl: text("external_url"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -2259,3 +2274,129 @@ export const videoJobs = sqliteTable(
 
 export type VideoJobRow = typeof videoJobs.$inferSelect;
 export type NewVideoJobRow = typeof videoJobs.$inferInsert;
+
+/**
+ * 视频作品的每日累计快照（ADR-101）。
+ *
+ * 与 media_metrics 并列但不混表：五个计数与完播率都允许 NULL，读不到就是
+ * 读不到，不写 0、不估算。同一视频同一天只有一行，再次采集走 upsert。
+ * 完播率存 0–1 的小数；后台不给就保持 NULL。
+ */
+export const videoMetrics = sqliteTable(
+  "video_metrics",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => videoJobs.id),
+    /** 本地日期 `YYYY-MM-DD`。 */
+    collectedAt: text("collected_at").notNull(),
+    views: integer("views"),
+    likes: integer("likes"),
+    comments: integer("comments"),
+    shares: integer("shares"),
+    collects: integer("collects"),
+    /** 完播率 0–1；后台列表不显示时为 NULL。 */
+    completionRate: real("completion_rate"),
+    /** 平台级涨粉，可选；当前没有可读来源时为 NULL。 */
+    followersDelta: integer("followers_delta"),
+    note: text("note"),
+    /** manual = 人工登记；auto = 本机桥接只读采集。 */
+    source: text("source").notNull().default("auto"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check("video_metrics_date_check", sql`length(collected_at) = 10`),
+    check(
+      "video_metrics_values_check",
+      sql`(views IS NULL OR views >= 0)
+        AND (likes IS NULL OR likes >= 0)
+        AND (comments IS NULL OR comments >= 0)
+        AND (shares IS NULL OR shares >= 0)
+        AND (collects IS NULL OR collects >= 0)`,
+    ),
+    check(
+      "video_metrics_completion_check",
+      sql`completion_rate IS NULL OR (completion_rate >= 0 AND completion_rate <= 1)`,
+    ),
+    check("video_metrics_note_check", sql`note IS NULL OR length(note) <= 200`),
+    check("video_metrics_source_check", sql`source in ('manual', 'auto')`),
+    uniqueIndex("video_metrics_job_date_uq").on(table.jobId, table.collectedAt),
+    index("video_metrics_owner_collected_idx").on(table.ownerSub, table.collectedAt),
+    index("video_metrics_owner_job_idx").on(
+      table.ownerSub,
+      table.jobId,
+      table.collectedAt,
+    ),
+  ],
+);
+
+export type VideoMetricRow = typeof videoMetrics.$inferSelect;
+export type NewVideoMetricRow = typeof videoMetrics.$inferInsert;
+
+/**
+ * 视频指标自动采集的尝试记录（ADR-101）。
+ *
+ * 成功 / 跳过 / 失败都写一行；跳过不当作「今天已尝试」，30 分钟后可重试，
+ * 每个视频每天最多 3 次。只存计数与原因，不存 Cookie 或页面内容。
+ */
+export const videoMetricCollectRuns = sqliteTable(
+  "video_metric_collect_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => videoJobs.id),
+    platform: text("platform").notNull(),
+    status: text("status").notNull(),
+    views: integer("views"),
+    likes: integer("likes"),
+    comments: integer("comments"),
+    shares: integer("shares"),
+    collects: integer("collects"),
+    completionRate: real("completion_rate"),
+    reason: text("reason"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check(
+      "video_metric_collect_runs_platform_check",
+      sql`platform in ('douyin', 'wechat_channels', 'xiaohongshu', 'bilibili')`,
+    ),
+    check(
+      "video_metric_collect_runs_status_check",
+      sql`status in ('ok', 'skipped', 'failed')`,
+    ),
+    check(
+      "video_metric_collect_runs_values_check",
+      sql`(views IS NULL OR views >= 0)
+        AND (likes IS NULL OR likes >= 0)
+        AND (comments IS NULL OR comments >= 0)
+        AND (shares IS NULL OR shares >= 0)
+        AND (collects IS NULL OR collects >= 0)`,
+    ),
+    check(
+      "video_metric_collect_runs_completion_check",
+      sql`completion_rate IS NULL OR (completion_rate >= 0 AND completion_rate <= 1)`,
+    ),
+    check(
+      "video_metric_collect_runs_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    index("video_metric_collect_runs_owner_started_idx").on(
+      table.ownerSub,
+      table.startedAt,
+    ),
+    index("video_metric_collect_runs_owner_job_idx").on(
+      table.ownerSub,
+      table.jobId,
+      table.startedAt,
+    ),
+  ],
+);
+
+export type VideoMetricCollectRunRow = typeof videoMetricCollectRuns.$inferSelect;
+export type NewVideoMetricCollectRunRow = typeof videoMetricCollectRuns.$inferInsert;

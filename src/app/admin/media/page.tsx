@@ -26,12 +26,14 @@ import {
   type MediaCopyStatus,
   type MediaEpisodeStatus,
 } from "@/lib/media";
+import { VIDEO_PLATFORM_LABEL } from "@/lib/video";
 import {
   defaultAlertHistoryFile,
   defaultOpsStatusFile,
   FEEDBACK_CONFIDENCE_LABEL,
   FEEDBACK_DIMENSION_LABEL,
   FEEDBACK_PLATFORM_LABEL,
+  FEEDBACK_VIDEO_DIMENSION_LABEL,
   formatLocalStamp,
   latestCommentSync,
   latestFeedbackRun,
@@ -562,7 +564,8 @@ export default async function MediaPage() {
           <h2>视频工位</h2>
           <p>
             从生成知识包或已通过需求出短视频脚本、逐行字幕与分镜；自动质检后人工审，
-            可导出素材包、登记剪映成片并传到抖音 / 视频号草稿箱。草稿箱只填不发布。
+            可导出素材包、登记剪映成片并传到抖音 / 视频号草稿箱。人工发布后在这里登记，
+            页面会显示最新播放 / 点赞 / 评论 / 分享 / 收藏；草稿箱只填不发布。
           </p>
         </div>
         <VideoWorkstation
@@ -704,9 +707,11 @@ export default async function MediaPage() {
         <div className="admin-zone-head">
           <h2>数据反馈</h2>
           <p>
-            把近 90 天的作品数据和文案放在一起看：按平台分别统计结构模板、标题长度、正文长度、
-            话题数、配图数与发布时段。每个桶至少 3 条作品、平台观测期至少 7 天才给结论；
-            不够就写「样本不足，不下结论」。建议只给人看，不自动改模板、不改评分、不改发布流程。
+            把近 90 天的作品数据和文案放在一起看：图文按平台分别统计结构模板、标题长度、
+            正文长度、话题数、配图数与发布时段；视频单独统计结构模板、钩子类型、时长档与
+            发布时段。两套口径并列，不混算。每个桶至少 3 条作品、平台观测期至少 7 天才给
+            结论；不够就写「样本不足，不下结论」。建议只给人看，不自动改模板、不改评分、
+            不改发布流程。
           </p>
         </div>
 
@@ -746,8 +751,10 @@ export default async function MediaPage() {
                     {formatLocalStamp(feedbackRun.finishedAt) ?? feedbackRun.finishedAt} ·{" "}
                     {FEEDBACK_RUN_STATUS_LABEL[feedbackRun.status] ?? feedbackRun.status} ·
                     窗口 {feedbackRun.windowDays} 天（{feedbackRun.summary.startDate} 至{" "}
-                    {feedbackRun.summary.endDate}）· 样本 {feedbackRun.sampleCount} 条 ·{" "}
-                    达到门槛的平台 {feedbackRun.sufficientPlatforms} 个
+                    {feedbackRun.summary.endDate}）· 图文样本 {feedbackRun.sampleCount} 条 ·
+                    视频样本 {feedbackRun.videoSampleCount} 条 · 达到门槛的图文平台{" "}
+                    {feedbackRun.sufficientPlatforms} 个、视频平台{" "}
+                    {feedbackRun.videoSufficientPlatforms} 个
                   </p>
                 </div>
                 <span className="meta-chip">
@@ -770,15 +777,24 @@ export default async function MediaPage() {
                   <div>
                     <h2>建议（{feedbackInsights.length} 条）</h2>
                     <p>
-                      来自模型对达到门槛的分桶对比。置信度与依据样本数一并标出；这些只是建议，
-                      不会自动修改任何模板或设置。
+                      来自模型对达到门槛的分桶对比。图文与视频分开标注；置信度与依据样本数
+                      一并标出。这些只是建议，不会自动修改任何模板或设置。
                     </p>
                   </div>
                 </div>
                 <ul className="form-hint">
                   {feedbackInsights.map((insight) => (
                     <li key={insight.id}>
-                      <strong>{FEEDBACK_PLATFORM_LABEL[insight.platform]}</strong>{" "}
+                      <strong>
+                        {insight.kind === "video" ? "视频" : "图文"} ·{" "}
+                        {insight.kind === "video"
+                          ? VIDEO_PLATFORM_LABEL[
+                              insight.platform as keyof typeof VIDEO_PLATFORM_LABEL
+                            ] ?? insight.platform
+                          : FEEDBACK_PLATFORM_LABEL[
+                              insight.platform as keyof typeof FEEDBACK_PLATFORM_LABEL
+                            ] ?? insight.platform}
+                      </strong>{" "}
                       {insight.text}
                       <span className="health-sep"> · </span>
                       置信度 {FEEDBACK_CONFIDENCE_LABEL[insight.confidence]}
@@ -791,12 +807,14 @@ export default async function MediaPage() {
               </section>
             ) : (
               <p className="form-hint">
-                {feedbackRun.summary.platforms.every((platform) => !platform.sufficient)
+                {feedbackRun.summary.platforms.every((platform) => !platform.sufficient) &&
+                feedbackRun.summary.videos.every((platform) => !platform.sufficient)
                   ? "本期没有平台达到样本门槛，按约定不下结论，也没有建议。"
                   : "本期没有可展示的建议；统计表仍保留在下面。"}
               </p>
             )}
 
+            <h3>图文</h3>
             {feedbackRun.summary.platforms.map((platform) => (
               <section
                 className="panel admin-table-panel"
@@ -851,6 +869,79 @@ export default async function MediaPage() {
                             <td>{bucket.commentsAvg}</td>
                             <td>{bucket.sharesAvg}</td>
                             <td>{bucket.viewsAvg === null ? "—" : bucket.viewsAvg}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ))}
+
+            <h3>视频</h3>
+            {feedbackRun.summary.videos.length === 0 ? (
+              <p className="form-hint">这次分析还没有视频样本；视频工位登记发布并采到数据后会出现在这里。</p>
+            ) : null}
+            {feedbackRun.summary.videos.map((platform) => (
+              <section
+                className="panel admin-table-panel"
+                key={`video-${platform.platform}`}
+                aria-label={`${platform.label}视频数据反馈统计`}
+              >
+                <div className="panel-heading">
+                  <div>
+                    <h2>视频 · {platform.label}</h2>
+                    <p>
+                      带数据的已发布视频 {platform.works} 条 · 观测期{" "}
+                      {platform.observationDays} 天 ·{" "}
+                      {platform.sufficient ? (
+                        <span>样本达到门槛，可以看分桶对比。</span>
+                      ) : (
+                        <span className="health-warn">样本不足，不下结论。</span>
+                      )}
+                      {platform.reason ? ` ${platform.reason}` : ""}
+                    </p>
+                  </div>
+                </div>
+                {platform.buckets.length === 0 ? (
+                  <p className="form-hint">这个视频平台在窗口内还没有带数据的已发布作品。</p>
+                ) : (
+                  <div className="admin-table-scroll">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">维度</th>
+                          <th scope="col">分桶</th>
+                          <th scope="col">作品</th>
+                          <th scope="col">均播放</th>
+                          <th scope="col">均赞</th>
+                          <th scope="col">均评</th>
+                          <th scope="col">均享</th>
+                          <th scope="col">均藏</th>
+                          <th scope="col">均完播</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {platform.buckets.map((bucket) => (
+                          <tr key={`${bucket.dimension}-${bucket.key}`}>
+                            <td>{FEEDBACK_VIDEO_DIMENSION_LABEL[bucket.dimension]}</td>
+                            <td>
+                              {bucket.label}
+                              {bucket.sufficient ? null : (
+                                <span className="health-warn"> 样本不足</span>
+                              )}
+                            </td>
+                            <td>{bucket.works}</td>
+                            <td>{bucket.viewsAvg === null ? "—" : bucket.viewsAvg}</td>
+                            <td>{bucket.likesAvg === null ? "—" : bucket.likesAvg}</td>
+                            <td>{bucket.commentsAvg === null ? "—" : bucket.commentsAvg}</td>
+                            <td>{bucket.sharesAvg === null ? "—" : bucket.sharesAvg}</td>
+                            <td>{bucket.collectsAvg === null ? "—" : bucket.collectsAvg}</td>
+                            <td>
+                              {bucket.completionRateAvg === null
+                                ? "—"
+                                : `${Math.round(bucket.completionRateAvg * 1000) / 10}%`}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

@@ -33,6 +33,8 @@ export interface DouyinManageRow {
   comments: number | null;
   shares: number | null;
   collects: number | null;
+  /** 完播率 0–1；列表通常只显示「划走率」，读不到为 null，不估算。 */
+  completionRate: number | null;
 }
 
 export interface DouyinMetricWork {
@@ -50,6 +52,8 @@ export interface DouyinMetricMatch {
   comments: number | null;
   shares: number | null;
   collects: number | null;
+  /** 完播率 0–1；列表没有时为 null。 */
+  completionRate: number | null;
   publishedAt: string | null;
   reason: string | null;
 }
@@ -105,6 +109,24 @@ function extractMetric(text: string, labels: string[]): number | null {
   return parseDouyinCount(match[1] ?? null);
 }
 
+/**
+ * 只读「完播率 xx%」并转成 0–1。列表里的「划走率」「文案展开率」不是完播率，
+ * 不能被当成同一个数；读不到返回 null，不用 100% - 划走率去估算。
+ */
+export function parseDouyinCompletionRate(raw: unknown): number | null {
+  if (typeof raw !== "string") return null;
+  const match = raw.match(/(?:完播率|完播)\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*%/);
+  if (!match) return null;
+  const percent = Number(match[1]);
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  return Math.round((percent / 100) * 10_000) / 10_000;
+}
+
+/** 从整张卡片文本里找完播率标签。 */
+function extractCompletionRate(text: string): number | null {
+  return parseDouyinCompletionRate(text);
+}
+
 /** 把桥接读到的原始卡片变成结构化行；标题或全文为空的卡片丢弃。 */
 export function parseDouyinManageRows(
   rawRows: DouyinManageRawRow[],
@@ -122,6 +144,7 @@ export function parseDouyinManageRows(
       comments: extractMetric(text, ["评论"]),
       shares: extractMetric(text, ["分享"]),
       collects: extractMetric(text, ["收藏"]),
+      completionRate: extractCompletionRate(text),
     });
   }
   return rows;
@@ -151,7 +174,8 @@ function hasAnyMetric(row: DouyinManageRow): boolean {
     row.likes !== null ||
     row.comments !== null ||
     row.shares !== null ||
-    row.collects !== null
+    row.collects !== null ||
+    row.completionRate !== null
   );
 }
 
@@ -189,6 +213,7 @@ export function matchDouyinWorks(
       comments: null,
       shares: null,
       collects: null,
+      completionRate: null,
       publishedAt: null,
     };
 
@@ -234,6 +259,7 @@ export function matchDouyinWorks(
       comments: row.comments,
       shares: row.shares,
       collects: row.collects,
+      completionRate: row.completionRate,
       publishedAt: row.publishedAt,
       reason: null,
     };

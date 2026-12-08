@@ -1,6 +1,6 @@
 # video · 自媒体视频工位 v1
 
-从生成知识包或已通过需求生成短视频脚本、逐行字幕与分镜，自动质检，人工审后导出文本素材包 / 剪映导入包，并把成片送进抖音或视频号草稿箱。见 ADR-099、ADR-100。
+从生成知识包或已通过需求生成短视频脚本、逐行字幕与分镜，自动质检，人工审后导出文本素材包 / 剪映导入包，把成片送进抖音或视频号草稿箱；人工在平台发布后回填发布信息，系统只读采集视频指标并参与分桶反馈。见 ADR-099、ADR-100、ADR-101。
 
 平台：`douyin` / `wechat_channels` / `xiaohongshu` / `bilibili`。
 
@@ -16,15 +16,17 @@
 
 | 表 / 字段 | 内容 |
 |----|------|
-| `video_jobs` | 来源 `pack / demand`、来源 id、平台、`structure_template_ids`、标题、状态 `draft / qa_passed / qa_failed / reviewed / exported`、`script_json`、`storyboard_json`、`qa_json`、`export_path`、`final_video_path`、`draft_status`、`draft_url`、`draft_uploaded_at`、`draft_note`、创建 / 更新时间 |
+| `video_jobs` | 来源 `pack / demand`、来源 id、平台、`structure_template_ids`、标题、状态 `draft / qa_passed / qa_failed / reviewed / exported`、`script_json`、`storyboard_json`、`qa_json`、`export_path`、`final_video_path`、`draft_status`、`draft_url`、`draft_uploaded_at`、`draft_note`、`published_at`、`published_title`、`external_url`、创建 / 更新时间 |
 | `video_jobs.draft_status` | `none / uploading / uploaded / manual / failed / skipped` |
+| `video_metrics` | 每个视频每天一条累计快照：`views / likes / comments / shares / collects`（可空）、`completion_rate`（0–1，可空）、`followers_delta`、`note`、`source`；唯一键 `(job_id, collected_at)` |
+| `video_metric_collect_runs` | 每次采集尝试一条：平台、`ok / skipped / failed`、可空指标、`reason`、开始 / 结束时间 |
 | `structure_templates.kind` | `article / video`，旧行默认 `article` |
 | `structure_templates.video_*` | 视频模板的时长、钩子类型、分镜数、字幕风格、CTA |
 | `structure_samples.kind` | `article / video` |
 | `structure_samples.video_*` | 视频样本字段；`url` 可空 |
 | `structure_samples.structure` | 视频样本存结构拆解 JSON |
 
-迁移：`0041_video_studio.sql` 建表与结构模板扩展；`0042_video_qa_drafts.sql` 重建成片与草稿箱字段、扩展状态约束，只增不删。
+迁移：`0041_video_studio.sql` 建表与结构模板扩展；`0042_video_qa_drafts.sql` 重建成片与草稿箱字段、扩展状态约束；`0043_video_metrics.sql` 增加发布登记列、视频指标表与反馈视频分桶字段，只增不删。
 
 ## 生成
 
@@ -80,6 +82,15 @@
 6. 抖音创作页若提示「你还有上次未发布的视频」，桥接点「继续编辑」；若已有视频 / 标题 / 简介，则不覆盖，返回 `manual`。不删除任何平台草稿。
 7. 视频号未登录时返回 `skipped` 并写明「不自动扫码」；本期不做视频号扫码登录。公众号流程完全不动。
 
+## 发布登记与视频指标
+
+1. 人工在平台发布后，回到视频工位详情填发布时间、平台实际标题与公开链接，点「登记发布」。只接受 `reviewed / exported`；时间不能晚于当前，链接只接受 http(s) 且 ≤500 字。登记只写 `video_jobs.published_at / published_title / external_url`，不改状态、不发布、不删除。
+2. 自动采集复用图文指标框架：每天 05:20 后一轮、每轮最多 5 条、作品间 2.5 秒、跳过 30 分钟冷却、每作品每天最多 3 次、跳过不耗额度；同一天同一视频只保留一条快照（upsert）。运营循环在图文采集后调用，不新开守护进程。
+3. 抖音按 `published_title`（缺省用标题）在创作中心内容管理列表匹配；小红书只在有 `external_url` 时按链接读取；视频号与 B站本期没有只读指标通道，直接记 `skipped` 并写原因；桥接未配置或连不上时整轮跳过，不写假数据。
+4. 字段：播放、点赞、评论、分享、收藏，均可空；完播率只读后台字面显示的「完播率 / 完播 + 百分数」，换算为 0–1，读不到存 NULL，**不拿划走率或播放量反推**；粉丝增长本版不归因到单条视频。
+5. 页面列表显示每条视频的最新数据与采集日期，详情显示最近一次采集的 `ok / skipped / failed` 原因；没有数据时显示原因，不显示 0 或估算值。
+6. 视频分桶反馈在 `feedback-service` 内与图文分开：维度为结构模板、钩子类型、时长档、发布时段；单桶 ≥3 条且平台观测 ≥7 天才下结论，不足写「样本不足」。反馈页先图文、后视频，样本数与建议都分开。
+
 ## 失败与降级
 
 - 模型未配置：创建仍落一行，`qa.status=failed`，原因提示去「设置 → 大模型」绑定；可稍后重生成。
@@ -89,10 +100,12 @@
 - 导出目录写不进：500，状态不推进，已有文件不删除。
 - 桥接没起 / 没配 token：草稿箱记 `skipped`，页面提示启动 `npm run media:bridge`，不影响已生成的脚本文稿。
 - 视频号未登录：记 `skipped`，不尝试扫码、不伪造成功。
+- 视频指标读不到 / 登录态失效 / 同名作品有多条：采集记录记 `skipped` 并写原因，不写半条指标；字段后台未显示时存 NULL，页面显示缺失原因。
 
 ## 边界
 
 - 不点发布 / 发表；视频号与公众号永远由人点发布。公众号流程不动。
 - 不伪造剪映工程，不修改已有剪映草稿；只出文本导入包。
+- 不推导完播率、不写假指标；不做视频号 / B站指标；不做粉丝增长到单条视频的归因；不改图文指标与反馈口径。
 - 不合成视频、不做 TTS、不推送平台、不做多账号、不绕风控、不存密钥 / 密码 / Cookie。
 - 不接未审核题目；不自动写知识库；不删除任何数据、文件或平台草稿。

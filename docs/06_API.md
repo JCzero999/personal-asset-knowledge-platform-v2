@@ -3363,9 +3363,9 @@ curl -s -X PUT $BASE/api/settings/import \
 
 `GET /api/admin/media/settings` 会一并返回这三个字段。建议列表没有单独接口，随页面读取 `feedback_analysis_runs` / `feedback_insights` 展示。
 
-## 17. 视频工位（ADR-099 / ADR-100）
+## 17. 视频工位（ADR-099 / ADR-100 / ADR-101）
 
-从知识包或已通过需求生成脚本 / 字幕 / 分镜，生成后自动跑本地质检；人工审后导出文本素材包 / 剪映导入包，并可把成片送进抖音 / 视频号草稿箱。草稿箱只填不发布，视频号 / 公众号永远由人点发表。读用 `system:read`，写用 `settings:write`。
+从知识包或已通过需求生成脚本 / 字幕 / 分镜，生成后自动跑本地质检；人工审后导出文本素材包 / 剪映导入包，并可把成片送进抖音 / 视频号草稿箱。草稿箱只填不发布，视频号 / 公众号永远由人点发表。人工在平台发布后可登记发布时间 / 实际标题 / 公开链接，系统只读采集视频指标。读用 `system:read`，写用 `settings:write`。
 
 ### 17.1 `GET /api/admin/media/video-jobs`
 
@@ -3436,6 +3436,39 @@ curl -s -X PUT $BASE/api/settings/import \
       "draftUrl": null,
       "draftUploadedAt": "2026-12-08T00:00:00.000Z | null",
       "draftNote": "... | null",
+      "publishedAt": "2026-12-08T12:00:00.000Z | null",
+      "publishedTitle": "平台实际标题 | null",
+      "externalUrl": "https://... | null",
+      "latestMetric": {
+        "id": "01J...",
+        "jobId": "01J...",
+        "collectedAt": "2026-12-08",
+        "views": 7,
+        "likes": 0,
+        "comments": 0,
+        "shares": 0,
+        "collects": 0,
+        "completionRate": null,
+        "followersDelta": null,
+        "note": "后台未显示：完播率",
+        "source": "auto | manual",
+        "createdAt": "2026-12-08T00:00:00.000Z"
+      },
+      "lastCollect": {
+        "id": "01J...",
+        "jobId": "01J...",
+        "platform": "douyin",
+        "status": "ok | skipped | failed",
+        "views": 7,
+        "likes": 0,
+        "comments": 0,
+        "shares": 0,
+        "collects": 0,
+        "completionRate": null,
+        "reason": "... | null",
+        "startedAt": "2026-12-08T00:00:00.000Z",
+        "finishedAt": "2026-12-08T00:00:02.000Z"
+      },
       "createdAt": "...",
       "updatedAt": "..."
     }
@@ -3447,7 +3480,7 @@ curl -s -X PUT $BASE/api/settings/import \
 }
 ```
 
-`script` / `storyboard` 在生成失败时为 `null`；`qa.status=failed` 且 `qa.reason` 写明原因。
+`script` / `storyboard` 在生成失败时为 `null`；`qa.status=failed` 且 `qa.reason` 写明原因。`latestMetric` 为最新一条视频指标，尚未采集时为 `null`；`lastCollect` 为最近一次采集尝试，用于显示 `skipped / failed` 原因。
 
 ### 17.2 `POST /api/admin/media/video-jobs`
 
@@ -3468,9 +3501,12 @@ curl -s -X PUT $BASE/api/settings/import \
 
 ### 17.3 `PATCH /api/admin/media/video-jobs/{id}`
 
-**请求体**：`{ "status": "reviewed", "overrideReason": "可选" }`，只接受 `status=reviewed`。`qa.review.status=failed` 时 `overrideReason` 必填（≤500 字），理由与时间写进 `qa_json.review.override`；`qa_passed` 可省略。
+两种写入，二选一：
 
-**成功**：`200`，返回更新后的 `VideoJobView`。没有可用脚本、质检未运行、已导出或状态不允许时 → `409 INVALID_TRANSITION`；质检失败未填理由 → `400 VALIDATION_FAILED`。
+- **标记已审**：`{ "status": "reviewed", "overrideReason": "可选" }`，只接受 `status=reviewed`。`qa.review.status=failed` 时 `overrideReason` 必填（≤500 字），理由与时间写进 `qa_json.review.override`；`qa_passed` 可省略。
+- **登记发布**：`{ "publishedAt": "2026-12-08T12:00:00.000Z", "publishedTitle": "可选", "externalUrl": "可选" }`。只允许 `reviewed / exported`；`publishedAt` 必填且不能晚于当前时间；`publishedTitle` 缺省用当前标题；`externalUrl` 只接受 http(s) 且 ≤500 字。只记录发布信息，不改状态、不发布。
+
+**成功**：`200`，返回更新后的 `VideoJobView`。没有可用脚本、质检未运行、已导出或状态不允许时 → `409 INVALID_TRANSITION`；质检失败未填理由、发布时间 / 链接不合法 → `400 VALIDATION_FAILED`。
 
 ### 17.4 `POST /api/admin/media/video-jobs/{id}/regenerate`
 

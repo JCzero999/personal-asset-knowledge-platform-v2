@@ -35,6 +35,7 @@ import {
 import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
 import { runModelCostSyncTick } from "../src/modules/model-cost";
+import { runAutoVideoMetricCollectTick } from "../src/modules/video";
 
 try {
   process.loadEnvFile(".env.local");
@@ -364,6 +365,41 @@ async function tickOnce(): Promise<void> {
       };
     }
 
+    // 视频指标自动采集（ADR-101）：沿用同一个 05:20 窗口，独立 last_run；
+    // 只读已登记发布的视频，视频号 / B站 本期如实 skipped。
+    let videoMetricsCollect: unknown = null;
+    try {
+      const result = await runAutoVideoMetricCollectTick(handle.db, ownerActor);
+      if (result) {
+        videoMetricsCollect = {
+          status: result.status,
+          attempted: result.attempted,
+          collected: result.collected,
+          skipped: result.skipped,
+          failed: result.failed,
+          reason: result.reason,
+          works: result.works.slice(0, 10),
+        };
+        if (result.collected > 0) {
+          console.log(stamp(), "视频数据自动采集：", result.collected, "条");
+        } else if (result.status === "skipped" && result.reason) {
+          console.log(stamp(), "视频数据自动采集跳过：", result.reason);
+        }
+      }
+    } catch (error) {
+      // 视频采集失败不能拖垮图文采集、发布与其它运营动作。
+      console.log(stamp(), "视频数据自动采集失败：", error);
+      videoMetricsCollect = {
+        status: "failed",
+        attempted: 0,
+        collected: 0,
+        skipped: 0,
+        failed: 0,
+        reason: String(error).slice(0, 200),
+        works: [],
+      };
+    }
+
     // 模型费用自动归集（ADR-093）：默认每天 06:00 后跑一轮，余额走官方接口，
     // 逐日用量走本机桥接只读页面；失败 / 跳过也写运行记录。
     let modelCost: unknown = null;
@@ -513,6 +549,7 @@ async function tickOnce(): Promise<void> {
       assembly,
       comments,
       metricsCollect,
+      videoMetricsCollect,
       modelCost,
       feedback,
       pendingPublish,

@@ -6,6 +6,8 @@ import type {
   VideoSourceKind,
 } from "@/lib/video";
 
+import type { VideoMetricCollectRunView, VideoMetricView } from "./metrics";
+
 /**
  * 视频工位的数据形状（ADR-099）。
  *
@@ -130,6 +132,14 @@ export interface VideoJobView {
   draftUrl: string | null;
   draftUploadedAt: string | null;
   draftNote: string | null;
+  /** 人工登记的平台发布信息；未发布时三者为空（ADR-101）。 */
+  publishedAt: string | null;
+  publishedTitle: string | null;
+  externalUrl: string | null;
+  /** 最新一条视频数据；还没采到时为空。 */
+  latestMetric: VideoMetricView | null;
+  /** 最近一次采集尝试；用于显示 skipped / failed 原因。 */
+  lastCollect: VideoMetricCollectRunView | null;
   createdAt: string;
   updatedAt: string;
 }

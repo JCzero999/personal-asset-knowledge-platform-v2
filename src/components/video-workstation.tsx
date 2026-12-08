@@ -48,6 +48,40 @@ function formatTime(iso: string): string {
   return date.toLocaleString("zh-CN", { hour12: false });
 }
 
+function toLocalInput(iso: string | null): string {
+  const date = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+}
+
+function metricNumber(value: number | null): string {
+  return value === null ? "—" : String(value);
+}
+
+function metricLine(job: VideoJobView): string {
+  const metric = job.latestMetric;
+  if (!metric) {
+    if (!job.publishedAt) return "未登记发布";
+    if (job.lastCollect?.status === "skipped") {
+      return `采不到：${job.lastCollect.reason ?? "跳过"}`;
+    }
+    if (job.lastCollect?.status === "failed") {
+      return `采集失败：${job.lastCollect.reason ?? "未知原因"}`;
+    }
+    return "还没有数据";
+  }
+  const completion =
+    metric.completionRate === null
+      ? "—"
+      : `${Math.round(metric.completionRate * 1000) / 10}%`;
+  return `播 ${metricNumber(metric.views)} · 赞 ${metricNumber(metric.likes)} · 评 ${metricNumber(
+    metric.comments,
+  )} · 藏 ${metricNumber(metric.collects)} · 享 ${metricNumber(metric.shares)} · 完播 ${completion}`;
+}
+
 function jobSourceLabel(job: VideoJobView): string {
   return VIDEO_SOURCE_KIND_LABEL[job.sourceKind];
 }
@@ -81,6 +115,11 @@ export function VideoWorkstation({
     firstJob?.script?.titleCandidates[0] ?? firstJob?.title ?? "",
   );
   const [draftTags, setDraftTags] = useState(firstJob?.script?.hashtags.join(" ") ?? "");
+  const [publishAt, setPublishAt] = useState(toLocalInput(firstJob?.publishedAt ?? null));
+  const [publishTitle, setPublishTitle] = useState(
+    firstJob?.publishedTitle ?? firstJob?.title ?? "",
+  );
+  const [publishUrl, setPublishUrl] = useState(firstJob?.externalUrl ?? "");
 
   const sourceOptions = sourceKind === "pack" ? sources.packs : sources.demands;
   const selectedJob = jobs.find((job) => job.id === selectedId) ?? jobs[0] ?? null;
@@ -91,6 +130,9 @@ export function VideoWorkstation({
     setVideoPath(job.finalVideoPath ?? "");
     setDraftTitle(job.script?.titleCandidates[0] ?? job.title);
     setDraftTags(job.script?.hashtags.join(" ") ?? "");
+    setPublishAt(toLocalInput(job.publishedAt));
+    setPublishTitle(job.publishedTitle ?? job.title);
+    setPublishUrl(job.externalUrl ?? "");
   }
 
   function changeSourceKind(next: VideoSourceKind) {
@@ -123,6 +165,9 @@ export function VideoWorkstation({
     setVideoPath(call.data.finalVideoPath ?? "");
     setDraftTitle(call.data.script?.titleCandidates[0] ?? call.data.title);
     setDraftTags(call.data.script?.hashtags.join(" ") ?? "");
+    setPublishAt(toLocalInput(call.data.publishedAt));
+    setPublishTitle(call.data.publishedTitle ?? call.data.title);
+    setPublishUrl(call.data.externalUrl ?? "");
     setTitle("");
     setMessage(
       call.data.qa.status === "ok"
@@ -293,6 +338,43 @@ export function VideoWorkstation({
     router.refresh();
   }
 
+  async function registerPublish(job: VideoJobView) {
+    if (!canWrite || busy) return;
+    if (!publishAt) {
+      setError("先填平台实际发布时间。");
+      return;
+    }
+    const date = new Date(publishAt);
+    if (Number.isNaN(date.getTime())) {
+      setError("发布时间格式不对。");
+      return;
+    }
+    setBusy(`publish:${job.id}`);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<VideoJobView>(
+      `/api/admin/media/video-jobs/${job.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          publishedAt: date.toISOString(),
+          publishedTitle: publishTitle.trim() || job.title,
+          externalUrl: publishUrl.trim() || undefined,
+        }),
+      },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setPublishTitle(call.data.publishedTitle ?? publishTitle);
+    setPublishUrl(call.data.externalUrl ?? "");
+    setMessage("已登记发布。之后每天的数据采集窗口会尝试读取这个视频的数据。");
+    router.refresh();
+  }
+
   async function exportJob(job: VideoJobView) {
     if (!canWrite || busy) return;
     setBusy(`export:${job.id}`);
@@ -424,6 +506,7 @@ export function VideoWorkstation({
                   <th scope="col">标题</th>
                   <th scope="col">状态</th>
                   <th scope="col">时长</th>
+                  <th scope="col">最新数据</th>
                   <th scope="col">最近更新</th>
                   <th scope="col">操作</th>
                 </tr>
@@ -435,6 +518,7 @@ export function VideoWorkstation({
                     <td>{job.title}</td>
                     <td>{VIDEO_JOB_STATUS_LABEL[job.status as VideoJobStatus]}</td>
                     <td>{job.durationSec ? `${job.durationSec} 秒` : "—"}</td>
+                    <td className="form-hint">{metricLine(job)}</td>
                     <td>{formatTime(job.updatedAt)}</td>
                     <td>
                       <button
@@ -716,6 +800,93 @@ export function VideoWorkstation({
             抖音 / 视频号只上传并填写，停在发布前；视频号与公众号永远由人点发布。小红书与
             B站 这一期不传草稿箱。
           </p>
+
+          <h3>发布与数据</h3>
+          <p className="form-hint">
+            {selectedJob.publishedAt
+              ? `已登记发布：${formatTime(selectedJob.publishedAt)} · ${
+                  selectedJob.publishedTitle ?? selectedJob.title
+                }`
+              : "还没登记发布。人工在平台发布后在这里登记，之后才会自动采集视频数据。"}
+            {selectedJob.externalUrl ? (
+              <>
+                {" · "}
+                <a href={selectedJob.externalUrl} target="_blank" rel="noreferrer">
+                  公开链接
+                </a>
+              </>
+            ) : null}
+          </p>
+          <p className="form-hint">
+            最新数据：{metricLine(selectedJob)}
+            {selectedJob.latestMetric
+              ? ` · 采集于 ${selectedJob.latestMetric.collectedAt}（${selectedJob.latestMetric.source === "auto" ? "自动" : "人工"}）${
+                  selectedJob.latestMetric.note ? ` · ${selectedJob.latestMetric.note}` : ""
+                }`
+              : ""}
+          </p>
+          {selectedJob.lastCollect ? (
+            <p className="form-hint">
+              最近采集：{selectedJob.lastCollect.status === "ok" ? "成功" : selectedJob.lastCollect.status === "skipped" ? "跳过" : "失败"}
+              {" · "}
+              {formatTime(selectedJob.lastCollect.startedAt)}
+              {selectedJob.lastCollect.reason ? ` · ${selectedJob.lastCollect.reason}` : ""}
+            </p>
+          ) : null}
+          <p className="form-hint">
+            抖音读创作中心内容管理列表；小红书有公开链接时读公开页；视频号与 B站 本期没有
+            只读数据入口，会如实记「跳过」。完播率列表不给就保持空，不估算。
+          </p>
+          {canWrite ? (
+            <>
+              <div className="llm-fields">
+                <label className="field">
+                  <span className="field-label">平台实际发布时间</span>
+                  <input
+                    className="text-input"
+                    type="datetime-local"
+                    value={publishAt}
+                    disabled={busy !== null}
+                    onChange={(event) => setPublishAt(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">平台实际标题（抖音按它对回列表）</span>
+                  <input
+                    className="text-input"
+                    maxLength={120}
+                    value={publishTitle}
+                    disabled={busy !== null}
+                    onChange={(event) => setPublishTitle(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">公开链接（可选；小红书采集需要）</span>
+                  <input
+                    className="text-input"
+                    maxLength={500}
+                    value={publishUrl}
+                    disabled={busy !== null}
+                    onChange={(event) => setPublishUrl(event.target.value)}
+                    placeholder="https://..."
+                  />
+                </label>
+              </div>
+              <div className="llm-actions">
+                <button
+                  className="text-button"
+                  type="button"
+                  disabled={
+                    busy !== null ||
+                    (selectedJob.status !== "reviewed" && selectedJob.status !== "exported")
+                  }
+                  onClick={() => void registerPublish(selectedJob)}
+                >
+                  {busy === `publish:${selectedJob.id}` ? "登记中…" : "登记发布"}
+                </button>
+              </div>
+            </>
+          ) : null}
 
           {selectedJob.script ? (
             <>
