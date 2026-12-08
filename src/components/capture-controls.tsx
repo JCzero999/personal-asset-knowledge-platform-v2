@@ -68,8 +68,8 @@ export function CaptureFetchForm() {
         <div>
           <h2>抓一条</h2>
           <p>
-            按关键词只对 B站开放；公众号请粘贴单篇文章链接。抓到的内容先进待处理素材，
-            不会自动发布。
+            按关键词只对 B站开放；公众号请粘贴单篇文章链接，会由本机 ego 浏览器打开。
+            抓到的内容先进待处理素材，不会自动发布。
           </p>
         </div>
       </div>
@@ -136,6 +136,80 @@ export function CaptureFetchForm() {
       <div className="panel-actions">
         <button className="btn btn-primary" type="submit" disabled={busy}>
           {busy ? "抓取中…" : "开始抓取"}
+        </button>
+        {message ? <span className="admin-action-note">{message}</span> : null}
+        {error ? (
+          <span className="admin-action-note is-error" role="alert">
+            {error}
+          </span>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+export function CaptureWechatForm() {
+  const router = useRouter();
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    const call = await callJson<ContentFetchReport>("/api/admin/capture/fetch", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        platform: "wechat_mp",
+        mode: "url",
+        url: url.trim(),
+      }),
+    });
+    setBusy(false);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage(describeContentFetchReport(call.data));
+    if (call.data.status === "ok" || call.data.status === "partial") setUrl("");
+    router.refresh();
+  }
+
+  return (
+    <form className="panel admin-form-panel" onSubmit={(event) => void submit(event)}>
+      <div className="panel-heading">
+        <div>
+          <h2>粘贴公众号链接</h2>
+          <p>
+            只读这一篇你主动粘贴的公开文章：由本机 ego 浏览器在真实登录态下正常打开，
+            等页面渲染后取标题、作者、发布时间和正文。不做自动搜索、不每日抓取，
+            桥接没启动或页面失效时如实跳过。
+          </p>
+        </div>
+      </div>
+
+      <div className="llm-fields">
+        <label className="field">
+          <span className="field-label">文章链接</span>
+          <input
+            className="text-input"
+            name="wechatUrl"
+            value={url}
+            maxLength={1000}
+            onChange={(event) => setUrl(event.target.value)}
+            placeholder="https://mp.weixin.qq.com/s/…"
+          />
+        </label>
+      </div>
+
+      <div className="panel-actions">
+        <button className="btn btn-primary" type="submit" disabled={busy}>
+          {busy ? "打开并读取中…" : "用 ego 浏览器读取"}
         </button>
         {message ? <span className="admin-action-note">{message}</span> : null}
         {error ? (

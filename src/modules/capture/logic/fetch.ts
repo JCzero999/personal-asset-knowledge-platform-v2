@@ -8,6 +8,7 @@ import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 
 import { fetchFromPlatform } from "./adapters";
+import { weChatEgoFromEnv, type WeChatEgoClient } from "./ego-wechat";
 import { FetchCaptureHttpClient, type CaptureHttpClient } from "./http";
 import { captureReason, normalizeContentUrl } from "./normalize";
 import {
@@ -40,6 +41,8 @@ export interface FetchContentInput {
 export interface FetchContentOptions {
   now?: Date;
   client?: CaptureHttpClient;
+  /** 公众号 ego 浏览器客户端；不传则从环境读桥接配置，null 表示显式关闭。 */
+  egoClient?: WeChatEgoClient | null;
   trigger?: "manual" | "schedule";
 }
 
@@ -53,6 +56,8 @@ export async function fetchContent(
   const startedAt = now.toISOString();
   const trigger = options.trigger ?? "manual";
   const client = options.client ?? new FetchCaptureHttpClient();
+  const egoClient =
+    options.egoClient === undefined ? weChatEgoFromEnv() : options.egoClient;
 
   const keyword = input.mode === "keyword" ? (input.keyword ?? "").trim() : null;
   const rawUrl = input.mode === "url" ? (input.url ?? "").trim() : null;
@@ -125,6 +130,7 @@ export async function fetchContent(
       keyword: keyword ?? undefined,
       url: rawUrl ?? undefined,
       sourceType: input.sourceType,
+      ego: egoClient,
     });
   } catch (error) {
     return skippedReport("failed", captureReason(error));

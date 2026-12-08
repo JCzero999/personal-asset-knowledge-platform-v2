@@ -5247,3 +5247,31 @@ ADR-093 只在每天 06:00 之后同步一次余额，用量页还依赖本机�
 ### 不做
 
 不做小红书 / 抖音 / 视频号的搜索或链接抓取；不做公众号关键词搜索或浏览器 UA 伪装；不做 B站专栏的风控绕过；不接 ego 浏览器；不做正文整篇搬运、自动发布、自动打分或自动进内库；不改 AI 热点、需求审核、生成知识包、公众号发布与收入链路。
+
+## ADR-108｜公众号单篇改走本机 ego 浏览器：只读用户主动粘贴的一条链接
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 42、ADR-107（内容抓取 v1）、ADR-095（ego 代理检查）、`src/modules/capture/logic/ego-wechat.ts`、`src/modules/capture/logic/adapters.ts`、`src/components/capture-controls.tsx`、`scripts/media-bridge.mts`、`src/app/admin/capture/page.tsx`
+
+### 背景
+
+ADR-107 实测公众号文章页对项目抓取 UA 返回验证页，按「不伪装 UA、不绕验证码」停住，只保留失败原因。主人 2026-12-09 明确公众号是重点来源，要求改用 ego lite 浏览器：只打开主人粘贴的单篇 `mp.weixin.qq.com` 文章链接，按真实登录 / 正常浏览路径等页面渲染后读取标题、作者、发布时间与正文，按现有 `content_items` 入库并标注 via ego；不自动搜索、不每日抓取。
+
+### 决策
+
+1. **桥接加一条只读路由。** `scripts/media-bridge.mts` 新增 `POST /capture/wechat`，只接受带 `MEDIA_BRIDGE_TOKEN` 的请求与 `mp.weixin.qq.com/s...` 单篇链接；复用既有 ego Space 占用判定，在 `media-publish` 空间里正常打开页面，等 `#js_content` 出现后读标题、作者、发布时间与正文纯文本。页面停在验证 / 环境异常、文章被删除或没有正文时返回 `skipped` + 原因，不重试、不换 UA、不绕验证码。
+2. **capture 模块只依赖桥接 HTTP。** 新增 `src/modules/capture/logic/ego-wechat.ts`：`HttpWeChatEgoClient` 调桥接，`weChatEgoFromEnv()` 读 `MEDIA_BRIDGE_BASE_URL` / `MEDIA_BRIDGE_TOKEN`。公众号 URL 模式改走 ego，不再直连文章页，也不在失败时偷偷回退到爬虫。桥接未配置 / 连不上按 `skipped` 记原因，不拖垮页面或运营循环。
+3. **入库形状不变。** 仍是 `content_items`，`source_type=url`；`raw_json` 只增加 `via: "ego"`、来源域名与正文字数，不存 HTML、Cookie、登录材料。列表读 `via`，页面在作者后显示「via ego」。
+4. **页面加入口。** `/admin/capture` 新增独立的「粘贴公众号链接」表单，只提交一条链接；原「粘贴链接抓取」保留给 B站和统一入口。文案写明单篇、低频、由本机 ego 浏览器打开。
+5. **不扩大采集面。** 公众号仍然没有关键词搜索与每日抓取；运营循环的公众号每日记录继续写 `skipped`。ego 只用于用户点选的那一条链接。
+
+### 后果
+
+- 真实读取 `https://mp.weixin.qq.com/s/b6C1gWa0X9YFMAkSU_6uCw`：标题「【活动通知】简历优化模拟训练活动通知」，作者「海医就业驿站」，页面发布时间「2022年11月17日 22:52」，正文 811 字；`fetchContent` 返回 `ok`，新增 1 条，`source_type=url`、`via=ego`、状态 `candidate`。
+- 测试：`tests/modules/capture.test.ts` 增至 18 条（新增 ego 读取与标注、验证页跳过、桥接未配置跳过）；`tests/server/capture-api.test.ts` 4 条不变；类型检查通过。
+- 桥接不可用时页面与运行记录只显示 `skipped` 原因；不影响 B站抓取、转草稿与运营循环。
+- 边界：不存密码 / Cookie，不登录他人账号，不自动搜索公众号，不绕验证码与风控，不整篇搬运发布，不自动发文；未改迁移与既有数据。
+
+### 不做
+
+不做公众号关键词搜索或每日自动抓取；不做浏览器 UA 伪装；不做失败后的直连回退；不读评论、私信、作者主页或账号编号；不改 B站链路、AI 热点、需求审核、生成知识包、发布与收入链路。

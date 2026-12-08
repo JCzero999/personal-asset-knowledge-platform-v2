@@ -11,7 +11,7 @@ import type { ModuleManifest } from "@/core/modules/types";
 export const captureManifest = {
   id: "capture",
   title: "内容抓取",
-  summary: "抓公众号文章与 B站公开视频 / 专栏元数据，进内部素材池，可一键转现有草稿链路。",
+  summary: "抓公众号单篇（本机 ego 浏览器）与 B站公开视频 / 专栏元数据，进内部素材池，可一键转现有草稿链路。",
   routes: [
     "admin/capture/page.tsx",
     "api/admin/capture/route.ts",
@@ -24,7 +24,7 @@ export const captureManifest = {
       id: "capture.fetch",
       summary: "按保存的关键词或粘贴的单篇链接抓公开内容，归一成待处理素材并去重。",
       applies: "想在公众号 / B站找深度文章、热点或好卖的选题，先存成内部素材时。",
-      avoids: "不登录、不用 Cookie、不绕验证码与风控；不下载视频；不做有封号风险的整站爬虫。",
+      avoids: "公众号只读用户粘贴的单篇，由本机 ego 浏览器正常打开；不自动搜索、不存密码 / Cookie、不绕验证码与风控；不下载视频；不做有封号风险的整站爬虫。",
     },
     {
       id: "capture.convert",

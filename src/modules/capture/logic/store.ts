@@ -49,7 +49,19 @@ function parseTags(raw: string): string[] {
   }
 }
 
+function parseRaw(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 export function toContentItemView(row: typeof contentItems.$inferSelect): ContentItemView {
+  const raw = parseRaw(row.rawJson);
   return {
     id: row.id,
     platform: row.platform as CapturePlatform,
@@ -65,6 +77,7 @@ export function toContentItemView(row: typeof contentItems.$inferSelect): Conten
     sourceLabel: CAPTURE_SOURCE_LABEL[row.sourceType as CaptureSourceType] ?? row.sourceType,
     status: row.status as CaptureStatus,
     statusLabel: CAPTURE_STATUS_LABEL[row.status as CaptureStatus] ?? row.status,
+    via: typeof raw.via === "string" ? raw.via : null,
     failReason: row.failReason,
     fetchedAt: row.fetchedAt,
     occurredAt: row.publishedAt ?? row.fetchedAt,

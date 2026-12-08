@@ -2736,6 +2736,23 @@ interface StructureCollectResult {
   proxy?: ProxyMode;
 }
 
+interface WeChatCaptureItemOut {
+  url: string;
+  title: string;
+  author: string | null;
+  publishedAt: string | null;
+  publishedText: string | null;
+  bodyText: string;
+}
+
+interface WeChatCaptureResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  item?: WeChatCaptureItemOut;
+  proxy?: ProxyMode;
+}
+
 interface StructureScriptConfig {
   platform: StructureCollectJob["platform"];
   mode: "search" | "article";
@@ -3500,6 +3517,134 @@ async function collectStructureSource(
   };
 }
 
+/**
+ * 公众号单篇读取（ADR-108）：主人粘贴一条公开文章链接后，用 ego lite 在
+ * 真实浏览器空间里正常打开，等渲染完成再读标题、作者、发布时间与正文
+ * 纯文本。不做自动搜索、不做每日抓取、不伪装 UA、不绕验证码。
+ */
+const WECHAT_CAPTURE_SCRIPT = (url: string) => `const cfg = { url: ${JSON.stringify(url)} };
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "读公众号文章",
+  skipKind: "skipped",
+  field: "reason",
+  declareTask: false,
+})}
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  try {
+    await page.goto(cfg.url, { timeout: 60000 });
+  } catch (error) {
+    emit({ ok: false, skipped: true, reason: "打不开这篇公众号文章：" + String(error).slice(0, 160) });
+    process.exit(0);
+  }
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForSelector("#js_content", { timeout: 20000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+  const finalUrl = await page.url();
+  if (!/^https?:\\/\\/mp\\.weixin\\.qq\\.com\\/s/.test(finalUrl)) {
+    emit({ ok: false, skipped: true, reason: "打开后跳到了非公众号文章页面（可能需要登录或链接失效）" });
+    process.exit(0);
+  }
+
+  const data = await page.evaluate(() => {
+    const text = (selector) => {
+      const el = document.querySelector(selector);
+      if (!el) return "";
+      return (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    };
+    const meta = (selector) => {
+      const el = document.querySelector(selector);
+      return el ? (el.getAttribute("content") || "").trim() : "";
+    };
+    const content = document.querySelector("#js_content");
+    const bodyText = content
+      ? (content.innerText || content.textContent || "")
+          .replace(/\\r/g, "")
+          .split(/\\n+/)
+          .map((line) => line.replace(/\\s+/g, " ").trim())
+          .filter(Boolean)
+          .join("\\n")
+      : "";
+    const html = document.documentElement.innerHTML;
+    const ctMatch = /var\\s+ct\\s*=\\s*"(\\d{9,12})"/.exec(html);
+    const createTimeMatch = /var\\s+createTime\\s*=\\s*['"]([^'"]+)['"]/.exec(html);
+    const publishTime = text("#publish_time");
+    return {
+      title:
+        text("#activity-name") ||
+        text("h1.rich_media_title") ||
+        meta("meta[property='og:title']") ||
+        (document.title || "").trim(),
+      author:
+        text("#js_name") ||
+        text(".rich_media_meta_nickname") ||
+        meta("meta[property='og:article:author']"),
+      publishedAt: ctMatch ? new Date(Number(ctMatch[1]) * 1000).toISOString() : "",
+      publishedText: publishTime || (createTimeMatch ? createTimeMatch[1] : ""),
+      bodyText,
+      pageText: (document.body ? document.body.innerText : "").slice(0, 2000),
+    };
+  });
+
+  if (!data.title || !data.bodyText) {
+    const hint = String(data.pageText || "");
+    let reason = "页面没有读到标题或正文，可能已删除、需要登录或改版";
+    if (/环境异常|完成验证|去验证/.test(hint)) {
+      reason = "页面停在验证 / 环境异常提示，已停止（不绕验证码）";
+    } else if (/该内容已被发布者删除|此内容因违规无法查看/.test(hint)) {
+      reason = "文章已被删除或不可见";
+    } else if (/访问过于频繁|请求过于频繁/.test(hint)) {
+      reason = "站点提示访问过于频繁，已停止";
+    }
+    emit({ ok: false, skipped: true, reason });
+    process.exit(0);
+  }
+
+  await task.finish({ keep: "all" }).catch(() => {});
+  emit({
+    ok: true,
+    item: {
+      url: finalUrl,
+      title: data.title,
+      author: data.author || null,
+      publishedAt: data.publishedAt || null,
+      publishedText: data.publishedText || null,
+      bodyText: data.bodyText,
+    },
+  });
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, skipped: true, reason: "读取公众号文章失败：" + String(error).slice(0, 200) });
+  process.exit(0);
+}
+`;
+
+async function collectWeChatCapture(url: string): Promise<WeChatCaptureResult> {
+  if (!/^https?:\/\/mp\.weixin\.qq\.com\/s/.test(url)) {
+    return { ok: false, skipped: true, reason: "不是公众号文章链接" };
+  }
+  const scriptPath = writeNamedScript(
+    `capture-wechat-${Date.now()}`,
+    WECHAT_CAPTURE_SCRIPT(url),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<WeChatCaptureResult>(result.stdout, result.stderr);
+  if (parsed) return { ...parsed, proxy: result.proxy };
+  return {
+    ok: false,
+    skipped: true,
+    proxy: result.proxy,
+    reason:
+      `ego lite 没有返回公众号读取结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
 async function collectRadarSource(job: RadarCollectJob): Promise<RadarCollectResult> {
   const source = getRadarSource(job.platform);
   if (!source) {
@@ -3593,6 +3738,7 @@ async function main(): Promise<void> {
           metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
           modelCostSource: DEEPSEEK_USAGE_PAGE.url,
+          wechatArticleCapture: true,
           radarReadOnly: true,
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
@@ -3745,6 +3891,7 @@ await task.handOff();
           metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
           modelCostSource: DEEPSEEK_USAGE_PAGE.url,
+          wechatArticleCapture: true,
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
             public: source.publiclyAccessible,
@@ -4014,6 +4161,22 @@ await task.handOff();
           minPlays: Number(body.minPlays) || 0,
         });
         log("视频结构样本结果", platform, result.ok, result.skipped ?? false, result.items?.length ?? 0);
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && req.url === "/capture/wechat") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as { url?: unknown };
+        const url = typeof body.url === "string" ? body.url.trim() : "";
+        if (!url) return sendJson(res, 400, { ok: false, message: "缺少文章链接" });
+        log("收到公众号单篇读取", url.slice(0, 120));
+        const result = await collectWeChatCapture(url);
+        log(
+          "公众号单篇结果",
+          result.ok,
+          result.skipped ?? false,
+          result.item ? Array.from(result.item.bodyText).length : 0,
+        );
         return sendJson(res, 200, result);
       }
 

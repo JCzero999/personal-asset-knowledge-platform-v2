@@ -85,7 +85,7 @@ export const CAPTURE_PLATFORM_POLICY: Record<CapturePlatform, CapturePlatformPol
     label: "公众号",
     search: false,
     url: true,
-    note: "没有公开搜索接口；站点 robots 不允许自动抓取。直连文章页会被当成非浏览器客户端并返回验证页，按规则不伪装 UA；v1 实际常读不到，真要读需本机 ego 浏览器（未接）。",
+    note: "没有公开搜索接口，也不做自动搜索 / 每日抓取；只接受你粘贴的单篇链接，由本机 ego 浏览器在真实登录态下正常打开。桥接未启动、未登录或页面失效时如实跳过。",
   },
   bilibili: {
     label: "B站",
@@ -128,6 +128,8 @@ export interface ContentItemView {
   sourceLabel: string;
   status: CaptureStatus;
   statusLabel: string;
+  /** 抓取通道：`ego` 表示由本机 ego 浏览器打开读取；其它来源为 null。 */
+  via: string | null;
   failReason: string | null;
   fetchedAt: string;
   occurredAt: string;

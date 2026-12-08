@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
-import { CaptureConvertButton, CaptureFetchForm } from "@/components/capture-controls";
+import { CaptureConvertButton, CaptureFetchForm, CaptureWechatForm } from "@/components/capture-controls";
 import { Icon } from "@/components/icon";
 import { formatDateTime } from "@/lib/content-format";
 import {
@@ -57,7 +57,7 @@ export default async function CapturePage() {
       active="/admin/capture"
       kicker="运营 · 素材"
       title="内容抓取"
-      description="把公众号文章与 B站公开视频 / 专栏抓成内部素材，看过再转草稿。只作二次创作参考，不整篇搬运，不自动发文。"
+      description="把公众号文章与 B站公开视频 / 专栏抓成内部素材，看过再转草稿。公众号只读你粘贴的单篇链接，由本机 ego 浏览器正常打开；不自动搜索，不整篇搬运，不自动发文。"
       actions={
         <div className="admin-action-buttons">
           <Link className="btn btn-secondary" href="/admin/ai-news">
@@ -108,6 +108,7 @@ export default async function CapturePage() {
         </div>
       </section>
 
+      {canWrite ? <CaptureWechatForm /> : null}
       {canWrite ? <CaptureFetchForm /> : null}
 
       <section className="panel admin-table-panel" aria-labelledby="capture-list-heading">
@@ -115,8 +116,8 @@ export default async function CapturePage() {
           <div>
             <h2 id="capture-list-heading">待处理素材</h2>
             <p>
-              每天 {trigger} 后按雷达关键词自动抓一次 B站；公众号不自动搜索，只读你粘贴的单篇链接。
-              标题在新窗口打开原文。
+              每天 {trigger} 后按雷达关键词自动抓一次 B站；公众号不自动搜索，只读你粘贴的单篇链接
+              （由本机 ego 浏览器打开）。标题在新窗口打开原文。
               {lastRun?.reason ? ` 最近一次：${lastRun.reason}` : ""}
             </p>
           </div>
@@ -156,11 +157,11 @@ export default async function CapturePage() {
                       </a>
                       <span className="field-note">
                         {item.author ? `${item.author} · ` : ""}
+                        {item.via === "ego" ? "via ego · " : ""}
                         {contentItemExcerpt(item) || "（没有摘要）"}
                       </span>
                     </td>
-                    <td>{item.sourceLabel}</td>
-                    <td>
+                    <td>{item.sourceLabel}</td>                    <td>
                       <time dateTime={item.fetchedAt}>
                         {formatDateTime(item.fetchedAt)}
                       </time>
@@ -265,11 +266,7 @@ export default async function CapturePage() {
                     <td>{policy.label}</td>
                     <td>{policy.search ? "可用" : "不支持"}</td>
                     <td>
-                      {policy.url
-                        ? platform === "wechat_mp"
-                          ? "受限"
-                          : "可用"
-                        : "不支持"}
+                      {policy.url ? (platform === "wechat_mp" ? "ego 浏览器" : "可用") : "不支持"}
                     </td>
                     <td>{policy.note}</td>
                   </tr>
@@ -282,8 +279,8 @@ export default async function CapturePage() {
 
       <p className="admin-details-note">
         版权归原作者，抓取内容只作内部素材与二次创作参考；页面保留原文链接，不整篇搬运发布，
-        不自动发文。抓取遵守站点 robots 与低频要求：不登录、不用 Cookie、不绕验证码；
-        AI 热点已有的内容不重复导入。
+        不自动发文。公众号单篇由本机 ego 浏览器按你平时的登录态正常打开，不做自动搜索、
+        不每日抓取、不绕验证码；B站只读公开页面与公开元数据；AI 热点已有的内容不重复导入。
       </p>
     </AdminPageShell>
   );

@@ -1579,3 +1579,14 @@
 - **去重与调度**：链接去跟踪参数后按 owner 唯一；落库前查 AI 热点同链接不重复导入。运营循环每天 08:20 后按雷达关键词轮换一个抓一轮（每词最多 6 条、条目间 0.7 秒），公众号每天写一条 `skipped` 原因；手动抓取 5 分钟冷却。
 - **测试**：新增 `capture.test.ts`（16 条）、`capture-migration.test.ts`（2 条）、`capture-api.test.ts`（4 条）；迁移计数断言 49 → 50，平台模块与技能清单补 `capture` / `capture.fetch` / `capture.convert`。全量 151 文件 / 1627 条通过、5 条跳过；lint 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度检查通过；`/admin/capture` 返回 200，未登录接口 401。
 - **未做**：不做小红书 / 抖音 / 视频号搜索或链接抓取；不做公众号搜索、UA 伪装或 ego 接入；不绕 B站专栏 -352；不下载视频、不自动发文；不改 AI 热点、需求审核、生成知识包、公众号发布与收入链路；未删数据或文件。
+
+## 2026-12-09（公众号单篇走 ego 浏览器；运营循环重启到新代码）
+
+- **决策**：新增 **ADR-108**。公众号仍是重点来源，但只读主人主动粘贴的单篇链接：由本机桥接在 ego lite 的真实浏览器空间里按正常登录态打开，等渲染后读标题、作者、发布时间与正文；不自动搜索、不做每日抓取、不伪装 UA、不绕验证码。ADR-107 的「不接 ego」由本条覆盖。
+- **桥接**：`scripts/media-bridge.mts` 新增 `POST /capture/wechat`（token 鉴权，只接受 `mp.weixin.qq.com/s...` 单篇）；复用既有 Space 占用判定，页面停在验证 / 环境异常、文章删除或无正文时返回 `skipped` + 原因。
+- **capture 模块**：新增 `src/modules/capture/logic/ego-wechat.ts`，通过 `MEDIA_BRIDGE_BASE_URL` / `MEDIA_BRIDGE_TOKEN` 调桥接；公众号 URL 模式改走 ego，不再直连文章页，失败也不回退爬虫。桥接未配置 / 连不上记 `skipped`，不影响 B站、转草稿与运营循环。
+- **入库与页面**：仍是 `content_items`、`source_type=url`，`raw_json` 只增 `via: "ego"`、来源域名与字数；列表显示「via ego」。`/admin/capture` 新增独立「粘贴公众号链接」表单，原统一表单保留。
+- **真实读取**：`https://mp.weixin.qq.com/s/b6C1gWa0X9YFMAkSU_6uCw` →《【活动通知】简历优化模拟训练活动通知》，作者「海医就业驿站」，页面时间「2022年11月17日 22:52」，正文 811 字；`fetchContent` 返回 `ok`，新增 1 条，`via=ego`、状态 `candidate`。
+- **循环重启**：先停旧 `media-bridge / ops-loop / ops-watchdog`，按项目既有 `scripts/autostart.ps1` 的同一组启动命令拉起；发现脚本与手动启动短暂重复拉起两组进程，已停掉旧的一组，保留 pid 文件对应的 `loop=5940`、`watchdog=52152`。重启后 `status.json` 的 `loop_started_at=2026-12-08 17:38:54`（UTC，本机 01:38），新进程 `tick_count` 1→2（旧进程基线 148），`updated_at=2026-12-08 17:48:54`；`cost_snapshots` 新增 `2026-12-08T17:48:54.319Z`（DeepSeek 余额 1477 分、今日消耗 386 分）；`media.approved/scheduled/dispatched=0`、`assembly=skipped`、`pending-publish.days={}`，无发布动作。
+- **测试**：`tests/modules/capture.test.ts` 增至 18 条（ego 读取与标注、验证页跳过、桥接未配置跳过）；全量 151 文件通过 / 3 跳过，1629 条通过 / 5 跳过；lint 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度检查通过；`/admin/capture` 返回 200。
+- **未做**：不做公众号关键词搜索或每日自动抓取；不做 UA 伪装、失败直连回退或验证码绕过；不存密码 / Cookie；不下载视频；不改 B站链路、评分、收入、交付与发布；未删数据或文件。

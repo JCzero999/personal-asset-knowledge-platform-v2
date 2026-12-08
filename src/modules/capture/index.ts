@@ -47,6 +47,15 @@ export {
 } from "./logic/normalize";
 export { parseWeChatArticle, wechatSearchSkippedReason } from "./logic/wechat";
 export {
+  HttpWeChatEgoClient,
+  WeChatEgoUnavailableError,
+  weChatDraftFromEgo,
+  weChatEgoFromEnv,
+  type WeChatEgoArticle,
+  type WeChatEgoClient,
+  type WeChatEgoResult,
+} from "./logic/ego-wechat";
+export {
   fetchBilibiliByKeyword,
   fetchBilibiliByUrl,
   normalizeBilibiliArticle,

@@ -5,10 +5,15 @@ import {
 } from "@/lib/content-capture";
 
 import { fetchBilibiliByKeyword, fetchBilibiliByUrl } from "./bilibili";
+import {
+  weChatDraftFromEgo,
+  WeChatEgoUnavailableError,
+  type WeChatEgoClient,
+} from "./ego-wechat";
 import type { CaptureHttpClient } from "./http";
 import { captureReason, normalizeContentUrl } from "./normalize";
 import type { AdapterResult, CaptureFetchContext } from "./types";
-import { parseWeChatArticle, wechatSearchSkippedReason } from "./wechat";
+import { wechatSearchSkippedReason } from "./wechat";
 
 /**
  * 统一采集接口：`fetch(platform, query | url)` → 归一化条目。
@@ -19,6 +24,8 @@ import { parseWeChatArticle, wechatSearchSkippedReason } from "./wechat";
 export interface AdapterRequest extends CaptureFetchContext {
   platform: CapturePlatform;
   mode: "keyword" | "url";
+  /** 公众号单篇链接走本机 ego 浏览器；null 表示桥接未配置。 */
+  ego?: WeChatEgoClient | null;
 }
 
 function skipped(reason: string): AdapterResult {
@@ -26,36 +33,45 @@ function skipped(reason: string): AdapterResult {
 }
 
 async function fetchWeChatByUrl(
-  client: CaptureHttpClient,
+  ego: WeChatEgoClient | null | undefined,
   normalizedUrl: ReturnType<typeof normalizeContentUrl>,
 ): Promise<AdapterResult> {
   if (!normalizedUrl || normalizedUrl.kind !== "wechat_article") {
     return { status: "failed", items: [], reason: "不是公众号文章链接" };
   }
+  if (!ego) {
+    return skipped(
+      "公众号链接需要本机 ego 浏览器；桥接未配置，先启动桥接并配置 MEDIA_BRIDGE_TOKEN",
+    );
+  }
 
-  let response;
+  let result;
   try {
-    response = await client.get(normalizedUrl.url, { accept: "text/html" });
+    result = await ego.fetchArticle(normalizedUrl.url);
   } catch (error) {
+    if (error instanceof WeChatEgoUnavailableError) {
+      return skipped(captureReason(error));
+    }
     return { status: "failed", items: [], reason: captureReason(error) };
   }
 
-  if (response.status === 404) {
-    return { status: "failed", items: [], reason: "文章不存在或已删除（HTTP 404）" };
-  }
-  if (response.status !== 200) {
+  if (!result.ok || !result.item) {
     return {
-      status: "failed",
+      status: result.skipped ? "skipped" : "failed",
       items: [],
-      reason: `公众号文章页 HTTP ${response.status}`,
+      reason: captureReason(result.reason ?? "ego 没有读到文章内容"),
     };
   }
 
-  const parsed = parseWeChatArticle(response.body, normalizedUrl.url);
-  if (!parsed.ok) {
-    return { status: "failed", items: [], reason: parsed.reason };
+  const item = weChatDraftFromEgo(result.item, normalizedUrl.url);
+  if (!item) {
+    return {
+      status: "failed",
+      items: [],
+      reason: "ego 打开的不是可读的公众号文章页，或标题 / 正文缺失",
+    };
   }
-  return { status: "ok", items: [parsed.item], reason: null };
+  return { status: "ok", items: [item], reason: "经本机 ego 浏览器打开读取" };
 }
 
 export async function fetchFromPlatform(
@@ -107,7 +123,7 @@ export async function fetchFromPlatform(
   }
 
   if (request.platform === "wechat_mp") {
-    return fetchWeChatByUrl(client, normalized);
+    return fetchWeChatByUrl(request.ego, normalized);
   }
   if (request.platform === "bilibili") {
     return fetchBilibiliByUrl(client, normalized);

@@ -14,6 +14,8 @@ import {
   runCaptureCollectTick,
   type CaptureHttpClient,
   type CaptureHttpResponse,
+  type WeChatEgoClient,
+  type WeChatEgoResult,
 } from "../../src/modules/capture";
 import { seedCategory } from "../helpers/seed";
 import type { AiChatFn } from "../../src/modules/asset/logic/asset-ai";
@@ -105,6 +107,29 @@ class FakeClient implements CaptureHttpClient {
     return this.wechat;
   }
 }
+
+class FakeEgo implements WeChatEgoClient {
+  calls: string[] = [];
+  constructor(private readonly result: WeChatEgoResult) {}
+
+  async fetchArticle(url: string): Promise<WeChatEgoResult> {
+    this.calls.push(url);
+    return this.result;
+  }
+}
+
+const EGO_OK: WeChatEgoResult = {
+  ok: true,
+  item: {
+    url: "https://mp.weixin.qq.com/s/test",
+    title: "转行简历怎么写才不空",
+    author: "测试公众号",
+    publishedAt: "2026-12-08T07:56:00.000Z",
+    publishedText: "2026-12-08 07:56",
+    bodyText:
+      "第一段 内容，讲清楚转行简历的取舍。\n第二段 重点：先删掉与目标岗位无关的经历。\n第三段：每段经历都写清动作和结果。",
+  },
+};
 
 describe("内容抓取：归一化", () => {
   it("公众号正文、作者、发布时间与纯文本", () => {
@@ -276,8 +301,9 @@ describe("内容抓取：抓取与降级", () => {
     expect(report.inserted).toBe(0);
   });
 
-  it("公众号粘贴链接抓到正文；平台不匹配时拒绝", async () => {
+  it("公众号粘贴链接经 ego 读到正文并标注 via ego；平台不匹配时拒绝", async () => {
     const client = new FakeClient();
+    const ego = new FakeEgo(EGO_OK);
     const report = await fetchContent(
       handle.db,
       actor,
@@ -287,10 +313,23 @@ describe("内容抓取：抓取与降级", () => {
         url: "https://mp.weixin.qq.com/s/test",
         sourceType: "url",
       },
-      { now: NOW, client, trigger: "schedule" },
+      { now: NOW, client, egoClient: ego, trigger: "schedule" },
     );
     expect(report.status).toBe("ok");
     expect(report.inserted).toBe(1);
+    expect(report.reason).toContain("ego");
+    expect(ego.calls).toEqual(["https://mp.weixin.qq.com/s/test"]);
+
+    const inserted = listContentItems(handle.db, actor.sub).find(
+      (row) => row.url === "https://mp.weixin.qq.com/s/test",
+    );
+    expect(inserted).toMatchObject({
+      platform: "wechat_mp",
+      sourceType: "url",
+      via: "ego",
+      author: "测试公众号",
+      publishedAt: "2026-12-08T07:56:00.000Z",
+    });
 
     const wrong = await fetchContent(
       handle.db,
@@ -301,10 +340,54 @@ describe("内容抓取：抓取与降级", () => {
         url: "https://mp.weixin.qq.com/s/test2",
         sourceType: "url",
       },
-      { now: NOW, client, trigger: "schedule" },
+      { now: NOW, client, egoClient: ego, trigger: "schedule" },
     );
     expect(wrong.status).toBe("failed");
     expect(wrong.reason).toContain("不一致");
+  });
+
+  it("ego 读到验证页时如实跳过，不写条目", async () => {
+    const before = listContentItems(handle.db, actor.sub).length;
+    const report = await fetchContent(
+      handle.db,
+      actor,
+      {
+        platform: "wechat_mp",
+        mode: "url",
+        url: "https://mp.weixin.qq.com/s/blocked",
+        sourceType: "url",
+      },
+      {
+        now: NOW,
+        client: new FakeClient(),
+        egoClient: new FakeEgo({
+          ok: false,
+          skipped: true,
+          reason: "页面停在验证 / 环境异常提示，已停止（不绕验证码）",
+        }),
+        trigger: "schedule",
+      },
+    );
+    expect(report.status).toBe("skipped");
+    expect(report.reason).toContain("验证");
+    expect(listContentItems(handle.db, actor.sub)).toHaveLength(before);
+  });
+
+  it("本机桥接未配置时公众号链接跳过并说明原因", async () => {
+    const report = await fetchContent(
+      handle.db,
+      actor,
+      {
+        platform: "wechat_mp",
+        mode: "url",
+        url: "https://mp.weixin.qq.com/s/no-bridge",
+        sourceType: "url",
+      },
+      { now: NOW, client: new FakeClient(), egoClient: null, trigger: "schedule" },
+    );
+    expect(report.status).toBe("skipped");
+    expect(report.reason).toContain("桥接");
+    expect(report.inserted).toBe(0);
   });
 
   it("运行记录保留成功、跳过与失败的原因", () => {
