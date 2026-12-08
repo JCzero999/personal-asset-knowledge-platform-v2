@@ -2309,6 +2309,24 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 
 2026-12-08：新增结构模板 6 个 `route.ts` 与 `docs/modules/structure.md`（ADR-091）。
 
+### 7.16 模型费用（ADR-093）
+
+余额走 DeepSeek 官方接口，逐日用量由本机桥接只读打开 `platform.deepseek.com/usage`。结果写独立的 `model_cost_*` 表，**不进入收入看板，也不自动写经营开支**。
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/model-cost/settings` | `system:read` | `{ ownerSub, enabled, syncHour, updatedAt }`；默认 `enabled=true`、`syncHour=6` |
+| POST | `/api/admin/model-cost/settings` | `settings:write` | `{ enabled?, syncHour? }`；小时 0–23，写审计 `model_cost.settings.update`，不触发采集 |
+| POST | `/api/admin/model-cost/sync` | `settings:write` | 立即跑一次采集；返回 `{ status, balanceStatus, usageStatus, reason, balanceFen, dailyCostFen, dailyTotalTokens, snapshotCount }`。没 Key / 桥接没起 / 需要登录返回 200 + `skipped` 与原因，不报 500 |
+
+几条边界：
+
+- **金额单位**：接口里一律用「分」整数；页面展示时换算成元。余额接口返回的是元字符串。
+- **余额**：`GET https://api.deepseek.com/user/balance`，只接受 DeepSeek 配置里的 Key；不是 DeepSeek 时不调用。
+- **用量页**：桥接 `POST /model-cost/usage`（本机 9400，Bearer token）只读打开页面并返回表格行 / 文本行；不点按钮、不改设置、不充值。解析不到记 `skipped`，不写假数。
+- **同日 upsert**：`(owner_sub, provider, snapshot_date)` 唯一；重复采集合并余额与用量，来源合并为 `api+page`。
+- **调度**：运营循环默认本地 06:00 后跑一轮；整轮 `skipped` 释放当天额度，失败保留当天额度。
+
 ---
 
 ## 8. 大模型配置（`settings:*`，仅管理员）

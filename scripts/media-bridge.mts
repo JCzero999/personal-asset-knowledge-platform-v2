@@ -33,6 +33,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
+import { DEEPSEEK_USAGE_PAGE } from "../src/modules/model-cost/logic/usage-page";
 import {
   markdownToWechatHtml,
   markdownToWechatPlainText,
@@ -137,6 +138,15 @@ interface RadarCollectResult {
   skipped?: boolean;
   reason?: string;
   items?: { title: string; url: string; summary: string; signals: Record<string, string> }[];
+}
+
+/** 模型用量页只读采集（ADR-093）：只打开页面读表格行 / 文本，返回原始行给服务端解析。 */
+interface ModelCostUsageResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  rows?: string[][];
+  lines?: string[];
 }
 
 function log(...args: unknown[]): void {
@@ -1904,6 +1914,99 @@ async function collectXiaohongshuMetrics(job: MetricCollectJob): Promise<MetricC
   };
 }
 
+/* ---------------- 模型用量页只读采集（ADR-093） ---------------- */
+
+/**
+ * 在同一个 media-publish Space 打开 DeepSeek 用量页，只读表格行与文本行。
+ * 不点任何按钮、不改设置、不充值；读到什么原样交回服务端解析。
+ * 页面结构集中在 `DEEPSEEK_USAGE_PAGE`，改版时服务端解析不到会记 skipped。
+ */
+const MODEL_COST_USAGE_SCRIPT = (config: typeof DEEPSEEK_USAGE_PAGE) => `
+const cfg = ${JSON.stringify(config)};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "读取模型用量",
+  skipKind: "skipped",
+  field: "reason",
+  declareTask: false,
+})}
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  await page.goto(cfg.url, { timeout: 60000 });
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(1500);
+
+  const bodyText = await page.evaluate(() => (document.body.innerText || "").slice(0, 12000));
+  const loginHint = cfg.loginHints.some((hint) => bodyText.includes(hint));
+
+  const extracted = await page.evaluate((c) => {
+    const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+    let rows = [];
+    try {
+      for (const selector of c.rowSelectors) {
+        let nodes = [];
+        try {
+          nodes = [...document.querySelectorAll(selector)];
+        } catch {
+          nodes = [];
+        }
+        const candidate = nodes
+          .map((node) => [...node.querySelectorAll("th,td")].map((cell) => clean(cell.textContent)))
+          .filter((cells) => cells.length > 0);
+        if (candidate.length > 0) {
+          rows = candidate;
+          break;
+        }
+      }
+    } catch {
+      rows = [];
+    }
+    const lines = (document.body.innerText || "")
+      .split("\\n")
+      .map(clean)
+      .filter((line) => line.length > 0)
+      .slice(0, 500);
+    return { rows: rows.slice(0, c.maxRows), lines };
+  }, cfg);
+
+  await task.finish({ keep: "all" });
+
+  // 只有一行表格都没读到时才按「需要登录」处理；已登录页面导航里的
+  // 「退出登录」不会命中这些更具体的提示。
+  if (loginHint && extracted.rows.length === 0) {
+    emit({ ok: false, skipped: true, reason: "需要主人登录 platform.deepseek.com 后再采集" });
+  } else {
+    // 表格行 / 文本行都交回服务端；解析不到由服务端记 skipped，不在这里猜数。
+    emit({ ok: true, rows: extracted.rows, lines: extracted.lines });
+  }
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  emit({ ok: false, skipped: true, reason: "读取模型用量页失败：" + String(error).slice(0, 200) });
+  process.exit(0);
+}
+`;
+
+async function collectModelCostUsage(): Promise<ModelCostUsageResult> {
+  const scriptPath = writeNamedScript(
+    `model-cost-${Date.now()}`,
+    MODEL_COST_USAGE_SCRIPT(DEEPSEEK_USAGE_PAGE),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<ModelCostUsageResult>(result.stdout, result.stderr);
+  if (parsed) return parsed;
+  return {
+    ok: false,
+    skipped: true,
+    reason:
+      `ego lite 没有返回模型用量结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
+
 /* ---------------- 选题雷达只读采集（ADR-083） ---------------- */
 
 /**
@@ -2603,6 +2706,8 @@ async function main(): Promise<void> {
           commentsMaxComments: 50,
           metricsReadOnly: true,
           metricsMaxWorks: 5,
+          modelCostReadOnly: true,
+          modelCostSource: DEEPSEEK_USAGE_PAGE.url,
           radarReadOnly: true,
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
@@ -2620,7 +2725,7 @@ async function main(): Promise<void> {
   }
 
   if (arg === "--dump-scripts") {
-    // 回归测试用：把六类浏览器脚本按固定工单生成出来，交给 node --check 校验语法。
+    // 回归测试用：把九类浏览器脚本按固定工单生成出来，交给 node --check 校验语法。
     // 只生成字符串，不连 ego、不打开页面。
     const fixture: PublishJob = {
       jobId: "check-scripts",
@@ -2650,6 +2755,7 @@ async function main(): Promise<void> {
         wechat_mp_page: WECHAT_PAGE_SCRIPT(fixture),
         xhs_comments: XHS_COMMENT_SCRIPT(works, 5, 2500),
         metrics: METRICS_SCRIPT(works, 2500),
+        model_cost_usage: MODEL_COST_USAGE_SCRIPT(DEEPSEEK_USAGE_PAGE),
         radar: RADAR_SCRIPT(radar),
         structure_wechat: STRUCTURE_SCRIPT(
           structureScriptConfig({
@@ -2730,6 +2836,8 @@ await task.handOff();
           radarReadOnly: true,
           metricsReadOnly: true,
           metricsMaxWorks: 5,
+          modelCostReadOnly: true,
+          modelCostSource: DEEPSEEK_USAGE_PAGE.url,
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
             public: source.publiclyAccessible,
@@ -2860,6 +2968,18 @@ await task.handOff();
           result.skipped ?? false,
           result.results?.filter((item) => item.status === "ok").length ?? 0,
         );
+        return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
+      }
+
+      if (req.method === "POST" && req.url === "/model-cost/usage") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as { provider?: string };
+        if (body.provider !== undefined && body.provider !== "deepseek") {
+          return sendJson(res, 400, { ok: false, message: "模型用量目前只支持 deepseek" });
+        }
+        log("收到模型用量读取");
+        const result = await collectModelCostUsage();
+        log("模型用量读取结果", result.ok, result.skipped ?? false, result.rows?.length ?? 0);
         return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
       }
 

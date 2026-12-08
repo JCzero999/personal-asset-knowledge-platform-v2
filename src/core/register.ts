@@ -7,6 +7,7 @@ import { deliveryManifest } from "@/modules/delivery/manifest";
 import { demandManifest } from "@/modules/demand/manifest";
 import { graphManifest } from "@/modules/graph/manifest";
 import { mediaManifest } from "@/modules/media/manifest";
+import { modelCostManifest } from "@/modules/model-cost/manifest";
 import { radarManifest } from "@/modules/radar/manifest";
 import { studioManifest } from "@/modules/studio/manifest";
 import { structureManifest } from "@/modules/structure/manifest";
@@ -23,6 +24,7 @@ export const PLATFORM_MODULES = [
   mediaManifest,
   radarManifest,
   structureManifest,
+  modelCostManifest,
 ] as const;
 
 let registered = false;

@@ -34,7 +34,7 @@ describe("平台壳", () => {
     expect(seen).toEqual([1]);
   });
 
-  it("登记十个模块，重复登记不追加", () => {
+  it("登记十一个模块，重复登记不追加", () => {
     resetPlatformForTests();
     const seen: string[] = [];
     const off = platformBus.on("module.registered", (payload) => {
@@ -54,6 +54,7 @@ describe("平台壳", () => {
       "media",
       "radar",
       "structure",
+      "model-cost",
     ]);
     expect(seen).toEqual([
       "content",
@@ -66,6 +67,7 @@ describe("平台壳", () => {
       "media",
       "radar",
       "structure",
+      "model-cost",
     ]);
   });
 
@@ -100,6 +102,7 @@ describe("平台壳", () => {
       "media.comments",
       "radar.scan",
       "structure.templates",
+      "model-cost.summary",
     ]);
 
     const tools = collectModuleTools(listModules());

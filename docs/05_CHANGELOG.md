@@ -1,3 +1,14 @@
+## 2026-12-09（DeepSeek 模型费用自动归集：余额 + 每日用量）
+
+- 新增 `model-cost` 模块与迁移 `0037_model_cost.sql`：`model_cost_snapshots`（每个本地日期一行，owner + provider + date 唯一）、`model_cost_sync_runs`（每次采集的余额 / 用量状态与原因）、`model_cost_settings`（默认开启、06:00）。同日重复采集 upsert，新值为 null 时保留旧值，来源合并为 `api+page`。见 ADR-093。
+- 余额：用现有 `llm` 设置里加密保存的 DeepSeek Key 调 `GET https://api.deepseek.com/user/balance`，元字符串换算成「分」；只接受 DeepSeek 配置，不拿别的供应商 Key 调用。真实账号返回 CNY 余额 **¥13.80**，已入库。
+- 每日用量：桥接新增 `POST /model-cost/usage`，在 `media-publish` Space 只读打开 `https://platform.deepseek.com/usage`，返回表格行 / 文本行交服务端解析；选择器集中在 `logic/usage-page.ts`，改版或需要登录记 `skipped`。本次真实调用因 ego 浏览器 `ERR_PROXY_CONNECTION_FAILED` 记 `skipped`，未写假数。
+- 调度：运营循环默认本地 06:00 后每天一轮，整轮 skipped 释放当天额度、失败保留；结果写 `status.json` 的 `modelCost`。页面可开关、改小时、手动采集一次。
+- 展示：`/admin/delivery` 新增「模型成本」区（锚点 `delivery-model-cost`，进页内目录），显示当前余额、本月合计、最后更新时间与来源、最近 7 天费用 / token、上次采集原因；**不进入收入看板，也不自动写经营开支**。
+- 接口：`GET/POST /api/admin/model-cost/settings`、`POST /api/admin/model-cost/sync`；权限沿用 `system:read` / `settings:write`。
+- 测试：新增 `tests/modules/model-cost.test.ts` 12 条；更新桥接脚本、平台模块清单与迁移条数断言。四项闸门与主题 / 对比度全绿（typecheck、lint 0 error、build、125 文件 / 1418 条通过）。
+- 文档：`docs/03_DECISIONS.md` ADR-093、`docs/modules/model-cost.md`、`docs/modules/delivery.md`、`docs/06_API.md` 7.16、`plan.md`、`HANDOFF_PROMPT.md`；证据 `docs/reviews/2026-12-09-model-cost.md`。
+
 ## 2026-12-09（第一列新增「运营」入口，四项运营页配齐页内目录）
 
 - 一级图标栏在「系统」之后新增管理员入口「运营」（`NavKey = operations`，喇叭图标）；首页左侧仍只显示工作台 / 检索 / 图谱 / 系统四项，通过新增的 `homeNavItemsFor` 过滤。

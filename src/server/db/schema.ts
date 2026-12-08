@@ -976,6 +976,150 @@ export type OperatingCostRow = typeof operatingCosts.$inferSelect;
 export type NewOperatingCostRow = typeof operatingCosts.$inferInsert;
 
 /**
+ * 模型费用快照（ADR-093）。
+ *
+ * 每个本地日期一行：余额来自 DeepSeek 官方余额接口，逐日费用与 token 来自
+ * 用量页只读采集。同一天重复采集 upsert，不产生重复行。
+ *
+ * 边界：金额存「分」整数；不存 API Key / Authorization；不写收入表，也
+ * 不自动写 `operating_costs`——模型成本单独展示，收入口径不变。
+ */
+export const modelCostSnapshots = sqliteTable(
+  "model_cost_snapshots",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    provider: text("provider").notNull().default("deepseek"),
+    /** 本地日期 YYYY-MM-DD。 */
+    snapshotDate: text("snapshot_date").notNull(),
+    currency: text("currency").notNull().default("CNY"),
+    /** 当前总余额；只有余额接口成功时才有值。 */
+    balanceFen: integer("balance_fen"),
+    dailyCostFen: integer("daily_cost_fen"),
+    dailyInputTokens: integer("daily_input_tokens"),
+    dailyOutputTokens: integer("daily_output_tokens"),
+    dailyTotalTokens: integer("daily_total_tokens"),
+    /** 这一行数据来自哪里：余额 api / 用量 page / 两者合并 api+page。 */
+    source: text("source").notNull().default("page"),
+    status: text("status").notNull().default("ok"),
+    /** 脱敏后的接口字段摘要，不含密钥与完整响应。 */
+    rawSummary: text("raw_summary"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("model_cost_snapshots_provider_check", sql`provider in ('deepseek')`),
+    check("model_cost_snapshots_date_check", sql`length(snapshot_date) = 10`),
+    check(
+      "model_cost_snapshots_currency_check",
+      sql`length(currency) >= 3 AND length(currency) <= 8`,
+    ),
+    check("model_cost_snapshots_balance_check", sql`balance_fen IS NULL OR balance_fen >= 0`),
+    check("model_cost_snapshots_cost_check", sql`daily_cost_fen IS NULL OR daily_cost_fen >= 0`),
+    check(
+      "model_cost_snapshots_input_tokens_check",
+      sql`daily_input_tokens IS NULL OR daily_input_tokens >= 0`,
+    ),
+    check(
+      "model_cost_snapshots_output_tokens_check",
+      sql`daily_output_tokens IS NULL OR daily_output_tokens >= 0`,
+    ),
+    check(
+      "model_cost_snapshots_total_tokens_check",
+      sql`daily_total_tokens IS NULL OR daily_total_tokens >= 0`,
+    ),
+    check("model_cost_snapshots_source_check", sql`source in ('api', 'page', 'api+page')`),
+    check(
+      "model_cost_snapshots_status_check",
+      sql`status in ('ok', 'partial', 'skipped', 'failed')`,
+    ),
+    check(
+      "model_cost_snapshots_raw_check",
+      sql`raw_summary IS NULL OR length(raw_summary) <= 2000`,
+    ),
+    uniqueIndex("model_cost_snapshots_day_uq").on(
+      table.ownerSub,
+      table.provider,
+      table.snapshotDate,
+    ),
+    index("model_cost_snapshots_owner_date_idx").on(table.ownerSub, table.snapshotDate),
+  ],
+);
+
+export type ModelCostSnapshotRow = typeof modelCostSnapshots.$inferSelect;
+export type NewModelCostSnapshotRow = typeof modelCostSnapshots.$inferInsert;
+
+/**
+ * 模型费用采集运行记录（ADR-093）。
+ *
+ * 每次尝试写一条；失败 / 跳过也留 `balance_status`、`usage_status` 与原因，
+ * 页面上能看出「是没配密钥、桥接没起、需要登录，还是页面改版」，不写假数。
+ */
+export const modelCostSyncRuns = sqliteTable(
+  "model_cost_sync_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    provider: text("provider").notNull().default("deepseek"),
+    snapshotDate: text("snapshot_date").notNull(),
+    status: text("status").notNull(),
+    balanceStatus: text("balance_status").notNull(),
+    usageStatus: text("usage_status").notNull(),
+    reason: text("reason"),
+    balanceFen: integer("balance_fen"),
+    dailyCostFen: integer("daily_cost_fen"),
+    dailyTotalTokens: integer("daily_total_tokens"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check("model_cost_sync_runs_provider_check", sql`provider in ('deepseek')`),
+    check(
+      "model_cost_sync_runs_status_check",
+      sql`status in ('ok', 'partial', 'skipped', 'failed')`,
+    ),
+    check(
+      "model_cost_sync_runs_balance_status_check",
+      sql`balance_status in ('ok', 'skipped', 'failed', 'unavailable')`,
+    ),
+    check(
+      "model_cost_sync_runs_usage_status_check",
+      sql`usage_status in ('ok', 'skipped', 'failed', 'unavailable')`,
+    ),
+    check("model_cost_sync_runs_reason_check", sql`reason IS NULL OR length(reason) <= 300`),
+    check("model_cost_sync_runs_balance_check", sql`balance_fen IS NULL OR balance_fen >= 0`),
+    check("model_cost_sync_runs_cost_check", sql`daily_cost_fen IS NULL OR daily_cost_fen >= 0`),
+    check(
+      "model_cost_sync_runs_tokens_check",
+      sql`daily_total_tokens IS NULL OR daily_total_tokens >= 0`,
+    ),
+    index("model_cost_sync_runs_owner_started_idx").on(table.ownerSub, table.startedAt),
+  ],
+);
+
+export type ModelCostSyncRunRow = typeof modelCostSyncRuns.$inferSelect;
+export type NewModelCostSyncRunRow = typeof modelCostSyncRuns.$inferInsert;
+
+/** 模型费用采集设置（ADR-093）：默认开启，每日 06:00 之后跑一轮。 */
+export const modelCostSettings = sqliteTable(
+  "model_cost_settings",
+  {
+    ownerSub: text("owner_sub").primaryKey(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    /** 本地小时 0–23；默认 06:00。 */
+    syncHour: integer("sync_hour").notNull().default(6),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("model_cost_settings_enabled_check", sql`enabled in (0, 1)`),
+    check("model_cost_settings_hour_check", sql`sync_hour between 0 and 23`),
+  ],
+);
+
+export type ModelCostSettingsRow = typeof modelCostSettings.$inferSelect;
+export type NewModelCostSettingsRow = typeof modelCostSettings.$inferInsert;
+
+/**
  * 需求自动审核规则（ADR-069）。
  *
  * 让「需求 → 内容」这一段不再卡在人工点通过上：

@@ -32,6 +32,7 @@ import {
 } from "../src/modules/media";
 import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
+import { runModelCostSyncTick } from "../src/modules/model-cost";
 
 try {
   process.loadEnvFile(".env.local");
@@ -344,6 +345,42 @@ async function tickOnce(): Promise<void> {
       };
     }
 
+    // 模型费用自动归集（ADR-093）：默认每天 06:00 后跑一轮，余额走官方接口，
+    // 逐日用量走本机桥接只读页面；失败 / 跳过也写运行记录。
+    let modelCost: unknown = null;
+    try {
+      const result = await runModelCostSyncTick(handle.db, ownerActor);
+      if (result) {
+        modelCost = {
+          status: result.status,
+          balanceStatus: result.balanceStatus,
+          usageStatus: result.usageStatus,
+          reason: result.reason,
+          balanceFen: result.balanceFen,
+          dailyCostFen: result.dailyCostFen,
+          snapshotCount: result.snapshotCount,
+        };
+        if (result.status === "ok" || result.status === "partial") {
+          console.log(
+            stamp(),
+            "模型费用采集：",
+            result.status,
+            `余额 ${result.balanceFen ?? "—"} 分`,
+            `当日 ${result.dailyCostFen ?? "—"} 分`,
+          );
+        } else {
+          console.log(stamp(), "模型费用采集跳过 / 失败：", result.reason);
+        }
+      }
+    } catch (error) {
+      // 模型费用失败不能拖垮主 tick；页面会显示运行记录。
+      console.log(stamp(), "模型费用采集失败：", error);
+      modelCost = {
+        status: "failed",
+        reason: String(error).slice(0, 200),
+      };
+    }
+
     // 公众号永远停在「发表」前由人点；每份文案每个本地日最多弹一次汇总。
     let pendingPublish: unknown = null;
     try {
@@ -430,6 +467,7 @@ async function tickOnce(): Promise<void> {
       assembly,
       comments,
       metricsCollect,
+      modelCost,
       pendingPublish,
       bridge,
       checks: health.ok ? health.result.checks : [],
