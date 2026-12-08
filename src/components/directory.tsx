@@ -326,35 +326,34 @@ export function AdminDirectory({
   if (hasPermission(session, "settings:read")) {
     system.push({ label: "大模型", href: "/admin/llm", active: active === "/admin/llm" });
   }
+  if (hasPermission(session, "audit:read")) {
+    system.push({ label: "审计日志", href: "/admin/audit", active: active === "/admin/audit" });
+  }
+
+  // 运营是日常业务入口。收入看板只从菜单移除，页面与接口保留：
+  // 直接访问 /admin/revenue 仍可用。
+  const operations: DirItem[] = [];
   if (hasPermission(session, "system:read")) {
-    system.push({
+    operations.push({
       label: "需求主题",
       href: "/admin/demand-topics",
       active: active === "/admin/demand-topics",
     });
-    system.push({
+    operations.push({
       label: "生成知识包",
       href: "/admin/generated-packs",
       active: active === "/admin/generated-packs" || active.startsWith("/admin/generated-packs/"),
     });
-    system.push({
-      label: "收入看板",
-      href: "/admin/revenue",
-      active: active === "/admin/revenue",
-    });
-    system.push({
+    operations.push({
       label: "交付与经营",
       href: "/admin/delivery",
       active: active === "/admin/delivery",
     });
-    system.push({
+    operations.push({
       label: "自媒体运营",
       href: "/admin/media",
       active: active === "/admin/media",
     });
-  }
-  if (hasPermission(session, "audit:read")) {
-    system.push({ label: "审计日志", href: "/admin/audit", active: active === "/admin/audit" });
   }
 
   return (
@@ -376,8 +375,9 @@ export function AdminDirectory({
         }
       />
       <AccountGroup session={session} active={active} />
+      {operations.length > 0 ? <DirGroup label="运营" items={operations} /> : null}
       {system.length > 0 ? <DirGroup label="运维" items={system} /> : null}
-      <p className="dir-note">改内容仍回工作台。需求、生成与收入在「运维」里，生成物不会自动进知识库。</p>
+      <p className="dir-note">改内容仍回工作台。需求、生成、交付与自媒体在「运营」里，生成物不会自动进知识库。</p>
     </aside>
   );
 }

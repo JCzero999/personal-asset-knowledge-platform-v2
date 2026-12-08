@@ -8894,6 +8894,108 @@ a.object-main:hover small {
   gap: var(--sp-2);
 }
 
+/* ---------- 后台分区、折叠说明与需求页控件 ---------- */
+
+/* 页面级分区：收集状态 / 自己补一条 / 选题雷达 / 队列之间留出呼吸。 */
+.admin-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.admin-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.admin-queue .admin-filters {
+  margin-bottom: 0;
+}
+
+.admin-details {
+  border-top: 1px solid var(--line-soft);
+  margin: var(--sp-3) var(--sp-6) 0;
+  padding-top: var(--sp-3);
+}
+
+.admin-details > summary {
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+}
+
+.admin-details > summary:hover {
+  color: var(--text-1);
+}
+
+.admin-details > p {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-body);
+  margin: var(--sp-2) 0 0;
+}
+
+.admin-details-table {
+  margin-bottom: var(--sp-4);
+}
+
+.admin-details-table .admin-table-scroll {
+  margin-top: var(--sp-2);
+}
+
+.admin-details-note {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  margin: var(--sp-3) var(--sp-6) 0;
+}
+
+.admin-form-panel .llm-fields {
+  padding: var(--sp-2) var(--sp-6) var(--sp-4);
+}
+
+.radar-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-6) var(--sp-4);
+}
+
+.radar-controls .panel-actions {
+  padding: 0;
+}
+
+.radar-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-5);
+}
+
+.radar-toggle {
+  align-items: center;
+  color: var(--text-2);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: var(--fs-13);
+  gap: var(--sp-2);
+}
+
+.radar-toggle input {
+  accent-color: var(--green-600);
+  height: 15px;
+  width: 15px;
+}
+
+@media (max-width: 640px) {
+  .admin-section-stack { gap: var(--sp-5); }
+  .admin-details,
+  .admin-details-note { margin-left: var(--sp-4); margin-right: var(--sp-4); }
+  .admin-form-panel .llm-fields,
+  .radar-controls { padding-left: var(--sp-4); padding-right: var(--sp-4); }
+}
+
 /* ---------- 表格容器 ---------- */
 
 .admin-table-panel {

@@ -12,6 +12,8 @@ import {
   type RadarSettingsView,
 } from "@/lib/radar";
 
+import { notifyDemandTopicsChanged } from "./demand-events";
+
 /** 选题雷达的开关与「立即采集」。 */
 export function RadarSettingsControls({ settings }: { settings: RadarSettingsView }) {
   const router = useRouter();
@@ -136,6 +138,10 @@ export function RadarCandidateActions({ id }: { id: string }) {
     if (!call.ok) {
       setError(call.message);
       return;
+    }
+    if (action === "approve") {
+      // 通过候选会生成一条 pending 需求，队列按当前筛选即时重拉。
+      notifyDemandTopicsChanged();
     }
     router.refresh();
   }

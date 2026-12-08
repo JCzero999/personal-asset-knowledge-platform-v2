@@ -10,8 +10,9 @@ import {
   type DemandTopicView,
 } from "@/lib/demand-topic";
 
+import { notifyDemandTopicsChanged } from "./demand-events";
+
 export function DemandTopicForm() {
-  const router = useRouter();
   const [topicText, setTopicText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceTopicId, setSourceTopicId] = useState("");
@@ -40,11 +41,12 @@ export function DemandTopicForm() {
     setTopicText("");
     setSourceUrl("");
     setSourceTopicId("");
-    router.refresh();
+    // 列表在下方客户端组件里，按当前筛选即时重拉，不整页刷新。
+    notifyDemandTopicsChanged();
   }
 
   return (
-    <form className="panel" onSubmit={(event) => void submit(event)}>
+    <form className="panel admin-form-panel" onSubmit={(event) => void submit(event)}>
       <div className="panel-heading">
         <div>
           <h2>自己补一条</h2>
@@ -96,7 +98,14 @@ export function DemandTopicForm() {
   );
 }
 
-export function DemandReviewButtons({ id }: { id: string }) {
+export function DemandReviewButtons({
+  id,
+  onChanged,
+}: {
+  id: string;
+  /** 队列按当前筛选重拉；没有传时保留旧的整页刷新行为。 */
+  onChanged?: () => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState<"approved" | "rejected" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +122,10 @@ export function DemandReviewButtons({ id }: { id: string }) {
     setBusy(null);
     if (!call.ok) {
       setError(call.message);
+      return;
+    }
+    if (onChanged) {
+      onChanged();
       return;
     }
     router.refresh();
@@ -161,6 +174,7 @@ export function DemandCollectButton() {
       return;
     }
     setMessage(describeDemandReport(call.data));
+    notifyDemandTopicsChanged();
     router.refresh();
   }
 

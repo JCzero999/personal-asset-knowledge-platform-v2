@@ -65,7 +65,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 
 已通过需求自动装配（ADR-079）默认关闭，在 `/admin/media` 的「运营规则」里打开「已通过需求自动装配」。打开后运营循环每轮检查一次：每天最多执行 1 次，只取 `approved`，7 天内同一题目指纹不重复；生成知识包（`generated_by=auto-assembly`）并起一期、按平台生成文案；装配后按自动排期规则补发布时间，自动排期默认开启（ADR-081），关闭时回到不设时间。失败写 `demand_assembly_runs.status=failed` 与原因，当天不重试，页面下方能看到最近记录。关掉后行为与以前完全一致。
 
-## 3. 当前状态（2026-12-07）
+## 3. 当前状态（2026-12-08）
 
 已完成并验证：
 
@@ -88,7 +88,8 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-08 选题雷达 v1.1（ADR-086）：`radar_settings.keywords` 存领域关键词（默认简历 / 求职 / 转行 / 面试 / 应届），审核区可编辑，留空退回 v1 的首页 feed。小红书走 `search_result?keyword=`、B站走 `search.bilibili.com/all?keyword=`、抖音走 `douyin.com/search/<kw>`（登录态不可用时 `skipped`）；公众号 / 视频号仍无公开搜索入口。每源每轮只搜 1 个词，成功读到一页后按 `radar:keyword_index:<platform>` 轮换；`skipped` / `failed` 不前进。搜索候选 `signals` 带 `信号源=搜索:<词>`，指纹仍只按标题去重。限速与「跳过不耗额度」不变。迁移 `0033_radar_keywords.sql` 只加列；后续 `0034_radar_filtered.sql` 增加 `radar_collect_runs.filtered`，落库前按平台只收条目页 URL，搜索页 UI 噪声不写候选。真实抓取需重启桥接与运营循环；证据 `docs/reviews/2026-12-08-radar-v11.md`。
 - 2026-12-07 作品数据自动采集（ADR-084）：`media_settings.metrics_auto_enabled` 默认开启，`/admin/media` 的「运营规则」可关。运营循环每天固定窗口（本地 `05:20` 后，`METRICS_COLLECT_HOUR` 可改）跑一轮：只取本人已发布、有公开链接的小红书作品，每次最多 5 个、每个作品每天最多一次；桥接 `POST /metrics/collect` 只读公开页的点赞 / 收藏 / 评论数，浏览读不到返回 `null`，不猜。写进同一张 `media_metrics`，新增 `collects` 与 `source`（`manual` / `auto`）；同天已有人工登记时自动跳过，人工后记会覆盖自动值。失败 / 跳过写 `media_metric_collect_runs` 与 `status.json`，页面可见；不写假数据、不采集他人作品。真实抓取未验证，需要主人保持小红书登录态后跑一轮。证据 `docs/reviews/2026-12-07-metrics-auto.md`。
 - 2026-12-07 桥接接管空闲空间 + 跳过不耗额度（ADR-085，自闭环关键修复）：ego lite 的 `task.finish()` 后 `media-publish` Space ownership 回到 `user`（空闲），桥接六处分支统一改为 `claimTaskSpace(entry.id)` 接管后继续，不再把「空闲」当成「主人正在用」；未知 ownership 才跳过并写明实际值。被跳过的一轮不再消耗当天额度：作品数据整轮 skipped 释放 `metrics:last_run`，skipped 行不算今天已尝试（30 分钟后可重试、每作品每天最多 3 次含 skipped）；评论 skipped 只退避 30 分钟；雷达每日 3 轮只统计 ok / failed，整轮 skipped 释放 `radar:last_run`。分支与脚本片段共用 `src/modules/media/logic/space-ownership.ts`。改完需重启桥接与运营循环。证据 `docs/reviews/2026-12-07-bridge-claim.md`。
-- 当前测试：118 个文件 / 1356 条通过，3 个文件 / 5 条跳过；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，20 条既有 warning）均通过。
+- 2026-12-08 后台导航与需求页整理：后台目录新增「运营」分组，需求主题、生成知识包、交付与经营、自媒体运营移入；收入看板只从菜单移除，`/admin/revenue` 页面与接口保留，直接访问仍可用。`/admin/demand-topics` 重排为收集状态 / 自己补一条 / 选题雷达三区，长说明收进可展开项；需求队列的状态筛选改为客户端局部刷新并保留 `?status=`，去掉「查看」按钮；雷达候选标题在新窗口打开。「已通过」列表连同「生成知识包」按钮迁到 `/admin/generated-packs` 顶部，下方生成物列表不变。证据 `docs/reviews/2026-12-08-admin-nav-demand.md`。
+- 当前测试：119 个文件（116 通过 / 3 跳过），1362 条（1357 通过 / 5 跳过）；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，20 条既有 warning）、`check:theme`、`check:contrast` 均通过。
 
 ## 4. 下一步做什么
 

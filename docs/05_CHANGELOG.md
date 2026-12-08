@@ -1,3 +1,11 @@
+## 2026-12-08（后台「运营」分组 + 需求主题页三区重排 + 已通过区迁到生成知识包页）
+
+- 后台目录新增「运营」分组：需求主题、生成知识包、交付与经营、自媒体运营移到该组；系统状态、大模型、审计日志留在「运维」。收入看板只从菜单移除，`/admin/revenue` 页面与接口保留，直接访问仍可用。
+- `/admin/demand-topics` 重排为「收集状态 / 自己补一条 / 选题雷达」三区，长说明收进可展开的 `<details>`，三区之间加间距；下方保留需求队列。状态筛选改为客户端 `GET /api/admin/demand-topics?status=` 局部刷新，去掉「查看」按钮，`history.replaceState` 保留 `?status=` 可分享状态，不整页重载、不跳回顶部。雷达候选标题改为 `target="_blank"`，保留 `rel="noreferrer"`。
+- 「已通过（N）」列表连同每行「生成知识包」按钮整体迁到 `/admin/generated-packs` 顶部；下方原生成物列表不变，形成「上面选题目 / 生成，下面看生成物」。需求主题页此后以待审核题目与雷达候选为主。
+- 未改数据表、评分、收入口径与首页入口；没有新增迁移。
+- 文档：`docs/modules/admin.md`、`docs/modules/demand.md`、`docs/modules/studio.md`、`HANDOFF_PROMPT.md`、`plan.md`；证据 `docs/reviews/2026-12-08-admin-nav-demand.md`。
+
 ## 2026-12-08（抖音图文首次真实发布：修生成脚本的 module 语法与成功判定）
 
 - 现象：`publishEpisode(..., { mode: "auto" })` 发抖音图文，桥接返回 `ego lite 没有返回结果（exit 1）：SyntaxError: Illegal return statement`。根因是 `DOUYIN_SCRIPT` 生成的 `.mjs` 被 ego lite 当 ES module 加载，脚本顶层却写了 `return finish(...)`，module 顶层不允许 `return`；抖音分支此前从未真实跑过，所以一直没暴露。
