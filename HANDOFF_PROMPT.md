@@ -137,6 +137,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 运营循环的 pid 文件是 `data/ops/loop.pid`；判活要用进程号，不要只看文件存在。
 - ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
 - 抖音创作中心的视频和图文是两个入口：桥接先找图片输入框，找不到才点「发布图文」，再找不到就按页面改版返回 `manual`，不要点视频上传。抖音真实发布前先 `npm run media:login` 扫码，登录态只留在 `media-publish` Space。
+- 桥接生成的是 ES module：顶层不许 `return`，路径要在生成时转成绝对路径（ego lite 运行时没有桥接侧的 `absolute()`），`task.finish({ keep })` 只收数组或 `"all"`；抖音点发布后会跳到内容管理列表，成功判定不能只看一闪而过的「发布成功」toast。六类脚本用 `--dump-scripts` + `node --check` 做语法回归，见 `tests/scripts/media-bridge-scripts.test.ts`。
 - 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。
 - 选题雷达的选择器只在 `src/modules/radar/logic/adapters.ts` 里改，不要在桥接脚本里另写一套。公众号与视频号没有公开发现页，固定 `skipped`，不要为了「抓满」去读登录后台或接第三方搜索。小红书 / 抖音读到登录 / 验证提示时只记 `skipped`；不要循环重试、不要绕过验证。
 - 雷达关键词（ADR-086）存在 `radar_settings.keywords`，空数组表示回退 feed；轮换索引在通用 `settings` 表的 `radar:keyword_index:<platform>`。只有 `ok` 轮才前进，skipped / failed 留在同一个词上，否则登录失效时会空转掉全部关键词。搜索 URL 模板的 `{keyword}` 由 `resolveRadarTarget` 编码替换，别在桥接里手拼 URL。

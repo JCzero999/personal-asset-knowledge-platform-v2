@@ -93,6 +93,8 @@
 - 发布：自动模式与小红书同规则——到点、桥接可用、有封面和正文图才发；缺图停在 `manual` 并写原因。失败（登录态失效 / 页面改版 / ego 无结果）返回 `manual`，不点发布、不写假 URL；桥接抛错或超时只记 `failed`，页面可见。已经全部停在 `manual` 的期不会被下一轮 tick 自动重发；修好登录 / 桥接后在页面点发布或重新排期，避免每 10 分钟重复开浏览器。
 - 登录：首次需要在本机 ego lite 的 `media-publish` Space 扫码一次（`npm run media:login` 会同时打开小红书、公众号和抖音创作中心）。登录态只留在这个 Space，平台数据库不存账号密码或 Cookie。
 - 边界：只发布本系统生成的文案与图片；不批量、不多账号、不改平台资料；每轮沿用桥接既有节奏，一个工单一次；不做视频、不采集抖音数据。
+- 真实发布验证（2026-12-08）：修掉生成脚本的顶层 `return`、非法 `keep: true`、运行时没有 `absolute()` 三个问题后，用 `publishEpisode(..., { mode: "auto" })` 真实发出 `01M95BNJCGDTFNE03SRH5XDD9G` 的抖音图文（3 张图 + 标题 + 话题）。创作者中心「内容管理 → 作品」列表出现该作品，状态「审核中」；`external_url` 平台列表不暴露公开链接，记 `null`。桥接最初只认「发布成功」toast，会把跳到内容管理页的成功误判成失败，现已改为「跳到 `/content/manage` 且列表出现本标题」也算成功。证据 `docs/reviews/2026-12-08-douyin-u4.md`。
+- 生成脚本约束：桥接写出的 `.mjs` 由 ego lite 用 `await import(fileUrl)` 当 ES module 加载——顶层不能 `return`（要直接调用再 `process.exit`），不能依赖桥接进程里的 `absolute()`（路径在生成时先转绝对路径），`task.finish({ keep })` 只接受数组或 `"all"`，不能写 `true`。stdout 是异步管道，`emit` 后立刻 `process.exit` 会丢结果，必须留一个短暂 flush。六类脚本（小红书 / 抖音 / 公众号页面 / 评论 / 指标 / 雷达）由 `tests/scripts/media-bridge-scripts.test.ts` 用 `--dump-scripts` + `node --check` 守住。
 
 ## 作品数据自动采集（ADR-084）
 

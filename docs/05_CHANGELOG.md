@@ -1,3 +1,12 @@
+## 2026-12-08（抖音图文首次真实发布：修生成脚本的 module 语法与成功判定）
+
+- 现象：`publishEpisode(..., { mode: "auto" })` 发抖音图文，桥接返回 `ego lite 没有返回结果（exit 1）：SyntaxError: Illegal return statement`。根因是 `DOUYIN_SCRIPT` 生成的 `.mjs` 被 ego lite 当 ES module 加载，脚本顶层却写了 `return finish(...)`，module 顶层不允许 `return`；抖音分支此前从未真实跑过，所以一直没暴露。
+- 修 `scripts/media-bridge.mts`：`DOUYIN_SCRIPT` 的 9 处顶层 `return finish(...)` 改成 `await finish(...)`；抖音与小红书的 4 处 `task.finish({ keep: true })` 改成合法的 `{ keep: "all" }`；两处生成脚本不再调用宿主侧的 `absolute()`，图片路径在生成时转成绝对路径（ego lite 运行时只注入 TaskSpace 助手，没有这个函数）；`finish` 与抖音 catch 在 `process.exit` 前留 200ms，避免 stdout 走管道时丢掉最后一行结果。
+- 成功判定：抖音点发布后会跳到 `/content/manage`，成功 toast 一闪而过。改为「跳到内容管理且列表出现本标题」也算成功，避免把真实发布记成 `failed`。
+- 回归测试：新增 `scripts/media-bridge.mts --dump-scripts`，把小红书 / 抖音 / 公众号页面 / 评论 / 指标 / 雷达六类生成脚本文本输出；`tests/scripts/media-bridge-scripts.test.ts` 逐个落地成 `.mjs` 跑 `node --check`，并断言没有顶层 `return finish`、没有 `keep: true`、没有宿主侧 `absolute()`。
+- 真实发布：episode `01M95BNJCGDTFNE03SRH5XDD9G` 的抖音 copy `01M99J1K2ZZYBR2947P79S6D6J`（3 张图、标题「应届生转行简历初筛通过法」、5 个话题）已发出；创作者中心「作品 (20)」首条可见，发布日期 2026-12-08 09:12，状态「审核中」。平台列表不暴露公开链接，`external_url` 记 `null`；DB 已按平台事实补登记为 `published` 并写审计。
+- 文档：`docs/modules/media.md` 抖音段、`HANDOFF_PROMPT.md` 已知坑；证据 `docs/reviews/2026-12-08-douyin-u4.md`（含截图）。
+
 ## 2026-12-08（选题雷达：落库前过滤搜索页 UI 噪声 URL）
 
 - 真实一轮里混进 2 条非条目页候选（小红书「大家都在搜」指向 `https://www.xiaohongshu.com/`，抖音一条指向 `https://www.douyin.com/`）。新增 `src/modules/radar/logic/url-policy.ts`，按平台只放行条目页：

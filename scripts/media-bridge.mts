@@ -207,7 +207,8 @@ function writeJobScript(job: PublishJob, script: string): string {
 }
 
 const XHS_SCRIPT = (job: PublishJob) => `
-const images = (${JSON.stringify(job.images)}).map((item) => absolute(item)).filter(Boolean);
+// 生成脚本跑在 ego lite 里，拿不到桥接进程的路径工具；生成时就转绝对路径。
+const images = ${JSON.stringify(job.images.map((item) => absolute(item)).filter(Boolean))};
 const job = ${JSON.stringify({
   title: job.title,
   body: job.body,
@@ -300,7 +301,7 @@ if (!job.autoClick) {
     manual: true,
     message: "已填写，停在发布按钮前，等你点发布",
   }));
-  await task.finish({ keep: true });
+  await task.finish({ keep: "all" });
   process.exit(0);
 }
 
@@ -320,7 +321,7 @@ if (clicked !== "called") {
     manual: true,
     message: "已填写，但发布按钮没点下去（" + clicked + "），请手点发布",
   }));
-  await task.finish({ keep: true });
+  await task.finish({ keep: "all" });
   process.exit(0);
 }
 await page.waitForTimeout(5000);
@@ -332,7 +333,7 @@ console.log("MEDIA_RESULT:" + JSON.stringify(
     ? { ok: true, externalUrl: null, message: "已点击发布，页面显示发布成功" }
     : { ok: false, message: "点了发布，但没有看到成功提示：" + text.slice(0, 120) }
 ));
-await task.finish({ keep: true });
+await task.finish({ keep: "all" });
 `;
 
 async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
@@ -358,20 +359,25 @@ async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
  * 都返回 manual 并说明原因，不点发布、不写假 URL。一个工单一次，不批量。
  */
 const DOUYIN_SCRIPT = (job: PublishJob) => `
-const images = (${JSON.stringify(job.images)}).map((item) => absolute(item)).filter(Boolean);
+// 生成脚本跑在 ego lite 里，拿不到桥接进程的路径工具；生成时就转绝对路径。
+const images = ${JSON.stringify(job.images.map((item) => absolute(item)).filter(Boolean))};
 const job = ${JSON.stringify({
   title: job.title,
   body: job.body,
   tags: job.tags,
   autoClick: job.autoClick,
 })};
+// ego lite 不按桥接进程的 cwd 解析相对路径；setInputFiles 必须收到绝对路径。
+job.images = images;
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 const finish = async (payload) => {
   emit(payload);
   try {
-    if (task) await task.finish({ keep: true });
+    if (task) await task.finish({ keep: "all" });
   } catch {}
+  // stdout 走管道时是异步写；立刻 exit 会丢掉最后一行，桥接就只看到空结果。
+  await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 };
 try {
@@ -393,11 +399,11 @@ ${spaceOwnershipSource({
     return /扫码登录|登录后发布|手机号登录|验证码登录/.test(document.body.innerText || "");
   });
   if (loggedOut) {
-    return finish({ ok: false, manual: true, message: "抖音登录态失效了，先运行 npm run media:login 扫码，再发。" });
+    await finish({ ok: false, manual: true, message: "抖音登录态失效了，先运行 npm run media:login 扫码，再发。" });
   }
 
   if (job.images.length === 0) {
-    return finish({ ok: false, manual: true, message: "抖音图文至少需要一张图，先给这一期配图。" });
+    await finish({ ok: false, manual: true, message: "抖音图文至少需要一张图，先给这一期配图。" });
   }
 
   // 先找图片上传框；没有就切到「发布图文」，找不到就当页面改版，不猜视频入口。
@@ -412,7 +418,7 @@ ${spaceOwnershipSource({
     imageIndex = await findImageInput();
   }
   if (imageIndex < 0) {
-    return finish({ ok: false, manual: true, message: "没找到抖音图文的图片上传入口，页面可能改版了，请手动发布。" });
+    await finish({ ok: false, manual: true, message: "没找到抖音图文的图片上传入口，页面可能改版了，请手动发布。" });
   }
   await page.setInputFiles("css=input[type=file] >> nth=" + imageIndex, job.images);
   await page.waitForTimeout(Math.min(20000, 3000 + job.images.length * 1500));
@@ -423,7 +429,7 @@ ${spaceOwnershipSource({
     .then(() => true)
     .catch(() => false);
   if (!titleVisible) {
-    return finish({ ok: false, manual: true, message: "没找到抖音图文的标题输入框，页面可能改版了，请手动发布。" });
+    await finish({ ok: false, manual: true, message: "没找到抖音图文的标题输入框，页面可能改版了，请手动发布。" });
   }
   await page.fill(titleSelector, job.title);
 
@@ -435,7 +441,7 @@ ${spaceOwnershipSource({
     .then(() => true)
     .catch(() => false);
   if (!editorVisible) {
-    return finish({ ok: false, manual: true, message: "没找到抖音图文的正文编辑框，页面可能改版了，请手动发布。" });
+    await finish({ ok: false, manual: true, message: "没找到抖音图文的正文编辑框，页面可能改版了，请手动发布。" });
   }
   await page.evaluate((text) => {
     const el = document.querySelector('div[contenteditable="true"]');
@@ -456,7 +462,7 @@ ${spaceOwnershipSource({
     };
   });
   if (filled.title < 1 || filled.body < 5) {
-    return finish({
+    await finish({
       ok: false,
       manual: true,
       message: "标题或正文没填上（标题 " + filled.title + " 字，正文 " + filled.body + " 字），请手动补一下。",
@@ -464,7 +470,7 @@ ${spaceOwnershipSource({
   }
 
   if (!job.autoClick) {
-    return finish({ ok: true, manual: true, message: "已填写，停在发布按钮前，等你点发布" });
+    await finish({ ok: true, manual: true, message: "已填写，停在发布按钮前，等你点发布" });
   }
 
   const clicked = await page.evaluate(() => {
@@ -486,20 +492,33 @@ ${spaceOwnershipSource({
     return "clicked";
   });
   if (clicked !== "clicked") {
-    return finish({ ok: false, manual: true, message: "已填写，但没找到可点的「发布」按钮，请手动发布。" });
+    await finish({ ok: false, manual: true, message: "已填写，但没找到可点的「发布」按钮，请手动发布。" });
   }
   await page.waitForTimeout(6000);
 
-  const text = await page.evaluate(() => document.body.innerText.slice(0, 2000));
-  const success = /发布成功|作品发布成功|已发布/.test(text);
-  return finish(
+  // 抖音发布成功后通常直接跳到内容管理，成功 toast 一闪而过；
+  // 只认 toast 会把真实成功记成失败，所以同时看页面去向与列表首条。
+  const state = await page.evaluate((title) => {
+    const text = document.body.innerText || "";
+    return {
+      text: text.slice(0, 2000),
+      manage: /\\/content\\/manage/.test(location.href),
+      listed: text.includes(title),
+    };
+  }, job.title);
+  const success = state.manage
+    ? state.listed
+    : /发布成功|作品发布成功|已发布/.test(state.text);
+  await finish(
     success
-      ? { ok: true, externalUrl: null, message: "已点击发布，页面显示发布成功" }
-      : { ok: false, message: "点了发布，但没有看到成功提示：" + text.slice(0, 120) },
+      ? { ok: true, externalUrl: null, message: "已点击发布，作品已出现在内容管理列表" }
+      : { ok: false, message: "点了发布，但没有看到成功提示：" + state.text.slice(0, 120) },
   );
 } catch (error) {
   if (task) await task.handOff().catch(() => {});
   emit({ ok: false, manual: true, message: "抖音发布失败（页面结构可能变了）：" + String(error).slice(0, 200) });
+  // stdout 走管道时是异步写；立刻 exit 会把这条失败原因丢掉。
+  await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 }
 `;
@@ -1831,6 +1850,43 @@ async function main(): Promise<void> {
         null,
         2,
       ),
+    );
+    return;
+  }
+
+  if (arg === "--dump-scripts") {
+    // 回归测试用：把六类浏览器脚本按固定工单生成出来，交给 node --check 校验语法。
+    // 只生成字符串，不连 ego、不打开页面。
+    const fixture: PublishJob = {
+      jobId: "check-scripts",
+      platform: "douyin",
+      title: "语法检查标题",
+      body: "第一段正文。\n\n第二段正文。\n\n{{flow}}\n\n{{data}}",
+      tags: ["测试"],
+      images: [
+        "data/ops/media-assets/episodes/check/cover.png",
+        "data/ops/media-assets/episodes/check/flow.png",
+        "data/ops/media-assets/episodes/check/data.png",
+      ],
+      coverPath: "data/ops/media-assets/episodes/check/cover.png",
+      mediaPath: null,
+      collectionId: null,
+      collectionName: null,
+      collectionDescription: null,
+      autoClick: false,
+    };
+    const radar = getRadarSource("xiaohongshu");
+    if (!radar) throw new Error("选题雷达缺少小红书来源配置");
+    const works = [{ id: "note1", url: "https://www.xiaohongshu.com/explore/abc123" }];
+    console.log(
+      JSON.stringify({
+        xiaohongshu: XHS_SCRIPT(fixture),
+        douyin: DOUYIN_SCRIPT(fixture),
+        wechat_mp_page: WECHAT_PAGE_SCRIPT(fixture),
+        xhs_comments: XHS_COMMENT_SCRIPT(works, 5, 2500),
+        metrics: METRICS_SCRIPT(works, 2500),
+        radar: RADAR_SCRIPT(radar),
+      }),
     );
     return;
   }
