@@ -35,7 +35,7 @@ import {
 } from "../src/modules/media";
 import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
-import { runModelCostSyncTick } from "../src/modules/model-cost";
+import { runModelCostSyncTick, collectCostChannelsTick } from "../src/modules/model-cost";
 import { runAutoVideoMetricCollectTick } from "../src/modules/video";
 
 try {
@@ -463,6 +463,37 @@ async function tickOnce(): Promise<void> {
       };
     }
 
+    // 花费实时看板（ADR-105）：每个 tick 按渠道轮询间隔取一次余额。
+    // 只调余额接口，不开浏览器、不自动重试；失败写运行记录，
+    // 不影响发布、装配与其它运营动作。
+    let costChannels: unknown = null;
+    try {
+      const result = await collectCostChannelsTick(handle.db, ownerActor);
+      costChannels = {
+        startedAt: result.startedAt,
+        finishedAt: result.finishedAt,
+        results: result.results,
+        skipped: result.skipped,
+      };
+      for (const item of result.results) {
+        if (item.status === "ok") {
+          console.log(
+            stamp(),
+            "花费采集：",
+            item.name,
+            `余额 ${item.balanceFen ?? "—"} 分`,
+            `今日消耗 ${item.consumptionFen ?? "—"} 分`,
+          );
+        } else {
+          console.log(stamp(), "花费采集失败 / 跳过：", item.name, item.reason);
+        }
+      }
+    } catch (error) {
+      // 采集失败只记录；页面仍能看到上一份快照与滞后原因。
+      console.log(stamp(), "花费采集失败：", error);
+      costChannels = { status: "failed", reason: String(error).slice(0, 200) };
+    }
+
     // 数据反馈（ADR-096）：每周固定窗口跑一次，默认周一 06:30；同一天只保留一份结果。
     let feedback: unknown = null;
     try {
@@ -579,6 +610,7 @@ async function tickOnce(): Promise<void> {
       metricsCollect,
       videoMetricsCollect,
       modelCost,
+      costChannels,
       feedback,
       pendingPublish,
       bridge,

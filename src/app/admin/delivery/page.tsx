@@ -1,11 +1,10 @@
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import type { AdminTocItem } from "@/components/admin-toc";
+import { CostDashboard } from "@/components/cost-dashboard";
 import { DeliveryCostForm } from "@/components/delivery-cost-form";
 import { ListingAssetLinks } from "@/components/listing-asset-links";
-import { ModelCostControls } from "@/components/model-cost-controls";
 import { Icon } from "@/components/icon";
 import { formatFen, localDateKey } from "@/lib/commerce";
-import { formatDateTime } from "@/lib/content-format";
 import {
   capabilityLabel,
   deliveryOverview,
@@ -13,7 +12,7 @@ import {
   orderAttributionOverview,
 } from "@/modules/delivery";
 import type { OrderAttributionItem } from "@/modules/delivery";
-import { modelCostPanel } from "@/modules/model-cost";
+import { costDashboard } from "@/modules/model-cost";
 import { COST_CATEGORY_LABELS } from "@/lib/delivery";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
@@ -36,26 +35,6 @@ const ATTRIBUTION_STATUS_LABELS = {
   manual: "手工记账",
 } as const;
 
-const MODEL_COST_SOURCE_LABELS = {
-  api: "余额接口",
-  page: "用量页",
-  "api+page": "接口 + 用量页",
-} as const;
-
-const MODEL_COST_STATUS_LABELS = {
-  ok: "正常",
-  partial: "部分",
-  skipped: "跳过",
-  failed: "失败",
-} as const;
-
-const MODEL_COST_SOURCE_STATUS_LABELS = {
-  ok: "正常",
-  skipped: "跳过",
-  failed: "失败",
-  unavailable: "不可用",
-} as const;
-
 const TOC: readonly AdminTocItem[] = [
   { id: "delivery-overview", label: "本月概览" },
   { id: "delivery-channels", label: "销售渠道" },
@@ -63,7 +42,7 @@ const TOC: readonly AdminTocItem[] = [
   { id: "delivery-orders", label: "订单归因" },
   { id: "delivery-listing-assets", label: "商品↔资产" },
   { id: "delivery-costs", label: "经营开支" },
-  { id: "delivery-model-cost", label: "模型成本" },
+  { id: "delivery-model-cost", label: "花费" },
   { id: "delivery-daily", label: "本月每日" },
 ];
 
@@ -95,7 +74,7 @@ export default async function DeliveryPage() {
   const attribution = orderAttributionOverview(db, session.sub);
   const listingAssets = await fetchListingAssetOverview(db, session.sub);
   const analysis = overview.analysis;
-  const modelCost = modelCostPanel(db, session.sub, now);
+  const costOverview = costDashboard(db, session.sub, now);
   const canWrite = hasPermission(session, "settings:write");
   const vocabulary = listVocabulary(db);
   const mediumName = new Map(overview.mediums.map((item) => [item.id, item.name]));
@@ -393,157 +372,16 @@ export default async function DeliveryPage() {
       <section
         className="admin-zone admin-anchor"
         id="delivery-model-cost"
-        aria-label="模型成本"
+        aria-label="花费"
       >
         <div className="admin-zone-head">
-          <h2>模型成本</h2>
+          <h2>花费</h2>
           <p>
-            DeepSeek 当前余额与逐日用量自动归集。只在这里展示，不进入收入看板，也不自动写成经营开支。
-            余额读官方接口；逐日费用由本机桥接只读打开用量页，读不到就记跳过。
+            DeepSeek 余额每 10 分钟读一次；今日消耗 = 当天首条余额 − 当天最新余额（充值单独标出，不计入消耗）。
+            只在这里展示，不进入收入看板，也不自动写成经营开支。
           </p>
         </div>
-
-        <section className="admin-stats" aria-label="模型成本概览">
-          <div className="admin-stat">
-            <span className="admin-stat-icon" aria-hidden="true">
-              <Icon name="database" size={18} />
-            </span>
-            <div>
-              <strong>
-                {modelCost.latestBalance?.balanceFen !== null &&
-                modelCost.latestBalance?.balanceFen !== undefined
-                  ? formatFen(modelCost.latestBalance.balanceFen)
-                  : "还没有余额"}
-              </strong>
-              <span>
-                当前余额
-                {modelCost.latestBalance
-                  ? `（${modelCost.latestBalance.currency}）`
-                  : ""}
-              </span>
-            </div>
-          </div>
-          <div className="admin-stat">
-            <span className="admin-stat-icon" aria-hidden="true">
-              <Icon name="sparkles" size={18} />
-            </span>
-            <div>
-              <strong>{modelCost.monthDays > 0 ? formatFen(modelCost.monthCostFen) : "—"}</strong>
-              <span>本月模型费用（{modelCost.monthDays} 天有数据）</span>
-            </div>
-          </div>
-          <div className="admin-stat">
-            <span className="admin-stat-icon" aria-hidden="true">
-              <Icon name="clock" size={18} />
-            </span>
-            <div>
-              <strong>
-                {formatDateTime(
-                  modelCost.lastSnapshot?.updatedAt ?? modelCost.latestRun?.finishedAt,
-                )}
-              </strong>
-              <span>
-                最后更新
-                {modelCost.lastSnapshot
-                  ? `（${MODEL_COST_SOURCE_LABELS[modelCost.lastSnapshot.source]}）`
-                  : ""}
-              </span>
-            </div>
-          </div>
-          <div className="admin-stat">
-            <span className="admin-stat-icon" aria-hidden="true">
-              <Icon name="settings" size={18} />
-            </span>
-            <div>
-              <strong>
-                {modelCost.settings.enabled
-                  ? `每天 ${String(modelCost.settings.syncHour).padStart(2, "0")}:00 后`
-                  : "已关闭"}
-              </strong>
-              <span>自动采集</span>
-            </div>
-          </div>
-        </section>
-
-        {modelCost.latestRun &&
-        (modelCost.latestRun.status === "skipped" || modelCost.latestRun.status === "failed") ? (
-          <p className="form-hint">
-            上次采集：{MODEL_COST_STATUS_LABELS[modelCost.latestRun.status]} ·{" "}
-            {modelCost.latestRun.reason ?? "没有可读原因"}（余额{" "}
-            {MODEL_COST_SOURCE_STATUS_LABELS[modelCost.latestRun.balanceStatus]}，用量{" "}
-            {MODEL_COST_SOURCE_STATUS_LABELS[modelCost.latestRun.usageStatus]}）
-          </p>
-        ) : null}
-
-        <section className="panel admin-table-panel" aria-label="最近 7 天模型费用">
-          <div className="panel-heading">
-            <div>
-              <h2>最近 7 天每日费用</h2>
-              <p>
-                费用按 DeepSeek 用量页显示的金额记，单位元；token 读不到时显示「—」。
-                本月合计只累加已采集到的日期。
-              </p>
-            </div>
-          </div>
-          {modelCost.recentDays.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-copy">
-                <strong>还没有模型费用数据</strong>
-                <p>
-                  到点自动采集，或点下方「立即采集一次」。没配置 DeepSeek Key /
-                  本机桥接未启动 / 用量页需要登录时会记跳过，不写假数。
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="admin-table-scroll">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th scope="col">日期</th>
-                    <th scope="col">费用</th>
-                    <th scope="col">输入 tokens</th>
-                    <th scope="col">输出 tokens</th>
-                    <th scope="col">合计 tokens</th>
-                    <th scope="col">来源</th>
-                    <th scope="col">状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {modelCost.recentDays.map((day) => (
-                    <tr key={day.id}>
-                      <td>{day.snapshotDate}</td>
-                      <td>{day.dailyCostFen === null ? "—" : formatFen(day.dailyCostFen)}</td>
-                      <td>
-                        {day.dailyInputTokens === null
-                          ? "—"
-                          : day.dailyInputTokens.toLocaleString("zh-CN")}
-                      </td>
-                      <td>
-                        {day.dailyOutputTokens === null
-                          ? "—"
-                          : day.dailyOutputTokens.toLocaleString("zh-CN")}
-                      </td>
-                      <td>
-                        {day.dailyTotalTokens === null
-                          ? "—"
-                          : day.dailyTotalTokens.toLocaleString("zh-CN")}
-                      </td>
-                      <td>{MODEL_COST_SOURCE_LABELS[day.source]}</td>
-                      <td>{MODEL_COST_STATUS_LABELS[day.status]}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        {canWrite ? (
-          <ModelCostControls settings={modelCost.settings} />
-        ) : (
-          <p>当前账号只能看模型成本，不能改自动采集开关。</p>
-        )}
+        <CostDashboard initial={costOverview} />
       </section>
 
       <section

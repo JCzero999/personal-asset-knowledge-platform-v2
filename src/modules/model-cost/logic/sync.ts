@@ -133,7 +133,7 @@ interface BalanceResolution {
 }
 
 /** 只接受 DeepSeek 配置；不是 DeepSeek 就不拿别的供应商 Key 去调余额接口。 */
-function resolveDeepSeekKey(
+export function resolveDeepSeekKey(
   db: AppDatabase,
   explicitKey: string | undefined,
 ): BalanceResolution {

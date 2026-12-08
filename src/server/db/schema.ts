@@ -2591,3 +2591,144 @@ export const aiNewsRuns = sqliteTable(
 
 export type AiNewsRunRow = typeof aiNewsRuns.$inferSelect;
 export type NewAiNewsRunRow = typeof aiNewsRuns.$inferInsert;
+
+/**
+ * 花费渠道配置（ADR-105）。
+ *
+ * 让「花费看板」可以接多个渠道：DeepSeek 只是第一行，以后加渠道只加一行
+ * 配置 + 一个取数函数，不改表结构、不改页面。旧的 `model_cost_*` 表保持
+ * 不动，新页面统一读 `cost_channels / cost_snapshots / cost_sync_runs`。
+ */
+export const costChannels = sqliteTable(
+  "cost_channels",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    /** 稳定渠道码，例如 `deepseek`。 */
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    /** 供应商标识，例如 `deepseek`。 */
+    provider: text("provider").notNull(),
+    /** 余额单位 / 币种，例如 `CNY`。 */
+    unit: text("unit").notNull().default("CNY"),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    /** 轮询间隔（分钟）；运营循环每 10 分钟一轮，到点才取数。 */
+    pollIntervalMinutes: integer("poll_interval_minutes").notNull().default(10),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("cost_channels_code_check", sql`length(code) between 1 and 40`),
+    check("cost_channels_name_check", sql`length(name) between 1 and 80`),
+    check("cost_channels_unit_check", sql`length(unit) between 1 and 16`),
+    check("cost_channels_enabled_check", sql`enabled in (0, 1)`),
+    check(
+      "cost_channels_interval_check",
+      sql`poll_interval_minutes between 1 and 1440`,
+    ),
+    uniqueIndex("cost_channels_owner_code_uq").on(table.ownerSub, table.code),
+    index("cost_channels_owner_idx").on(table.ownerSub),
+  ],
+);
+
+export type CostChannelRow = typeof costChannels.$inferSelect;
+export type NewCostChannelRow = typeof costChannels.$inferInsert;
+
+/**
+ * 花费余额快照（ADR-105）。
+ *
+ * 每成功取数一次写一行，同一天保留多条，不做按日 upsert。金额统一存「分」
+ * 整数；`consumption_fen` 是当天截至这条快照的累计消耗（不含充值），
+ * `recharge_fen` 是当天截至这条快照的累计充值。跨天从 0 重新累计。
+ *
+ * 失败不写快照，写 `cost_sync_runs` 的 status / reason；raw_summary 只存
+ * 脱敏后的字段摘要，不存 API Key、Authorization 或完整响应。
+ */
+export const costSnapshots = sqliteTable(
+  "cost_snapshots",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    channelCode: text("channel_code").notNull(),
+    /** 取数时间，UTC ISO。 */
+    capturedAt: text("captured_at").notNull(),
+    /** 本机日期 YYYY-MM-DD，用来跨天重置与按日汇总。 */
+    localDate: text("local_date").notNull(),
+    currency: text("currency").notNull().default("CNY"),
+    balanceFen: integer("balance_fen"),
+    /** 当天累计消耗（同币种、不含充值）。 */
+    consumptionFen: integer("consumption_fen"),
+    /** 当天累计充值（余额上升的部分）。 */
+    rechargeFen: integer("recharge_fen").notNull().default(0),
+    source: text("source").notNull().default("api"),
+    status: text("status").notNull().default("ok"),
+    rawSummary: text("raw_summary"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check("cost_snapshots_date_check", sql`length(local_date) = 10`),
+    check(
+      "cost_snapshots_balance_check",
+      sql`balance_fen IS NULL OR balance_fen >= 0`,
+    ),
+    check(
+      "cost_snapshots_consumption_check",
+      sql`consumption_fen IS NULL OR consumption_fen >= 0`,
+    ),
+    check("cost_snapshots_recharge_check", sql`recharge_fen >= 0`),
+    check("cost_snapshots_status_check", sql`status in ('ok', 'partial')`),
+    check(
+      "cost_snapshots_raw_check",
+      sql`raw_summary IS NULL OR length(raw_summary) <= 2000`,
+    ),
+    index("cost_snapshots_owner_channel_time_idx").on(
+      table.ownerSub,
+      table.channelCode,
+      table.capturedAt,
+    ),
+    index("cost_snapshots_owner_channel_date_idx").on(
+      table.ownerSub,
+      table.channelCode,
+      table.localDate,
+    ),
+  ],
+);
+
+export type CostSnapshotRow = typeof costSnapshots.$inferSelect;
+export type NewCostSnapshotRow = typeof costSnapshots.$inferInsert;
+
+/**
+ * 花费取数运行记录（ADR-105）。
+ *
+ * 每次尝试（成功 / 失败 / 跳过）写一条，失败也保留可读原因。页面用最近一条
+ * 判断「数据滞后」的原因；不写假快照。
+ */
+export const costSyncRuns = sqliteTable(
+  "cost_sync_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    channelCode: text("channel_code").notNull(),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    balanceFen: integer("balance_fen"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check("cost_sync_runs_status_check", sql`status in ('ok', 'failed', 'skipped')`),
+    check("cost_sync_runs_reason_check", sql`reason IS NULL OR length(reason) <= 300`),
+    check(
+      "cost_sync_runs_balance_check",
+      sql`balance_fen IS NULL OR balance_fen >= 0`,
+    ),
+    index("cost_sync_runs_owner_channel_started_idx").on(
+      table.ownerSub,
+      table.channelCode,
+      table.startedAt,
+    ),
+  ],
+);
+
+export type CostSyncRunRow = typeof costSyncRuns.$inferSelect;
+export type NewCostSyncRunRow = typeof costSyncRuns.$inferInsert;

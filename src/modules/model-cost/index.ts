@@ -77,3 +77,49 @@ export type {
   UsagePagePayload,
   UsageParseResult,
 } from "./logic/usage-page";
+
+/* ---------------- 花费实时看板（ADR-105） ---------------- */
+
+export {
+  computeConsumption,
+  todayConsumption,
+} from "./logic/cost-consumption";
+export type {
+  BalancePoint,
+  ConsumptionSummary,
+} from "./logic/cost-consumption";
+export {
+  COST_CHANNEL_DEFINITIONS,
+  DEEPSEEK_COST_CHANNEL,
+  findCostChannelDefinition,
+} from "./logic/cost-channels";
+export type {
+  CostChannelAttempt,
+  CostChannelAttemptStatus,
+  CostChannelCollectOptions,
+  CostChannelDefinition,
+} from "./logic/cost-channels";
+export {
+  collectCostChannelsTick,
+  ensureCostChannels,
+} from "./logic/cost-collect";
+export type {
+  CostCollectOptions,
+  CostCollectResult,
+  CostCollectSkipped,
+  CostCollectTickOutcome,
+} from "./logic/cost-collect";
+export {
+  COST_DASHBOARD_DAYS,
+  COST_REALTIME_WINDOW_MS,
+  COST_STALE_WINDOW_MS,
+  costDashboard,
+  freshnessOf,
+} from "./logic/cost-dashboard";
+export type {
+  CostChannelView,
+  CostDashboardView,
+  CostDayView,
+  CostFreshness,
+  CostRunStatus,
+} from "./logic/cost-dashboard";
