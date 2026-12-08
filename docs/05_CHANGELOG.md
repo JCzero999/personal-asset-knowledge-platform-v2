@@ -6,7 +6,7 @@
 - 订单同步：新订单写入 `revenue_entries.xianyu_item_id`，并自动登记商品为未关联。未改金额、日期、订单号与收入口径。
 - 接口：`GET/POST /api/admin/listing-assets`（`system:read` / `settings:write`），支持 link / unlink / register（手动登记商品 ID + 标题）；资产选择复用 `/api/objects`。
 - 页面：`/admin/delivery` 新增「商品 ↔ 资产」区与目录锚点；「订单归因」增加「按资产」表。首页入口、交付流程与其他功能不变。
-- 真实库（只读）：`revenue_entries` 0 条、`commerce_listings` 1 条 `skipped`，订单侧可关联商品 0；本机 9000 端口存活但 `XIANYU_BRIDGE_TOKEN` 失效（`/api/v1/items` 401），在售列表读不到，当前真实可关联商品总数为 0。迁移只在真实库副本上验证通过，真实库未执行。
+- 真实库（只读）：`revenue_entries` 0 条、`commerce_listings` 1 条 `skipped`，订单侧可关联商品 0；本机 9000 端口存活但 `XIANYU_BRIDGE_TOKEN` 失效（`/api/v1/items` 401），在售列表读不到，当前真实可关联商品总数为 0。迁移 0039/0040 已于 2026-12-08 按既有路径应用到真实库（先 `VACUUM INTO` 备份），`__drizzle_migrations=41`。
 - 测试：新增 `tests/modules/listing-assets.test.ts` 5 条；全量 130 文件 / 1470 通过 / 5 跳过。迁移计数断言从 40 更新到 41。
 
 ## 2026-12-09（数据反馈与内容迭代 v1：模板归属 + 分桶门槛 + 每周建议）
