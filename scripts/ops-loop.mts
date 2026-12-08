@@ -16,7 +16,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "
 import { syncOrders } from "../src/modules/delivery/logic/order-sync";
 import { ensureXianyuTokenFresh, xianyuFetch } from "../src/modules/delivery";
 import { runDemandCollectTick } from "../src/modules/demand";
-import { runRadarCollectTick } from "../src/modules/radar";
+import { runKeywordCloudTick, runRadarCollectTick } from "../src/modules/radar";
 import { runAiNewsCollectTick } from "../src/modules/ai-news";
 import {
   collectOwnComments,
@@ -276,6 +276,29 @@ async function tickOnce(): Promise<void> {
     } catch (error) {
       console.log(stamp(), "AI 热点采集失败：", error);
       aiNews = { status: "failed", reason: String(error).slice(0, 200) };
+    }
+
+    // 关键词词云（ADR-106）：AIHOT 采集后每天生成一次；没有新数据就沿用
+    // 上一份并标注。失败只记录，不拖垮雷达、发布与其它 tick。
+    let keywordCloud: unknown = null;
+    try {
+      const result = await runKeywordCloudTick(handle.db, ownerActor);
+      if (result) {
+        keywordCloud = {
+          status: result.status,
+          wordCount: result.wordCount,
+          reason: result.reason,
+        };
+        console.log(
+          stamp(),
+          "关键词词云：",
+          result.status,
+          result.status === "ok" ? `${result.wordCount} 个词` : result.reason ?? "",
+        );
+      }
+    } catch (error) {
+      console.log(stamp(), "关键词词云生成失败：", error);
+      keywordCloud = { status: "failed", reason: String(error).slice(0, 200) };
     }
 
     let media: unknown = null;
@@ -604,6 +627,7 @@ async function tickOnce(): Promise<void> {
       demand,
       radar,
       aiNews,
+      keywordCloud,
       media,
       assembly,
       comments,

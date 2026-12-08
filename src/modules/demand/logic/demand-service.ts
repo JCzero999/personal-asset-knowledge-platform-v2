@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ne, sql } from "drizzle-orm";
 
 import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
 import type {
@@ -8,6 +8,7 @@ import type {
   DemandTopicView,
 } from "@/lib/demand-topic";
 import { isDemandListFilter } from "@/lib/demand-topic";
+import type { KeywordCloudSourceDoc } from "@/lib/keyword-cloud";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
@@ -78,8 +79,36 @@ export function listDemandTopics(
   return { items: rows.map(toView), counts: demandTopicCounts(db) };
 }
 
-export function parseDemandListFilter(raw: string | null): DemandListFilter {
-  if (!raw || raw === "pending") return "pending";
+/**
+ * 词云只读数据源（ADR-106）：窗口内的需求题目。不分渠道、不含被拒绝的题。
+ * 只返回题目文本与收集时间，不返回审核备注。
+ */
+export function listDemandCloudSource(
+  db: AppDatabase,
+  sinceIso: string,
+  limit = 300,
+): KeywordCloudSourceDoc[] {
+  const bounded = Math.max(1, Math.min(limit, 500));
+  return db
+    .select({
+      topicText: demandTopics.topicText,
+      collectedAt: demandTopics.collectedAt,
+    })
+    .from(demandTopics)
+    .where(and(gte(demandTopics.collectedAt, sinceIso), ne(demandTopics.status, "rejected")))
+    .orderBy(desc(demandTopics.collectedAt), desc(demandTopics.id))
+    .limit(bounded)
+    .all()
+    .map((row) => ({
+      title: row.topicText,
+      summary: "",
+      effectiveAt: row.collectedAt,
+      source: "demand" as const,
+      sourceCategory: null,
+    }));
+}
+
+export function parseDemandListFilter(raw: string | null): DemandListFilter {  if (!raw || raw === "pending") return "pending";
   if (!isDemandListFilter(raw)) {
     throw new ValidationError("状态筛选只能是待审核、已通过、已拒绝或全部", { field: "status" });
   }

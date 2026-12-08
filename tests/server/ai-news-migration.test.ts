@@ -174,7 +174,7 @@ describe("0044 AI 热点迁移", () => {
         reopened.sqlite
           .prepare("select count(*) as n from __drizzle_migrations")
           .get(),
-      ).toEqual({ n: 48 });
+      ).toEqual({ n: 49 });
       expect(
         reopened.sqlite
           .prepare("select count(*) as n from demand_topics")
@@ -212,7 +212,7 @@ describe("0044 AI 热点迁移", () => {
           after.sqlite
             .prepare("select count(*) as n from __drizzle_migrations")
             .get(),
-        ).toEqual({ n: 48 });
+        ).toEqual({ n: 49 });
       } finally {
         after.close();
       }

@@ -106,6 +106,7 @@ describe("平台壳", () => {
       "media.leads",
       "media.comments",
       "radar.scan",
+      "radar.keyword-cloud",
       "structure.templates",
       "video.storyboard",
       "model-cost.summary",

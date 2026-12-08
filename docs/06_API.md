@@ -2399,6 +2399,24 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 - **转需求**：只生成 `channel=aihot`、`status=pending` 的需求主题，不自动 approved、不自动装配、不发文。
 - **失败可见**：一个接口失败记 `partial`，两个都失败记 `failed`，原因写 `ai_news_runs` 并在页面显示。
 
+### 7.18 领域关键词词云（ADR-106）
+
+需求主题页顶部的词云。数据只来自已采集的 AIHOT 精选 / 热榜、选题雷达候选、需求主题与手动关键词；**不新增外部采集**，不抓私域，不编词。
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/keyword-cloud` | `system:read` | `{ snapshot, keywords, cooldownRemainingMs, lastAttemptAt }`；快照含日期、生成时间、`stale`、词列表（`word / normalized / category / categoryLabel / weight / rank / sourceCount / sourceStats / lastSeenAt`）；只读 |
+| POST | `/api/admin/keyword-cloud` | `settings:write` | 手动重算一次；受 5 分钟冷却；返回 `{ status: "ok" \| "skipped" \| "stale" \| "failed", reason, generatedAt, wordCount, snapshot }` |
+| POST | `/api/admin/radar/keywords` | `settings:write` | `{ action: "add" \| "remove", keyword }`；复用 `radar_settings.keywords`，返回 `{ keywords, changed, reason }`；重复 / 超上限 / 不存在都返回 `changed=false` 与原因 |
+
+几条边界：
+
+- **五类**：`hot` 热点、`tool` 工具、`policy` 政策、`frontier` 前沿、`career` 求职转行；优先站点分类与本地规则，规则不确定的词一次批量模型归类并缓存进 `keyword_cloud_category_cache`，同词不重复调用。
+- **权重**：频次 × 新鲜度（24 小时内 1，超过 24 小时到 7 天线性降到 0.4，超过 7 天不计）× 来源权重（精选 1.0 > 热榜 0.85 > 雷达 0.6 > 需求 0.5 > 手动 0.45），归一化 0–1，取前 80 个。
+- **快照**：`keyword_cloud_snapshots` 每天一份；同一天重算只覆盖当天这份 owner 的行，旧日期保留。调度在没有新数据时沿用上一份并标 `stale`。
+- **点选**：加入 / 移除直接改雷达关键词；下一轮选题雷达抓取会用到。最多 20 个词，超出不静默丢弃，返回原因。
+- **刷新冷却**：手动重算 5 分钟一次；生成只读本地已采集数据，不触发 AIHOT 或平台请求。
+
 ---
 
 

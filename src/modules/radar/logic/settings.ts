@@ -15,6 +15,7 @@ import {
   DEFAULT_RADAR_KEYWORDS,
   normalizeRadarKeywords,
   parseStoredRadarKeywords,
+  RADAR_KEYWORDS_MAX,
 } from "./keywords";
 
 /**
@@ -150,4 +151,58 @@ export function saveRadarSettings(
   });
 
   return readRadarSettings(db, actor.sub);
+}
+
+export interface RadarKeywordMutation {
+  keywords: string[];
+  changed: boolean;
+  reason: string | null;
+}
+
+function sameKeyword(a: string, b: string): boolean {
+  return a.normalize("NFKC").toLowerCase() === b.normalize("NFKC").toLowerCase();
+}
+
+/**
+ * 词云点选用的「加入 / 移除一个关键词」（ADR-106）。
+ *
+ * 复用 same settings 存储：下一轮抓取真的会用到。重复加入与移除非现有词
+ * 不报错，返回 changed=false 与一句可展示原因；超过上限也不悄悄丢弃。
+ */
+export function mutateRadarKeyword(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: { action: "add" | "remove"; keyword: unknown },
+  now: Date = new Date(),
+): RadarKeywordMutation {
+  const word = normalizeRadarKeywords([input.keyword])[0] ?? "";
+  if (!word) throw new ValidationError("关键词不能为空", { field: "keyword" });
+  const current = readRadarSettings(db, actor.sub);
+
+  if (input.action === "add") {
+    if (current.keywords.some((item) => sameKeyword(item, word))) {
+      return { keywords: current.keywords, changed: false, reason: "已经在雷达关键词里" };
+    }
+    if (current.keywords.length >= RADAR_KEYWORDS_MAX) {
+      return {
+        keywords: current.keywords,
+        changed: false,
+        reason: `最多 ${RADAR_KEYWORDS_MAX} 个关键词，先删一个再加`,
+      };
+    }
+    const saved = saveRadarSettings(
+      db,
+      actor,
+      { keywords: [...current.keywords, word] },
+      now,
+    );
+    return { keywords: saved.keywords, changed: true, reason: null };
+  }
+
+  const next = current.keywords.filter((item) => !sameKeyword(item, word));
+  if (next.length === current.keywords.length) {
+    return { keywords: current.keywords, changed: false, reason: "不在雷达关键词里" };
+  }
+  const saved = saveRadarSettings(db, actor, { keywords: next }, now);
+  return { keywords: saved.keywords, changed: true, reason: null };
 }

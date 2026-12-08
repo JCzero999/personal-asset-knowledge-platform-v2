@@ -10,6 +10,7 @@ import {
   type AiNewsRunView,
   type AiNewsSummary,
 } from "@/lib/ai-news";
+import type { KeywordCloudSourceDoc } from "@/lib/keyword-cloud";
 import { isDateKey, localDateKey, localDayRange } from "@/lib/commerce";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
@@ -427,4 +428,47 @@ export function listAiNewsCandidates(db: AppDatabase, limit = 5): AiNewsItemView
 
 export function readAiNewsItem(db: AppDatabase, id: string): typeof aiNewsItems.$inferSelect | null {
   return db.select().from(aiNewsItems).where(eq(aiNewsItems.id, id)).get() ?? null;
+}
+
+export const AI_NEWS_CLOUD_LIMIT = 800;
+
+/**
+ * 词云只读数据源（ADR-106）：窗口内的标题、摘要、分类与生效时间。
+ * 不返回 raw_json；超过 7 天窗口的条目由调用方再过滤一次。
+ */
+export function listAiNewsCloudSource(
+  db: AppDatabase,
+  sinceIso: string,
+  limit = AI_NEWS_CLOUD_LIMIT,
+): KeywordCloudSourceDoc[] {
+  const bounded = Math.max(1, Math.min(limit, AI_NEWS_CLOUD_LIMIT));
+  const rows = db
+    .select({
+      title: aiNewsItems.title,
+      summary: aiNewsItems.summary,
+      category: aiNewsItems.category,
+      isSelected: aiNewsItems.isSelected,
+      publishedAt: aiNewsItems.publishedAt,
+      discoveredAt: aiNewsItems.discoveredAt,
+      lastSeenAt: aiNewsItems.lastSeenAt,
+    })
+    .from(aiNewsItems)
+    .where(or(gte(EFFECTIVE_TIME, sinceIso), gte(aiNewsItems.lastSeenAt, sinceIso)))
+    .orderBy(desc(EFFECTIVE_TIME), desc(aiNewsItems.id))
+    .limit(bounded)
+    .all();
+
+  const out: KeywordCloudSourceDoc[] = [];
+  for (const row of rows) {
+    const effectiveAt = row.publishedAt ?? row.discoveredAt ?? row.lastSeenAt;
+    if (effectiveAt < sinceIso) continue;
+    out.push({
+      title: row.title,
+      summary: row.summary,
+      effectiveAt,
+      source: row.isSelected ? "selected" : "hot",
+      sourceCategory: row.category,
+    });
+  }
+  return out;
 }

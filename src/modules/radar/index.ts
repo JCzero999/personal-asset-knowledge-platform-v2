@@ -17,6 +17,7 @@ export {
   dismissRadarCandidate,
   insertRadarCandidates,
   listRadarCandidates,
+  listRadarCloudSource,
   normalizeRadarCandidate,
   radarCandidateCounts,
   type ApproveRadarResult,
@@ -44,6 +45,20 @@ export {
 } from "./logic/fingerprint";
 export { isRadarItemUrl } from "./logic/url-policy";
 export {
+  KEYWORD_CLOUD_LAST_ATTEMPT_KEY,
+  KEYWORD_CLOUD_LAST_GENERATED_KEY,
+  KEYWORD_CLOUD_LAST_RUN_KEY,
+  generateKeywordCloud,
+  readKeywordCloudView,
+  readLatestKeywordCloud,
+  runKeywordCloudTick,
+  type GenerateKeywordCloudDeps,
+  type KeywordCloudClassifier,
+  type KeywordCloudClassifyResult,
+  type KeywordCloudGenerateResult,
+  type KeywordCloudGenerateStatus,
+} from "./logic/keyword-cloud";
+export {
   advanceRadarKeywordIndex,
   DEFAULT_RADAR_KEYWORDS,
   normalizeRadarKeywords,
@@ -64,6 +79,8 @@ export {
 export {
   defaultRadarSettings,
   isRadarSourceEnabled,
+  mutateRadarKeyword,
   readRadarSettings,
   saveRadarSettings,
+  type RadarKeywordMutation,
 } from "./logic/settings";

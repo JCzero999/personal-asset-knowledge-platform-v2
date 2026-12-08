@@ -1,7 +1,8 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 
 import { DomainError, isDomainError, NotFoundError } from "@/domain/errors";
 import { sanitizePublicUrl } from "@/lib/identity";
+import type { KeywordCloudSourceDoc } from "@/lib/keyword-cloud";
 import {
   RADAR_CANDIDATE_STATUSES,
   isRadarPlatform,
@@ -163,8 +164,43 @@ export function listRadarCandidates(
     .map(toView);
 }
 
-export function radarCandidateCounts(
+/**
+ * 词云只读数据源（ADR-106）：窗口内抓到的候选标题与 ≤120 字摘要。
+ * 不返回链接与作者账号；词云只关心词频与时间。
+ */
+export function listRadarCloudSource(
   db: AppDatabase,
+  ownerSub: string,
+  sinceIso: string,
+  limit = 300,
+): KeywordCloudSourceDoc[] {
+  const bounded = Math.max(1, Math.min(limit, 500));
+  return db
+    .select({
+      title: radarCandidates.title,
+      summary: radarCandidates.summary,
+      firstSeenAt: radarCandidates.firstSeenAt,
+    })
+    .from(radarCandidates)
+    .where(
+      and(
+        eq(radarCandidates.ownerSub, ownerSub),
+        gte(radarCandidates.firstSeenAt, sinceIso),
+      ),
+    )
+    .orderBy(desc(radarCandidates.firstSeenAt), desc(radarCandidates.id))
+    .limit(bounded)
+    .all()
+    .map((row) => ({
+      title: row.title,
+      summary: row.summary,
+      effectiveAt: row.firstSeenAt,
+      source: "radar" as const,
+      sourceCategory: null,
+    }));
+}
+
+export function radarCandidateCounts(  db: AppDatabase,
   ownerSub: string,
 ): RadarCandidateCounts {
   const rows = db

@@ -1,6 +1,6 @@
 # radar · 选题雷达 v1.1
 
-按领域关键词只读公开搜索 / 列表页，把标题、公开链接、列表里的热度 / 点赞 / 排名与 ≤120 字摘要写进 `radar_candidates`。候选先等人审核，通过后生成一条 `pending` 需求主题，再走 demand 的审核与 media 的装配。见 ADR-083、ADR-086。
+按领域关键词只读公开搜索 / 列表页，把标题、公开链接、列表里的热度 / 点赞 / 排名与 ≤120 字摘要写进 `radar_candidates`。候选先等人审核，通过后生成一条 `pending` 需求主题，再走 demand 的审核与 media 的装配。见 ADR-083、ADR-086、ADR-106。
 
 ## 入口
 
@@ -28,6 +28,17 @@
 - 每个来源每轮只取 1 个词，按 `radar:keyword_index:<platform>` 轮换；只有真正读到一页（`ok`）才前进，`skipped` / `failed` 留在同一个词上重试。按默认 5 个词、每源每天 ≤3 轮，两天内覆盖全部词。
 - 搜索轮次的候选 `signals` 写 `信号源=搜索:<词>`；feed 轮次不写。指纹仍只按标题，跨关键词重复标题只计 `duplicates`。
 
+## 领域关键词词云（ADR-106）
+
+- 位置：`/admin/demand-topics` 页面顶部；与手动关键词同一个存储。
+- 数据源：`ai_news_items`（AIHOT 精选 / 热榜）、`radar_candidates`、`demand_topics` 与 `radar_settings.keywords`；不新增外部采集，不抓私域，不编词。
+- 抽词：中文领域词典最长匹配 + `Intl.Segmenter`，相邻单字合并成 2–4 字词；英文保留 2–20 字符工具 / 模型名；去停用词与人名；大小写与同义词归一（ChatGPT / chatgpt → ChatGPT，人工智能 → AI）。
+- 权重：频次 × 新鲜度（24 小时内 1，7 天内线性降到 0.4，超过 7 天不计）× 来源权重（精选 1.0 > 热榜 0.85 > 雷达 0.6 > 需求 0.5 > 手动 0.45），归一化 0–1，取前 80 个。
+- 分类：`hot` 热点 / `tool` 工具 / `policy` 政策 / `frontier` 前沿 / `career` 求职转行；站点分类与规则优先，规则不确定的词一次批量模型归类并缓存，同词不重复调用；模型不可用时按规则兜底。
+- 快照：`keyword_cloud_snapshots` 每天一份；同日重算只覆盖当天的行，旧日期保留；没有新数据沿用上一份并标 `stale`。
+- 调度：`scripts/ops-loop.mts` 在 AIHOT 采集后每天生成一次；手动「刷新词云」5 分钟冷却，只读本地已采集数据。
+- 交互：字号随权重、颜色分五类；悬停显示来源条数与最近出现时间；点击加入 / 取消雷达关键词；最多 20 个词；移动端两列标签列表。
+
 ## 边界
 
 - **只收条目页（ADR-086 修订）。** 搜索页会混进「大家都在搜」、首页、登录跳转等 UI 噪声；落库前按平台校验 URL：
@@ -51,6 +62,7 @@
 - `radar_candidates`：候选；`status` 为 `pending / approved / dismissed / promoted`，`promoted_topic_id` 回指需求主题；`(owner_sub, fingerprint)` 唯一去重。
 - `radar_collect_runs`：每轮每个来源的状态、读到 / 过滤 / 新增 / 重复与原因；不存页面原文。
 - 关键词轮换索引：通用 `settings` 表的 `radar:keyword_index:<platform>`，成功读到一页后 +1。
+- 词云：`keyword_cloud_snapshots` 存每日词（归一化键、分类、权重、来源统计、最近出现时间）；`keyword_cloud_category_cache` 存规则不确定词的模型分类；生成状态写 `settings` 的 `keyword-cloud:last_run / last_attempt / last_generated`。
 - 需求渠道：`demand_topics.channel` 新增 `xiaohongshu / wechat_mp / bilibili / wechat_channels`；来源 `source_topic_id = radar:<候选 id>`。
 
 ## 失败与降级

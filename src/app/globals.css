@@ -9198,6 +9198,127 @@ a.object-main:hover small {
   width: 15px;
 }
 
+/* ---------- 领域关键词词云（ADR-106） ---------- */
+
+.keyword-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-6) var(--sp-4);
+}
+
+.keyword-cloud-meta {
+  align-items: center;
+  color: var(--text-3);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--fs-12);
+  gap: var(--sp-2) var(--sp-4);
+  justify-content: space-between;
+}
+
+.keyword-cloud-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+}
+
+.keyword-cloud-legend-item {
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.keyword-cloud-words {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  line-height: 1.2;
+}
+
+.keyword-cloud-word {
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--kc-size, 15px);
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 3px 5px;
+  transition: background 120ms ease, box-shadow 120ms ease;
+}
+
+.keyword-cloud-word:hover,
+.keyword-cloud-word:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.keyword-cloud-word:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.keyword-cloud-word.is-added {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-text);
+}
+
+.keyword-cloud-word:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.keyword-cloud-word.kc-cat-hot,
+.keyword-cloud-legend-item.kc-cat-hot { color: var(--danger-fg); }
+.keyword-cloud-word.kc-cat-tool,
+.keyword-cloud-legend-item.kc-cat-tool { color: var(--accent-text); }
+.keyword-cloud-word.kc-cat-policy,
+.keyword-cloud-legend-item.kc-cat-policy { color: var(--warn-fg); }
+.keyword-cloud-word.kc-cat-frontier,
+.keyword-cloud-legend-item.kc-cat-frontier { color: var(--info-fg); }
+.keyword-cloud-word.kc-cat-career,
+.keyword-cloud-legend-item.kc-cat-career { color: var(--green-600); }
+
+.keyword-cloud-hover {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  min-height: 18px;
+}
+
+.keyword-cloud-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0;
+}
+
+.keyword-cloud-empty {
+  padding: var(--sp-5) 0;
+}
+
+@media (max-width: 640px) {
+  .keyword-cloud {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+
+  .keyword-cloud-words {
+    display: grid;
+    gap: var(--sp-2);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .keyword-cloud-word {
+    background: var(--surface-2);
+    border-radius: var(--r-sm);
+    font-size: var(--fs-13);
+    overflow-wrap: anywhere;
+    padding: 7px 9px;
+    text-align: left;
+  }
+}
+
 @media (max-width: 640px) {
   .admin-section-stack { gap: var(--sp-5); }
   .admin-details,

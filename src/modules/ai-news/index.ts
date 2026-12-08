@@ -44,6 +44,7 @@ export {
   latestAiNewsRun,
   listAiNews,
   listAiNewsCandidates,
+  listAiNewsCloudSource,
   listAiNewsRuns,
   readAiNewsItem,
   readAiNewsLastAttempt,

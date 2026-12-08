@@ -136,7 +136,7 @@ describe("0038 抖音作品数据采集迁移", () => {
         upgraded.sqlite
           .prepare("select count(*) as n from __drizzle_migrations")
           .get(),
-      ).toEqual({ n: 48 });
+      ).toEqual({ n: 49 });
     } finally {
       upgraded.close();
     }
@@ -147,7 +147,7 @@ describe("0038 抖音作品数据采集迁移", () => {
         reopened.sqlite
           .prepare("select count(*) as n from __drizzle_migrations")
           .get(),
-      ).toEqual({ n: 48 });
+      ).toEqual({ n: 49 });
       expect(
         reopened.sqlite
           .prepare("select count(*) as n from media_metric_collect_runs")

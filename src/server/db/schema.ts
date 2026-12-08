@@ -1936,6 +1936,112 @@ export type RadarCollectRunRow = typeof radarCollectRuns.$inferSelect;
 export type NewRadarCollectRunRow = typeof radarCollectRuns.$inferInsert;
 
 /**
+ * 需求主题页的领域关键词词云快照（ADR-106）。
+ *
+ * 每天一份，一个词一行；同一天重算时只覆盖这份 owner 当天的行，旧日期
+ * 的历史保留。只存词、归一化键、分类、权重、来源条数与最近出现时间，
+ * 不存标题正文。数据来自 AIHOT、选题雷达、需求主题与手动关键词。
+ */
+export const keywordCloudSnapshots = sqliteTable(
+  "keyword_cloud_snapshots",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    /** 本机日期键 YYYY-MM-DD。 */
+    localDate: text("local_date").notNull(),
+    generatedAt: text("generated_at").notNull(),
+    trigger: text("trigger").notNull().default("schedule"),
+    word: text("word").notNull(),
+    /** NFKC + 小写后的键，用于同日覆盖与去重。 */
+    normalized: text("normalized").notNull(),
+    category: text("category").notNull(),
+    /** 0–1 的归一化权重。 */
+    weight: real("weight").notNull(),
+    rank: integer("rank").notNull(),
+    sourceCount: integer("source_count").notNull().default(0),
+    /** 来源条数 JSON：selected / hot / radar / demand / manual。 */
+    sourceStats: text("source_stats").notNull().default("{}"),
+    lastSeenAt: text("last_seen_at"),
+  },
+  (table) => [
+    check("keyword_cloud_snapshots_date_check", sql`length(local_date) = 10`),
+    check(
+      "keyword_cloud_snapshots_trigger_check",
+      sql`trigger in ('schedule', 'manual')`,
+    ),
+    check(
+      "keyword_cloud_snapshots_category_check",
+      sql`category in ('hot', 'tool', 'policy', 'frontier', 'career')`,
+    ),
+    check(
+      "keyword_cloud_snapshots_word_check",
+      sql`length(word) >= 1 AND length(word) <= 40`,
+    ),
+    check(
+      "keyword_cloud_snapshots_weight_check",
+      sql`weight >= 0 AND weight <= 1`,
+    ),
+    check("keyword_cloud_snapshots_rank_check", sql`rank >= 1`),
+    check(
+      "keyword_cloud_snapshots_source_count_check",
+      sql`source_count >= 0`,
+    ),
+    check(
+      "keyword_cloud_snapshots_source_stats_check",
+      sql`length(source_stats) <= 500`,
+    ),
+    uniqueIndex("keyword_cloud_snapshots_owner_date_word_uq").on(
+      table.ownerSub,
+      table.localDate,
+      table.normalized,
+    ),
+    index("keyword_cloud_snapshots_owner_date_rank_idx").on(
+      table.ownerSub,
+      table.localDate,
+      table.rank,
+    ),
+  ],
+);
+
+export type KeywordCloudSnapshotRow = typeof keywordCloudSnapshots.$inferSelect;
+export type NewKeywordCloudSnapshotRow = typeof keywordCloudSnapshots.$inferInsert;
+
+/**
+ * 词云分类缓存（ADR-106）。规则不确定的词交给模型归一次类后写这里，
+ * 同一个归一化键以后直接读缓存，不重复调用模型。
+ */
+export const keywordCloudCategoryCache = sqliteTable(
+  "keyword_cloud_category_cache",
+  {
+    normalized: text("normalized").primaryKey(),
+    word: text("word").notNull(),
+    category: text("category").notNull(),
+    /** ai = 模型归类；manual 预留给人工修正。 */
+    source: text("source").notNull().default("ai"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  () => [
+    check(
+      "keyword_cloud_category_cache_category_check",
+      sql`category in ('hot', 'tool', 'policy', 'frontier', 'career')`,
+    ),
+    check(
+      "keyword_cloud_category_cache_source_check",
+      sql`source in ('ai', 'manual')`,
+    ),
+    check(
+      "keyword_cloud_category_cache_word_check",
+      sql`length(word) >= 1 AND length(word) <= 40`,
+    ),
+  ],
+);
+
+export type KeywordCloudCategoryCacheRow =
+  typeof keywordCloudCategoryCache.$inferSelect;
+export type NewKeywordCloudCategoryCacheRow =
+  typeof keywordCloudCategoryCache.$inferInsert;
+
+/**
  * 内容结构模板（ADR-091）。
  *
  * 平台各一套：从小红书 / 抖音 / B站公开列表与公众号公开文章里拆结构，

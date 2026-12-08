@@ -4,6 +4,7 @@ export {
   createManualDemandTopic,
   createRadarDemandTopic,
   listApprovedDemandTopics,
+  listDemandCloudSource,
   listDemandTopics,
   parseDemandListFilter,
   reviewDemandTopic,

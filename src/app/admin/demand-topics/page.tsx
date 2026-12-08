@@ -3,6 +3,7 @@ import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import type { AdminTocItem } from "@/components/admin-toc";
 import { AiNewsApproveButton } from "@/components/ai-news-controls";
 import { DemandQueue } from "@/components/demand-queue";
+import { KeywordCloud } from "@/components/keyword-cloud";
 import {
   DemandCollectButton,
   DemandTopicForm,
@@ -31,6 +32,7 @@ import {
   parseRadarCollectHour,
   radarCandidateCounts,
   radarCollectTriggerLabel,
+  readKeywordCloudView,
   readRadarLastRun,
   readRadarSettings,
 } from "@/modules/radar";
@@ -69,6 +71,7 @@ export default async function DemandTopicsPage({
   const db = getDb();
   const queue = listDemandTopics(db, filter);
   const canWrite = hasPermission(session, "settings:write");
+  const keywordCloud = readKeywordCloudView(db, session.sub);
   const vocabulary = listVocabulary(db);
   let lastRun: string | null = null;
   let reportText: string | null = null;
@@ -93,6 +96,7 @@ export default async function DemandTopicsPage({
 
   // 页内目录（ADR-088 同款）：只跳区块，不改页面行为。
   const toc: AdminTocItem[] = [
+    { id: "demand-keyword-cloud", label: "关键词词云" },
     { id: "demand-collect", label: "收集状态" },
     ...(canWrite ? [{ id: "demand-form", label: "自己补一条" }] : []),
     { id: "demand-radar", label: "选题雷达" },
@@ -114,6 +118,19 @@ export default async function DemandTopicsPage({
       toc={toc}
     >
       <div className="admin-section-stack">
+        <section className="panel admin-anchor" id="demand-keyword-cloud" aria-labelledby="demand-keyword-cloud-heading">
+          <div className="panel-heading">
+            <div>
+              <h2 id="demand-keyword-cloud-heading">领域关键词词云</h2>
+              <p>
+                覆盖 AIHOT 精选 / 热榜、选题雷达与需求主题的公开标题与摘要；
+                字号随权重、颜色分五类。点击词加入雷达关键词，再点取消。
+              </p>
+            </div>
+          </div>
+          <KeywordCloud view={keywordCloud} canWrite={canWrite} />
+        </section>
+
         <section className="panel admin-anchor" id="demand-collect" aria-labelledby="demand-collect-heading">
           <div className="panel-heading">
             <div>
