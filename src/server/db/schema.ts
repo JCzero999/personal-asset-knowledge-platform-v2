@@ -912,6 +912,8 @@ export const revenueEntries = sqliteTable(
     amountFen: integer("amount_fen").notNull(),
     listingId: text("listing_id").references(() => commerceListings.id),
     externalOrderId: text("external_order_id"),
+    /** 本机工具订单里的平台商品 ID；历史同步记录没有这一列，保持 NULL。 */
+    xianyuItemId: text("xianyu_item_id"),
     note: text("note"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
@@ -930,11 +932,51 @@ export const revenueEntries = sqliteTable(
       .where(sql`external_order_id IS NOT NULL`),
     index("revenue_entries_owner_date_idx").on(table.ownerSub, table.entryDate),
     index("revenue_entries_listing_idx").on(table.listingId, table.entryDate),
+    index("revenue_entries_item_idx").on(table.xianyuItemId),
   ],
 );
 
 export type RevenueEntryRow = typeof revenueEntries.$inferSelect;
 export type NewRevenueEntryRow = typeof revenueEntries.$inferInsert;
+
+/**
+ * 闲鱼商品 ↔ 资产关联（ADR-097）。
+ *
+ * 商品不是独立主数据：这张表只记录「这个闲鱼 item_id 对应哪个资产」。
+ * 订单同步先把出现过的商品写成 `asset_object_id` 为空的记录，
+ * 页面再把它关联到资产；解除关联只清空资产列，不删除商品记录。
+ * 一个商品最多关联一个资产（v1），主键就是闲鱼 item_id。
+ */
+export const listingAssetLinks = sqliteTable(
+  "listing_asset_links",
+  {
+    xianyuItemId: text("xianyu_item_id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    /** 冗余标题，便于列表展示；同步 / 在售列表可刷新它。 */
+    xianyuItemTitle: text("xianyu_item_title").notNull(),
+    /** 关联的资产；NULL 表示只在订单里见过、还没关联。 */
+    assetObjectId: text("asset_object_id").references(() => objects.id),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "listing_asset_links_item_check",
+      sql`length(xianyu_item_id) >= 1 AND length(xianyu_item_id) <= 80`,
+    ),
+    check(
+      "listing_asset_links_title_check",
+      sql`length(xianyu_item_title) >= 1 AND length(xianyu_item_title) <= 200`,
+    ),
+    check("listing_asset_links_note_check", sql`note IS NULL OR length(note) <= 200`),
+    index("listing_asset_links_owner_asset_idx").on(table.ownerSub, table.assetObjectId),
+    index("listing_asset_links_asset_idx").on(table.assetObjectId),
+  ],
+);
+
+export type ListingAssetLinkRow = typeof listingAssetLinks.$inferSelect;
+export type NewListingAssetLinkRow = typeof listingAssetLinks.$inferInsert;
 
 /**
  * 经营开支（ADR-066）。

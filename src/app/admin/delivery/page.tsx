@@ -1,11 +1,17 @@
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import type { AdminTocItem } from "@/components/admin-toc";
 import { DeliveryCostForm } from "@/components/delivery-cost-form";
+import { ListingAssetLinks } from "@/components/listing-asset-links";
 import { ModelCostControls } from "@/components/model-cost-controls";
 import { Icon } from "@/components/icon";
 import { formatFen, localDateKey } from "@/lib/commerce";
 import { formatDateTime } from "@/lib/content-format";
-import { capabilityLabel, deliveryOverview, orderAttributionOverview } from "@/modules/delivery";
+import {
+  capabilityLabel,
+  deliveryOverview,
+  fetchListingAssetOverview,
+  orderAttributionOverview,
+} from "@/modules/delivery";
 import type { OrderAttributionItem } from "@/modules/delivery";
 import { modelCostPanel } from "@/modules/model-cost";
 import { COST_CATEGORY_LABELS } from "@/lib/delivery";
@@ -55,6 +61,7 @@ const TOC: readonly AdminTocItem[] = [
   { id: "delivery-channels", label: "销售渠道" },
   { id: "delivery-mediums", label: "交付方式" },
   { id: "delivery-orders", label: "订单归因" },
+  { id: "delivery-listing-assets", label: "商品↔资产" },
   { id: "delivery-costs", label: "经营开支" },
   { id: "delivery-model-cost", label: "模型成本" },
   { id: "delivery-daily", label: "本月每日" },
@@ -86,6 +93,7 @@ export default async function DeliveryPage() {
   const now = new Date();
   const overview = deliveryOverview(db, session.sub, now);
   const attribution = orderAttributionOverview(db, session.sub);
+  const listingAssets = await fetchListingAssetOverview(db, session.sub);
   const analysis = overview.analysis;
   const modelCost = modelCostPanel(db, session.sub, now);
   const canWrite = hasPermission(session, "settings:write");
@@ -307,6 +315,67 @@ export default async function DeliveryPage() {
             </div>
           </details>
         )}
+
+        <div className="panel-heading">
+          <div>
+            <h3>按资产</h3>
+            <p>
+              只计已经关联到资产的商品；没有关联的订单保持原状，不猜测。
+              订单统计口径为{listingAssets.orderWindow}。
+            </p>
+          </div>
+        </div>
+        {listingAssets.assetTotals.length === 0 ? (
+          <p className="form-hint">
+            还没有商品关联资产。到下面的「商品↔资产」把卖出去的商品指到一个资产后，
+            这里会出现该资产的订单数与成交额。
+          </p>
+        ) : (
+          <div className="admin-table-scroll">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">资产</th>
+                  <th scope="col">商品数</th>
+                  <th scope="col">订单数</th>
+                  <th scope="col">成交额</th>
+                </tr>
+              </thead>
+              <tbody>
+                {listingAssets.assetTotals.map((item) => (
+                  <tr key={item.assetObjectId}>
+                    <td>{item.assetTitle}</td>
+                    <td>{item.productCount}</td>
+                    <td>{item.orderCount}</td>
+                    <td>{item.amountFen > 0 ? formatFen(item.amountFen) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="delivery-listing-assets"
+        aria-label="商品与资产关联"
+      >
+        <div className="panel-heading">
+          <div>
+            <h2>商品 ↔ 资产</h2>
+            <p>
+              卖的就是资产。一个闲鱼商品最多关联一个资产；关联只影响归因展示，
+              不改商品、订单金额与收入看板。解除关联只清空映射，不删除商品记录。
+            </p>
+          </div>
+        </div>
+        <ListingAssetLinks
+          rows={listingAssets.rows}
+          canWrite={canWrite}
+          onSaleReason={listingAssets.onSale.ok ? null : listingAssets.onSale.reason}
+          orderWindow={listingAssets.orderWindow}
+        />
       </section>
 
       <section className="admin-zone admin-anchor" id="delivery-costs" aria-label="经营开支">

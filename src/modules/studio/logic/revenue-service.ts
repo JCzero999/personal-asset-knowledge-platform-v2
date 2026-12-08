@@ -39,6 +39,7 @@ export function toRevenueView(row: typeof revenueEntries.$inferSelect): RevenueE
     amountFen: row.amountFen,
     listingId: row.listingId,
     externalOrderId: row.externalOrderId,
+    xianyuItemId: row.xianyuItemId,
     note: row.note,
     createdAt: row.createdAt,
   };
@@ -65,6 +66,7 @@ export function parseRevenueBody(
   amountFen: number;
   listingId: string | null;
   externalOrderId: string | null;
+  xianyuItemId: string | null;
   note: string | null;
 } {
   if (!isRecord(body)) throw new ValidationError("请求体不是对象");
@@ -97,6 +99,7 @@ export function parseRevenueBody(
     amountFen: amountRaw,
     listingId: readOptionalText(body.listingId, "listingId", 64),
     externalOrderId: readOptionalText(body.externalOrderId, "externalOrderId", MAX_ORDER_ID),
+    xianyuItemId: readOptionalText(body.xianyuItemId, "xianyuItemId", 80),
     note: readOptionalText(body.note, "note", MAX_NOTE),
   };
 }
@@ -161,6 +164,7 @@ export function addRevenueEntry(
         amountFen: input.amountFen,
         listingId: input.listingId,
         externalOrderId: input.externalOrderId,
+        xianyuItemId: input.xianyuItemId,
         note: input.note,
         createdAt: nowIso,
         updatedAt: nowIso,

@@ -4,6 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { addRevenueEntry } from "@/modules/studio";
 
 import { listAttributableListings } from "./order-attribution";
+import { observeListingItem } from "./listing-asset-service";
 import { matchOrderToListing, orderSyncNote } from "./order-mapping";
 
 /**
@@ -130,9 +131,10 @@ export async function syncOrders(
     }
 
     const title = readText(order.item_title, 120);
+    const itemId = readText(order.item_id, 80);
     const match = matchOrderToListing(
       {
-        externalProductId: readText(order.item_id, 80),
+        externalProductId: itemId,
         itemTitle: title,
       },
       listings,
@@ -140,11 +142,15 @@ export async function syncOrders(
     const listingId = match.status === "matched" ? match.listingId : null;
 
     try {
+      // 先登记商品，再记收入：订单里的 item_id 是「商品 ↔ 资产」的唯一键。
+      // 只刷新标题，不动已有的资产关联。
+      if (itemId) observeListingItem(db, actor.sub, itemId, title);
       addRevenueEntry(db, actor, {
         entryDate: dateKeyOf(order, today),
         amountFen,
         listingId,
         externalOrderId: orderId,
+        xianyuItemId: itemId || null,
         note: orderSyncNote(title),
       });
       result.created += 1;

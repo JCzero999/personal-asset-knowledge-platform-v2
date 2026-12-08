@@ -53,6 +53,8 @@ export interface RevenueEntryView {
   amountFen: number;
   listingId: string | null;
   externalOrderId: string | null;
+  /** 本机工具订单里的平台商品 ID；历史记录为 null。 */
+  xianyuItemId: string | null;
   note: string | null;
   createdAt: string;
 }

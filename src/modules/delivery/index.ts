@@ -88,6 +88,21 @@ export {
 } from "./logic/order-attribution";
 export { addOperatingCost, deleteOperatingCost, listOperatingCosts, parseCostBody } from "./logic/cost-service";
 export {
+  fetchListingAssetOverview,
+  linkListingToAsset,
+  listListingAssetOverview,
+  observeListingItem,
+  readOnSaleItems,
+  registerListingItem,
+  unlinkListing,
+  type AssetAttributionTotal,
+  type LinkListingInput,
+  type ListingAssetOverview,
+  type ListingAssetRow,
+  type OnSaleItem,
+  type OnSaleRead,
+} from "./logic/listing-asset-service";
+export {
   DELIVERY_CHANNELS,
   DELIVERY_MEDIUMS,
   activeChannels,

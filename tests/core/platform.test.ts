@@ -96,6 +96,7 @@ describe("平台壳", () => {
       "studio.sales-feedback",
       "delivery.channels",
       "delivery.analysis",
+      "delivery.listing_assets",
       "media.plan",
       "media.publish",
       "media.leads",

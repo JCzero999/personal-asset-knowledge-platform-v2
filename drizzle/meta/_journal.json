@@ -281,6 +281,13 @@
       "when": 1796958000000,
       "tag": "0039_feedback_loop",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1797044400000,
+      "tag": "0040_listing_asset_links",
+      "breakpoints": true
     }
   ]
 }

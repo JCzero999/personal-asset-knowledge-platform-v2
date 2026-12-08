@@ -1,3 +1,14 @@
+## 2026-12-08（闲鱼商品 ↔ 资产关联：卖的就是资产）
+
+- 口径：主人拍板「闲鱼商品就是资产的延伸，卖的就是资产」，按「商品 ↔ 资产」关联登记，不另建商品主数据 / 商品 CRUD。见 ADR-097。
+- 迁移 `0040_listing_asset_links.sql`：新建 `listing_asset_links`（`xianyu_item_id` 主键、`owner_sub`、`xianyu_item_title`、`asset_object_id → objects.id`、`note`、时间）；`revenue_entries` 只增 `xianyu_item_id` 与索引。只增不删、不写死数据。
+- 服务：`src/modules/delivery/logic/listing-asset-service.ts`。商品列表 = 本机工具在售（只读 `GET /api/v1/items`，3 秒超时）∪ 订单里出现过的商品 ∪ 已关联记录；在售读不到时明确降级。关联幂等 upsert、可改挂；解除只清空资产列，不删商品记录。订单按 `xianyu_item_id` 归到资产；历史订单只在标题完全一致且唯一时匹配，否则保持未关联。
+- 订单同步：新订单写入 `revenue_entries.xianyu_item_id`，并自动登记商品为未关联。未改金额、日期、订单号与收入口径。
+- 接口：`GET/POST /api/admin/listing-assets`（`system:read` / `settings:write`），支持 link / unlink / register（手动登记商品 ID + 标题）；资产选择复用 `/api/objects`。
+- 页面：`/admin/delivery` 新增「商品 ↔ 资产」区与目录锚点；「订单归因」增加「按资产」表。首页入口、交付流程与其他功能不变。
+- 真实库（只读）：`revenue_entries` 0 条、`commerce_listings` 1 条 `skipped`，订单侧可关联商品 0；本机 9000 端口存活但 `XIANYU_BRIDGE_TOKEN` 失效（`/api/v1/items` 401），在售列表读不到，当前真实可关联商品总数为 0。迁移只在真实库副本上验证通过，真实库未执行。
+- 测试：新增 `tests/modules/listing-assets.test.ts` 5 条；全量 130 文件 / 1470 通过 / 5 跳过。迁移计数断言从 40 更新到 41。
+
 ## 2026-12-09（数据反馈与内容迭代 v1：模板归属 + 分桶门槛 + 每周建议）
 
 - 模板归属：`media_copies.structure_template_ids` 记录生成文案时实际注入的结构模板 id；结构关闭或无 active 模板时为 `[]`。见 ADR-096。
