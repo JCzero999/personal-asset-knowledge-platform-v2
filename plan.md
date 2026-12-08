@@ -127,6 +127,7 @@
 - [x] 2026-12-08 后台导航与需求页整理：新增「运营」分组（需求主题、生成知识包、交付与经营、自媒体运营；收入看板只移出菜单，页面保留）。`/admin/demand-topics` 收成收集状态 / 自己补一条 / 选题雷达三区，队列筛选改客户端局部刷新并保留 `?status=`；已通过列表与「生成知识包」按钮迁到 `/admin/generated-packs` 顶部。证据 `docs/reviews/2026-12-08-admin-nav-demand.md`。
 - [x] 2026-12-08 生成知识包自动进外库草稿（ADR-087）：生成成功后自动建一条 `work / external / draft` 草稿，可走既有四状态流水线；分类与标签由抽出的 `classifyAndTag` 复用批量导入的分类链，只从现有词表选、不新建。分类模型不可用 / 置信度低时草稿照常创建，分类「未分类」、标签空并写日志。迁移 `0035_pack_object.sql` 记 `generated_packs.object_id`。真实生成草稿 `01M9A58ST8KWFNPRSY0XH05QCM`（分类「知识库」，标签「学习方法 / 批量导入 / 经验分享」）。证据 `docs/reviews/2026-12-08-pack-external.md`。
 - [x] 2026-12-08 交付与经营 / 自媒体运营页加页内目录与分区（ADR-088）：`AdminPageShell` 增加可选 `toc`；桌面右侧常驻、窄屏顶部横向条，支持锚点平滑滚动与当前区块高亮。两页按功能区重排，操作表单跟随对应区块，订单 / 每日明细 / 已发布期文案可折叠。未改数据表、查询、评分、收入口径、权限判断与首页入口。证据 `docs/reviews/2026-12-08-admin-delivery-media.md`。
+- [x] 2026-12-08 选资产直接发布（ADR-089）：`/admin/media` 顶部新增「选资产发布」，可搜索 / 筛选内外库资产并多选，选平台后立即发或排期；每条资产经适配层建一期，复用现有 `prepareCopies` / `publishEpisode` / `publishAt` 链路，多选各自发布不合并。新增 `GET/POST /api/admin/media/asset-publish`，无新表、新迁移、新发布器或调度器；下方「最近提交」读现有 `media_copies`。证据 `docs/reviews/2026-12-08-asset-publish.md`。
 
 ### 人怎么用
 

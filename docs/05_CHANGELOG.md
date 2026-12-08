@@ -1,3 +1,11 @@
+## 2026-12-08（选资产直接发布：多平台同时发，可立即或排期）
+
+- `/admin/media` 顶部新增「选资产发布」区（锚点 `media-asset-publish`，已进页内目录）：可按关键字 / 内外库筛选并勾选多条资产，选小红书 / 公众号 / 抖音图文，选择立即发或排期；下方「最近提交」直接读 `media_copies` 的资产来源记录（资产、平台、状态、链接），不另建提交表。
+- 新增 `src/modules/media/logic/asset-publish.ts` 适配层：每条资产用现有 `createEpisode({ sourceKind: "asset" })` 建一期，再走 `prepareCopies`；立即发走 `publishEpisode`（沿用 auto / manual、每平台每日上限、缺图与桥接失败降级），排期只写现有 `publishAt` 并转 `queued` / `scheduled`，到点仍由 `dispatchDueEpisodes`。多选 = 多条各发一篇，不合并；单条失败只记该条，不影响其它资产。
+- 新增 `GET/POST /api/admin/media/asset-publish`：GET 查本人内外库资产（`?q=`、`?library=`），POST 批量提交（一次最多 20 条）。权限沿用 `system:read` / `settings:write`。没有新表、新迁移、新发布器或新调度器；公众号仍停在发表前。
+- 测试：新增 `tests/modules/media-asset-publish.test.ts` 9 条，覆盖资产→一期适配、多资产批量多平台、排期分支、桥接失败、无桥接降级 manual、公众号停在发表前、单条失败隔离、输入校验、内外库筛选与最近提交。四项闸门全过。
+- 文档：`docs/modules/media.md`、`docs/06_API.md` 7.13、`docs/03_DECISIONS.md` ADR-089、`plan.md`、`HANDOFF_PROMPT.md`；证据 `docs/reviews/2026-12-08-asset-publish.md`。
+
 ## 2026-12-08（交付与经营 / 自媒体运营页加页内目录与分区）
 
 - `AdminPageShell` 增加可选 `toc` 参数，新增客户端 `src/components/admin-toc.tsx`：锚点、平滑滚动、当前区块高亮、写回 `#id`；监听 `.detail-scroll`，尊重减少动态效果设置。不传 `toc` 的后台页面版式不变。视口 ≥1400px 目录常驻右侧 176px，窄屏变成顶部 sticky 横向条；`scroll-margin-top` 避开目录条。见 ADR-088。

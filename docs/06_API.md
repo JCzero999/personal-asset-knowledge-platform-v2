@@ -340,9 +340,9 @@
 | POST | `/api/admin/generated-packs/{id}/promote` | 把生成知识包存进知识库（需 `object:write`） | 201 |
 | POST | `/api/admin/delivery/orders/sync` | 从本机工具回写成交订单（需 `settings:write`）；桥接不可用时 200 + `skipped` | 200 |
 
-合计 **108 条**「方法 × 路径」接口：**105 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **85 个导出 JSON 接口的 `route.ts` 文件**上。差额 23 条来自挂了多个方法的文件（例如 `/api/objects`、`/api/objects/{id}`、`/api/settings/llm`、`/api/agent-tools`、`/api/admin/revenue`、`/api/admin/media/episodes`、`/api/admin/media/settings`）。
+合计 **110 条**「方法 × 路径」接口：**107 条业务 / 系统** + **3 条 Logto 跳转**，分布在 **86 个导出 JSON 接口的 `route.ts` 文件**上。差额 24 条来自挂了多个方法的文件（例如 `/api/objects`、`/api/objects/{id}`、`/api/settings/llm`、`/api/agent-tools`、`/api/admin/revenue`、`/api/admin/media/episodes`、`/api/admin/media/asset-publish`、`/api/admin/media/settings`）。
 
-另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 108 条能力数，也不在 85 个 JSON 文件里。仓库里 `src/app/api` 下共 **87 个 `route.ts`**（85 + 这 2 个）。
+另有 2 条**只做 308 跳转**的旧路径（`/api/vocabulary/formats`、`/api/vocabulary/formats/{code}`，见 6.9）：它们各接受 5 个方法，但语义只是跳到 `/api/vocabulary/categories*`，表中单列、**不计入** 110 条能力数，也不在 86 个 JSON 文件里。仓库里 `src/app/api` 下共 **88 个 `route.ts`**（86 + 这 2 个）。
 
 > 2026-12-06 按代码重核：`src/app/api/**/route.ts` 共 87 个文件，导出 HTTP 方法 118 个；减去 2 条 308 跳转文件的 10 个方法，能力数为 **108**（105 业务 / 系统 + 3 Logto），JSON 接口文件 **85** 个。此前各节末尾的增量注记保留当时口径，不再逐个回填。
 
@@ -2205,6 +2205,8 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 | 方法 | 路径 | 权限 | 作用 |
 |------|------|------|------|
 | GET | `/api/admin/media` | `system:read` | 总览：设置、自动审核、平台注册表、期与文案、待处理线索、今日运营 |
+| GET | `/api/admin/media/asset-publish` | `system:read` | 选资产发布的可选资产：`?q=` 标题 / 描述关键字，`?library=internal\|external`，最多 50 条；只返回本人资产 |
+| POST | `/api/admin/media/asset-publish` | `settings:write` | 选资产批量发布 `{ assetIds: string[], platforms: ["xiaohongshu"\|"wechat_mp"\|"douyin"], timing: "now"\|"schedule", publishAt? }`。每条资产各建一期；`now` 按当前运营规则走既有 `publishEpisode`（auto 才交桥接，manual / 没桥接停在发布前），`schedule` 只写 `publishAt` 并转 `queued` / `scheduled`，到点仍由运营循环调度。单条失败只记该条，不中断整批；一次最多 20 条 |
 | GET | `/api/admin/media/episodes` | `system:read` | 列出期；`?limit=` |
 | POST | `/api/admin/media/episodes` | `settings:write` | 起一期 `{ sourceKind: "pack"\|"asset"\|"free", sourceId?, title?, topicText?, bodyMarkdown?, publishAt?, platforms?, prepare? }`。默认按 `platforms`（目标平台，缺省用全部已接入图文平台：小红书 / 公众号 / 抖音）一次生成文案；`prepare: false` 只起期。成功 201，响应带 `prepare` 摘要 |
 | GET | `/api/admin/media/episodes/{id}` | `system:read` | 一期详情，含各平台文案 |
@@ -2255,6 +2257,7 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 2026-12-07：`/api/admin/media/settings` 增加 `autoScheduleEnabled` / `autoScheduleTime`；运营循环每轮自动排期，不新增 HTTP 路径（ADR-081）。
 2026-12-07：抖音从 `planned` 改为可发布的图文平台，`platforms` 允许 `douyin`，发布走本机桥接的图文页面；不新增 HTTP 路径，接口路径与字段不变（ADR-082）。
 2026-12-07：作品数据自动采集：`/api/admin/media/settings` 增加 `metricsAutoEnabled`，`POST /api/admin/media/metrics` 接受 `collects`，指标响应增加 `collects` / `source`；桥接新增 `POST /metrics/collect`；运营循环每天固定窗口跑一轮，不新增平台侧 HTTP 路径（ADR-084）。
+2026-12-08：新增选资产发布 1 个 `route.ts`、2 条方法（`GET` / `POST /api/admin/media/asset-publish`）；资产→一期走既有 `createEpisode` / `prepareCopies` / `publishEpisode` / `publishAt`，不新增发布器或调度器（ADR-089）。
 
 ### 7.14 选题雷达（ADR-083）
 

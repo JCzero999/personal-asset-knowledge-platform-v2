@@ -14,6 +14,7 @@ export const mediaManifest = {
   routes: [
     "admin/media/page.tsx",
     "api/admin/media/route.ts",
+    "api/admin/media/asset-publish/route.ts",
     "api/admin/media/episodes/route.ts",
     "api/admin/media/episodes/[id]/route.ts",
     "api/admin/media/episodes/[id]/prepare/route.ts",
