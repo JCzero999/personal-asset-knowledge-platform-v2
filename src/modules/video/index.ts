@@ -100,6 +100,52 @@ export {
   type ExportVideoResult,
 } from "./logic/export";
 export {
+  executeVideoRender,
+  isVideoRenderActive,
+  isVideoRenderStale,
+  startVideoRender,
+  type VideoRenderDeps,
+} from "./logic/render-service";
+export {
+  isVideoRenderRunning,
+  RENDER_STALE_MS,
+} from "./logic/render-state";
+export {
+  RenderError,
+  runRenderPipeline,
+  type RenderPipelineInput,
+  type RenderPipelinePaths,
+  type RenderPipelineResult,
+} from "./logic/render";
+export {
+  buildAss,
+  buildSrt,
+  formatAssTime,
+  formatSrtTime,
+  planRenderShots,
+  planRenderTimeline,
+  placeholderColors,
+  RenderTimelineError,
+  RENDER_FPS,
+  RENDER_HEIGHT,
+  RENDER_WIDTH,
+  SUBTITLE_DRIFT_RETIME_SEC,
+  SUBTITLE_MAX_LINE_CHARS,
+  wrapSubtitleLines,
+  type BuildAssOptions,
+  type RenderAudioTiming,
+  type RenderImageAsset,
+  type RenderShotPlan,
+  type RenderSubtitleCue,
+  type RenderTimeline,
+  type RenderTimelineSegment,
+} from "./logic/timeline";
+export {
+  synthesizeSpeech,
+  type TtsOptions,
+  type TtsSegmentResult,
+} from "./logic/tts";
+export {
   emptyQaPayload,
   emptyQaReview,
   type VideoJobView,
@@ -110,6 +156,9 @@ export {
   type VideoQaPayload,
   type VideoQaReview,
   type VideoQaStatus,
+  type VideoRenderReport,
+  type VideoRenderSegmentReport,
+  type VideoRenderShotReport,
   type VideoScriptPayload,
   type VideoScriptSegment,
   type VideoSourceOption,
@@ -117,4 +166,5 @@ export {
   type VideoStoryboardPayload,
   type VideoStoryboardShot,
   type VideoSubtitleLine,
+  type VideoTtsEngine,
 } from "./logic/types";

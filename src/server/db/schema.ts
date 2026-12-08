@@ -2204,8 +2204,21 @@ export const videoJobs = sqliteTable(
     qaJson: text("qa_json").notNull().default("{}"),
     /** 素材包导出目录（仓库相对路径）；未导出为空。 */
     exportPath: text("export_path"),
-    /** 人工从剪映导出的成片路径；未登记为空。 */
+    /** 人工从剪映导出的成片路径；未登记为空。本地合成成功后会写这里（ADR-103）。 */
     finalVideoPath: text("final_video_path"),
+    /** 本地合成状态：none / rendering / ready / failed（ADR-103，应用层校验）。 */
+    renderStatus: text("render_status").notNull().default("none"),
+    renderStartedAt: text("render_started_at"),
+    renderFinishedAt: text("render_finished_at"),
+    /** 实测成片时长与宽高；未合成成功时为空。 */
+    renderDurationSec: real("render_duration_sec"),
+    renderWidth: integer("render_width"),
+    renderHeight: integer("render_height"),
+    /** 合成进度或最后完成的一步；失败时保留失败前进度。 */
+    renderNote: text("render_note"),
+    renderError: text("render_error"),
+    /** 合成报告：TTS 引擎、时间码对齐、分镜取图、成片参数等。 */
+    renderReportJson: text("render_report_json").notNull().default("{}"),
     /** 草稿箱上传状态：none / uploading / uploaded / manual / failed / skipped。 */
     draftStatus: text("draft_status").notNull().default("none"),
     /** 平台草稿链接（平台能给时）；不给就为空。 */

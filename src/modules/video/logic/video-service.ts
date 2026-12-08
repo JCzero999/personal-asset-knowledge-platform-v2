@@ -10,6 +10,7 @@ import {
   isVideoDraftStatus,
   isVideoJobStatus,
   isVideoPlatformId,
+  isVideoRenderStatus,
   isVideoSourceKind,
   VIDEO_JOB_STATUS_LABEL,
 } from "@/lib/video";
@@ -40,6 +41,7 @@ import {
   type VideoQaCheck,
   type VideoQaPayload,
   type VideoQaReview,
+  type VideoRenderReport,
   type VideoScriptPayload,
   type VideoSourceOption,
   type VideoSourceOptions,
@@ -47,6 +49,7 @@ import {
 } from "./types";
 import { buildQaReview } from "./qa";
 import { assertVideoFilePath } from "./final-file";
+import { isVideoRenderRunning } from "./render-state";
 
 /**
  * 视频工位的存取与状态流转（ADR-099）。
@@ -166,6 +169,17 @@ function parseQa(raw: string, platform: VideoPlatformId): VideoQaPayload {
   }
 }
 
+function parseRenderReport(raw: string): VideoRenderReport | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isRecord(parsed) || parsed.version !== 1) return null;
+    if (!isRecord(parsed.output) || !isRecord(parsed.sync)) return null;
+    return parsed as unknown as VideoRenderReport;
+  } catch {
+    return null;
+  }
+}
+
 function toView(
   row: typeof videoJobs.$inferSelect,
   latestMetric: VideoMetricView | null = null,
@@ -187,6 +201,15 @@ function toView(
     qa: parseQa(row.qaJson, platform),
     exportPath: row.exportPath,
     finalVideoPath: row.finalVideoPath ?? null,
+    renderStatus: isVideoRenderStatus(row.renderStatus) ? row.renderStatus : "none",
+    renderStartedAt: row.renderStartedAt ?? null,
+    renderFinishedAt: row.renderFinishedAt ?? null,
+    renderDurationSec: row.renderDurationSec ?? null,
+    renderWidth: row.renderWidth ?? null,
+    renderHeight: row.renderHeight ?? null,
+    renderNote: row.renderNote ?? null,
+    renderError: row.renderError ?? null,
+    renderReport: parseRenderReport(row.renderReportJson),
     draftStatus: isVideoDraftStatus(row.draftStatus) ? row.draftStatus : "none",
     draftUrl: row.draftUrl ?? null,
     draftUploadedAt: row.draftUploadedAt ?? null,
@@ -468,6 +491,14 @@ export async function regenerateVideoJob(
   options: GenerateVideoOptions = {},
 ): Promise<VideoJobView> {
   const current = getVideoJob(db, actor.sub, id);
+  const now = options.now ?? new Date();
+  if (isVideoRenderRunning(current, now)) {
+    throw new DomainError(
+      "CONFLICT",
+      "这条视频正在合成中，先等合成结束（或超过 20 分钟）再重生成",
+      { renderStartedAt: current.renderStartedAt },
+    );
+  }
   if (current.publishedAt) {
     throw new DomainError(
       "INVALID_TRANSITION",
@@ -482,7 +513,6 @@ export async function regenerateVideoJob(
   }
 
   const source = resolveVideoSource(db, actor.sub, current.sourceKind, current.sourceId);
-  const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const { outcome, generatedAt } = await generateForSource(
     db,
@@ -680,22 +710,43 @@ export function setVideoFinalFile(
   if (path.length > 500) {
     throw new ValidationError("成片路径太长", { field: "finalVideoPath" });
   }
-  assertVideoFilePath(path);
   const current = getVideoJob(db, actor.sub, id);
+  if (isVideoRenderRunning(current, now)) {
+    throw new DomainError(
+      "CONFLICT",
+      "这条视频正在合成中，先等合成结束（或超过 20 分钟）再替换成片路径",
+      { renderStartedAt: current.renderStartedAt },
+    );
+  }
+  assertVideoFilePath(path);
   const nowIso = now.toISOString();
+  const replacesRender = path !== current.finalVideoPath;
 
   db.transaction((tx) => {
     const database = tx as unknown as AppDatabase;
+    const patch: Partial<typeof videoJobs.$inferInsert> = {
+      finalVideoPath: path,
+      draftStatus: "none",
+      draftUrl: null,
+      draftUploadedAt: null,
+      draftNote: null,
+      updatedAt: nowIso,
+    };
+    if (replacesRender) {
+      // 手工换成片后，旧合成报告不再对应当前文件；清空避免页面显示过期的时长与告警。
+      patch.renderStatus = "none";
+      patch.renderStartedAt = null;
+      patch.renderFinishedAt = null;
+      patch.renderDurationSec = null;
+      patch.renderWidth = null;
+      patch.renderHeight = null;
+      patch.renderNote = null;
+      patch.renderError = null;
+      patch.renderReportJson = "{}";
+    }
     database
       .update(videoJobs)
-      .set({
-        finalVideoPath: path,
-        draftStatus: "none",
-        draftUrl: null,
-        draftUploadedAt: null,
-        draftNote: null,
-        updatedAt: nowIso,
-      })
+      .set(patch)
       .where(eq(videoJobs.id, id))
       .run();
 

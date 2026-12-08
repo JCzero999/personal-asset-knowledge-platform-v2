@@ -140,6 +140,8 @@
 
 - [x] 2026-12-08 AIHOT 热点与精选接入（ADR-102，条目 45）：只用 aihot.news 公开只读 JSON 接口（精选 24 小时 + 热榜，每次 2 个请求、gzip / ETag / 5 分钟手动冷却），新增 `src/modules/ai-news/` 与迁移 `0044_ai_news.sql`（`ai_news_items` / `ai_news_runs`，`demand_topics` channel 增加 `aihot`，只增不删）。运营循环本机 07:10 后每天跑一次；运营第二列新增极简「AI 热点」页 `/admin/ai-news`（今日条数 / 上次抓取 / 分类分布 + 时间倒序列表 + 外链与立即刷新），需求主题页保留候选一键通过，只生成 pending 需求，不自动发文。迁移已应用到真实库（备份 `data/app.db.bak-2026-12-08T15-53-28-203Z`，`__drizzle_migrations=45`）；真实抓取一次精选 19 + 热榜 10 = 29 条，分类为行业 7 / 产品 6 / 其他 5 / 教程 5 / 论文 4 / 模型 2。全量 141 文件 / 1544 条通过，lint 0 error，typecheck / build / 主题 / 对比度通过。
 
+- [x] 2026-12-09 自媒体视频本地成片合成（ADR-103，条目 44）：已审 / 已导出脚本可在视频工位点「生成成片」，异步跑 edge-tts（失败回退 Windows SAPI）→ 知识包视觉图或渐变占位 → 按实测音频时长拼 1080×1920 分镜 → 烧 ASS 字幕（单行 ≤16 字、底部安全区）→ `loudnorm` 归一化 → `data/exports/video-<id>/final.mp4`（H.264 + AAC）。迁移 `0045_video_render.sql` 增加合成状态、实测时长 / 分辨率、进度、失败原因与报告；接口 `GET/POST /{id}/render`，`GET /{id}/video-file` 支持 Range 预览，页面轮询进度并在完成后可「去草稿箱」。真实成片 `01M9B6A1FV4NRAX7JM4RBMNPNW`：3.98MB、106.03 秒、1080×1920，edge-tts 8 段、字幕按音频重排、无占位。合成中拒绝重生成 / 换片；手工换片清空旧报告。全量 143 文件 / 1561 条通过，lint / typecheck / build 通过。迁移已应用到真实库（备份 `data/app.db.bak-2026-12-08T16-02-58-609Z`，`__drizzle_migrations=46`）。不接云渲染、付费 TTS、剪映工程或自动发布。
+
 ### 人怎么用
 
 1. 用管理员账号登录。

@@ -3429,9 +3429,9 @@ curl -s -X PUT $BASE/api/settings/import \
 
 `GET /api/admin/media/settings` 会一并返回这三个字段。建议列表没有单独接口，随页面读取 `feedback_analysis_runs` / `feedback_insights` 展示。
 
-## 17. 视频工位（ADR-099 / ADR-100 / ADR-101）
+## 17. 视频工位（ADR-099 / ADR-100 / ADR-101 / ADR-103）
 
-从知识包或已通过需求生成脚本 / 字幕 / 分镜，生成后自动跑本地质检；人工审后导出文本素材包 / 剪映导入包，并可把成片送进抖音 / 视频号草稿箱。草稿箱只填不发布，视频号 / 公众号永远由人点发表。人工在平台发布后可登记发布时间 / 实际标题 / 公开链接，系统只读采集视频指标。读用 `system:read`，写用 `settings:write`。
+从知识包或已通过需求生成脚本 / 字幕 / 分镜，生成后自动跑本地质检；人工审后导出文本素材包 / 剪映导入包，可在本机低成本合成 mp4（TTS + 画面 + 烧字幕），并把成片送进抖音 / 视频号草稿箱。草稿箱只填不发布，视频号 / 公众号永远由人点发表。人工在平台发布后可登记发布时间 / 实际标题 / 公开链接，系统只读采集视频指标。读用 `system:read`，写用 `settings:write`。
 
 ### 17.1 `GET /api/admin/media/video-jobs`
 
@@ -3546,7 +3546,7 @@ curl -s -X PUT $BASE/api/settings/import \
 }
 ```
 
-`script` / `storyboard` 在生成失败时为 `null`；`qa.status=failed` 且 `qa.reason` 写明原因。`latestMetric` 为最新一条视频指标，尚未采集时为 `null`；`lastCollect` 为最近一次采集尝试，用于显示 `skipped / failed` 原因。
+`script` / `storyboard` 在生成失败时为 `null`；`qa.status=failed` 且 `qa.reason` 写明原因。`latestMetric` 为最新一条视频指标，尚未采集时为 `null`；`lastCollect` 为最近一次采集尝试，用于显示 `skipped / failed` 原因。`VideoJobView` 另含本地合成字段 `renderStatus / renderStartedAt / renderFinishedAt / renderDurationSec / renderWidth / renderHeight / renderNote / renderError / renderReport`，未合成时为 `none / null`。
 
 ### 17.2 `POST /api/admin/media/video-jobs`
 
@@ -3606,9 +3606,11 @@ curl -s -X PUT $BASE/api/settings/import \
 
 **失败**：`reviewed / exported` → `409 INVALID_TRANSITION`；没有脚本 → `409`；未登录 / 无权限沿用第 1.4 节。
 
-### 17.7 `POST /api/admin/media/video-jobs/{id}/video-file`
+### 17.7 `GET/POST /api/admin/media/video-jobs/{id}/video-file`
 
-登记剪映导出的成片。
+`GET` 用于页面 `<video>` 预览已登记的成片：支持 `Range`（返回 `206` 与 `Content-Range`），没有成片或文件不存在返回 `404`。只读当前账号自己的记录，不接受路径参数。
+
+`POST` 登记剪映导出的成片。
 
 **请求体 A（JSON）**：
 
@@ -3651,3 +3653,41 @@ curl -s -X PUT $BASE/api/settings/import \
 `uploaded` = 桥接点了暂存 / 存草稿；`manual` = 只填写、停在发布前；`skipped` = 未登录或没配置桥接；`failed` = 桥接异常。桥接端点不可用时返回 `200` + `skipped` 或 `failed` 并写原因，不伪造成功；桥接内部永不点「发布 / 发表」。
 
 **失败**：状态不是 `reviewed / exported`、没有成片、平台不支持 → `409` / `400`；成片文件被移走 → `400`；未登录 `401`；没有 `system:read` / `settings:write` `403`；其余错误沿用第 1.4 节信封。
+
+### 17.9 `GET/POST /api/admin/media/video-jobs/{id}/render`
+
+本地低成本合成（ADR-103）。只接受 `reviewed / exported` 且有脚本 + 分镜的记录。读用 `system:read`，写用 `settings:write`。
+
+**POST**：无请求体。先检查本机 ffmpeg；缺失直接 `400 VALIDATION_FAILED`，不写 `rendering`。通过后写 `renderStatus=rendering` 并立即返回 `VideoJobView`，实际配音 / 拼图 / 烧字幕在服务进程内异步执行。同一记录正在合成时 → `409 CONFLICT`；开始超过 20 分钟仍未结束的 `rendering` 允许重新发起。未审 / 未导出或没有脚本分镜 → `409 INVALID_TRANSITION`。
+
+**GET**：返回当前 `VideoJobView`，页面每 2 秒轮询到 `renderStatus` 变为 `ready / failed`。成功字段：
+
+```json
+{
+  "renderStatus": "ready",
+  "renderDurationSec": 106.033,
+  "renderWidth": 1080,
+  "renderHeight": 1920,
+  "renderNote": "成片完成",
+  "renderError": null,
+  "finalVideoPath": "data/exports/video-01J.../final.mp4",
+  "renderReport": {
+    "version": 1,
+    "ffmpeg": "ffmpeg version ...",
+    "ttsEngine": "edge-tts | sapi | mixed",
+    "ttsVoice": "zh-CN-XiaoxiaoNeural",
+    "segments": [{ "index": 1, "engine": "edge-tts", "plannedSec": 4, "durationSec": 5.16, "driftSec": 1.16 }],
+    "sync": { "mode": "audio | script", "maxDriftSec": 4.512, "retimed": true },
+    "shots": [{ "shot": 1, "source": "episode-visual | placeholder", "image": "data/...", "durationSec": 5.167, "frames": 155 }],
+    "placeholders": 0,
+    "subtitleCount": 31,
+    "warnings": ["..."],
+    "files": { "final": "data/...", "video": "data/...", "audio": "data/...", "subtitles": "data/..." },
+    "output": { "bytes": 3984047, "durationSec": 106.033, "width": 1080, "height": 1920, "fps": 30 },
+    "startedAt": "...",
+    "finishedAt": "..."
+  }
+}
+```
+
+失败时 `renderStatus=failed`，`renderError` 写失败阶段与原因，`renderNote` 保留失败前进度，`finalVideoPath` 保持原值（不覆盖旧成片），中间产物留在 `data/exports/video-<id>/render/`。

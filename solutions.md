@@ -196,3 +196,10 @@
 - **公众号封面按文件名命中图片库。** 桥接在「从图片库选择」里找同名文件；如果封面固定叫 `cover-wechat.png`，内容更新后会选中旧图。文件名带内容 hash（`cover-wechat-<hash8>.png`），hash 变了就上传新图。正文图片走本地上传，不需要 hash。
 - **数据卡标签不能按整行取。** 一段里出现多个数字时，用整行减去数字会得到四格一模一样的说明。按标点切短句，再取数字前后的短语；同标签去重。单位词表要包含「类 / 行 / 段」这类中文量词，否则会漏掉真实数字。
 - **单测不要启动 Chrome。** `defaultEpisodeVisualsGenerator` 在 `VITEST` 下返回 `skipped`；幂等和真实渲染测试自己注入 runner 或直接调 `buildEpisodeVisuals`，避免全量测试每期都截图。
+
+## 本机视频合成：字幕路径与 SAPI（2026-12-09）
+
+- **现象**：ffmpeg 的 `subtitles=` 在 Windows 上写绝对路径经常被盘符冒号截断，报找不到文件。
+- **根因**：filter 参数里的 `:` 是选项分隔符，`D:\...` 会被当成 `D` + 选项。
+- **方案**：合成前把 cwd 设到 `render/`，字幕用相对文件名 `subtitles=subtitles.ass`；不拼 shell 字符串，参数直接交给 `spawn`。字体交给 fontconfig（`Noto Sans SC` 实测可用），不硬编码 `fontsdir`。
+- **SAPI 中文文本走临时 UTF-8 文件**：PowerShell 命令行传长中文会被引号截断。把文本写 `*.txt`，用 ASCII 的 `.ps1` 读 `[IO.File]::ReadAllText(..., UTF8)`；`Microsoft Huihui Desktop` 不在时保持默认声音，不报假成功。

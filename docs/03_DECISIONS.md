@@ -5066,3 +5066,38 @@ ADR-084 只采集小红书公开页。主人 2026-12-08 拍板：抖音作品数
 ### 不做
 
 不做 HTML 抓取、浏览器渲染或登录；不绕过频率限制；不抓正文全文、图片或作者账号；不做无限滚动、搜索筛选面板或全文阅读；不自动生成需求主题、不自动 approved、不自动装配知识包、不自动发文；不做多账号；后续关键词云只复用本表，不另建采集链路。
+
+## ADR-103｜本地成片合成：Windows TTS + ffmpeg 拼图烧字幕，不接云渲染
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 44、ADR-099（视频 V1）、ADR-100（质检 / 剪映导入包 / 草稿箱）、ADR-101（视频指标）、ADR-077（知识包视觉图）、`docs/modules/video.md`、`src/modules/video/`、迁移 `0045_video_render.sql`
+
+### 背景
+
+视频 V1 / V2 已有脚本、字幕、分镜、质检、剪映导入包、草稿箱与指标回流，但缺「把素材变成一条真正 mp4」的环节：成片只能人工用剪映导出再上传。主人要求本期打通本地低成本合成，不接云渲染、不投硬件、不调付费 TTS，画面朴素可接受，精修仍走剪映。
+
+开工前体检（本机实测）：`ffmpeg version 9.0.2-full_build-www.gyan.dev`，含 `libass` / `freetype` / `libx264` / `loudnorm` / `gradients`；Python 3.14.7，`edge_tts 7.3.1` 可联网合成（3.55 秒中文 mp3 实测通过）；Windows SAPI 已装 `Microsoft Huihui Desktop (zh-CN)`，离线 3.28 秒 wav 实测通过；中文字体有 `C:\Windows\Fonts\NotoSansSC-VF.ttf`、`simhei.ttf`、`msyh.ttc`，ASS 烧字实测正常。
+
+### 决策
+
+1. **只在本机合成，不加 Node 视频库。** 新增 `src/modules/video/logic/{timeline,probe,process,tts,render,render-service}.ts`，调用本机 ffmpeg / ffprobe / Python / PowerShell。支持 `FFMPEG_PATH` / `FFPROBE_PATH` / `PYTHON_PATH` / `POWERSHELL_PATH` 覆盖；ffmpeg 缺失时 `POST /render` 直接 400，不留「合成中」状态。
+2. **配音双通道。** 逐段先试 edge-tts（`zh-CN-XiaoxiaoNeural`），单段失败退回 Windows SAPI（`System.Speech`，默认 `Microsoft Huihui Desktop`）。两条都失败才整次失败，并同时写出两边原因；不静音硬凑。声音可用 `VIDEO_TTS_VOICE` / `VIDEO_TTS_SAPI_VOICE` 覆盖；不接付费 TTS，不存密钥。
+3. **以音频为主时钟。** 每段配音用 ffprobe 实测时长，按 30fps 取整到整帧；每镜时长 = 对应音频时长。字幕与脚本时间码最大差 ≤0.5 秒时保留脚本节奏，>0.5 秒时按实测音频重排。报告记录逐段 `plannedSec / durationSec / driftSec` 与 `sync.mode`。
+4. **画面朴素但完整。** 按口播段落顺序取知识包在运营侧生成过的 `cover / flow / data` 图，循环使用；图片完整居中，空白用同图放大模糊填充，不裁掉标题。缺图用深色渐变占位，画面上方标「素材占位」。不做 Ken Burns、转场或复杂动效。
+5. **字幕烧进画面。** 由脚本字幕生成 ASS：Noto Sans SC、单行 ≤16 字、底部安全区、黑色半透明字幕带；同时留一份与成片同时间码的 `render/subtitles.render.srt`。字幕路径在 render 目录内用相对路径，避免 Windows 盘符冒号破坏 ffmpeg filter。
+6. **合轨与归一化。** 分镜按整帧拼接；音轨逐段 `apad` / `atrim` 到同长后 concat，`loudnorm=I=-16:TP=-1.5:LRA=11`；最后烧字幕、输出 H.264 + AAC、1080×1920、`+faststart`。成片必须校验宽高、时长（与时间线差 ≤1 秒）、音轨存在、文件 >10KB，任一不符记失败。
+7. **状态与落库。** 迁移 `0045` 只给 `video_jobs` 增列：`render_status`（`none / rendering / ready / failed`）、开始 / 结束时间、实测时长、宽高、进度、失败原因、`render_report_json`。成功写 `final_video_path` 并清空旧草稿结果；失败写阶段与原因，保留旧成片路径与中间产物。进程重启留下的 `rendering` 超过 20 分钟后允许重新发起。合成中（`rendering` 未超 20 分钟）拒绝重生成与替换成片路径；手工换成片时清空合成状态、时长、宽高与报告，避免页面展示过期参数。
+8. **接口与页面。** 新增 `GET/POST /api/admin/media/video-jobs/{id}/render`；`GET /video-file` 支持 Range 供 `<video>` 预览。视频工位详情新增「本地合成成片」：生成 / 重新合成、2 秒轮询进度、失败原因、成片预览、去草稿箱锚点，并写明「本地低成本合成，画面朴素；要精修走剪映导入包」。
+9. **知识包视觉图经契约读取。** `media` 模块新增只读 `listPackEpisodeVisuals`，经 `src/shared/contracts/media-visuals.ts` 暴露；video 不直接读 media 表。只取 `cover / flow / data`，排除 2.35:1 的 `cover-wechat`；清单损坏、文件缺失或路径越界时返回空数组并走占位。
+
+### 后果
+
+- 迁移 `0045` 已按既有 `openDatabase` 路径应用到真实库：应用前自动备份 `data/app.db.bak-2026-12-08T16-02-58-609Z`；迁移后 `__drizzle_migrations=46`，九列齐全，旧行 `render_status=none`、`render_report_json='{}'`。
+- 真实成片已跑通：知识包 `01M94HPM2WRTK1677HCYSVKCWN`（应届生转行简历初筛通过法）生成视频工位 `01M9B6A1FV4NRAX7JM4RBMNPNW`，8 段口播；生成时质检因字速与一条 21 字字幕未过，按页面规则填写覆盖理由「本地合成以实测配音时长为准，脚本预估字速偏快」后标记已审。真实合成使用 edge-tts 8 段全部成功，脚本 80 秒、实测音频 106.03 秒，最大段差 4.51 秒，字幕按音频重排；取知识包三张视觉图，无占位。成片 `data/exports/video-01M9B6A1FV4NRAX7JM4RBMNPNW/final.mp4`：3,984,047 字节、106.033 秒、1080×1920、30fps、H.264 + AAC 44.1kHz 双声道。音量检测 mean -19.1 dB、max -2.3 dB，无削波；人工抽帧确认封面 / 流程图 / 数据卡与字幕安全区正常。
+- SAPI 通道单独实测：`synthesizeSpeech(..., order:["sapi"])` 生成 3.66 秒中文 wav，引擎与声音写入报告；edge-tts 不可用时按段回退，不拖垮整条视频。
+- 测试：新增 `tests/modules/video-render.test.ts`（15 条：字幕换行、≤0.5 / >0.5 秒两种对齐、缺音频报错、分镜取图与占位、ASS 转义、成功 / 失败落库、未审拒绝、并发锁与 20 分钟过期、异步轮询、ffmpeg 缺失、替换成片清空旧报告、合成中禁止换片 / 重生成）与 `tests/server/video-render-migration.test.ts`（2 条）。全量 143 文件 / 1561 条通过、5 条跳过；lint 0 error；`tsc --noEmit`、`npm run build` 通过。迁移计数断言由 45 更新为 46。
+- 页面与接口口径：合成成功会清空 `draft_status / draft_url / draft_uploaded_at / draft_note`，避免旧草稿指向旧成片；发布仍由人工在平台点，草稿箱仍只填不发布。
+
+### 不做
+
+不做云渲染、GPU、付费 TTS、Ken Burns / 转场 / BGM 自动配乐；不做剪映工程生成；不做自动发布与定时发布；不做视频号扫码登录；不做小红书 / B站指标；不改图文指标、反馈、评分、收入与交付逻辑；不删除任何数据、文件或平台草稿。

@@ -3,6 +3,7 @@ import type {
   VideoJobStatus,
   VideoMaterialKind,
   VideoPlatformId,
+  VideoRenderStatus,
   VideoSourceKind,
 } from "@/lib/video";
 
@@ -112,6 +113,59 @@ export interface VideoQaPayload {
   review: VideoQaReview;
 }
 
+export type VideoTtsEngine = "edge-tts" | "sapi";
+
+export interface VideoRenderSegmentReport {
+  index: number;
+  engine: VideoTtsEngine;
+  plannedSec: number;
+  durationSec: number;
+  driftSec: number;
+}
+
+export interface VideoRenderShotReport {
+  shot: number;
+  /** episode-visual = 知识包视觉图；placeholder = 渐变占位。 */
+  source: "episode-visual" | "placeholder";
+  image: string | null;
+  durationSec: number;
+  frames: number;
+}
+
+/** 本地成片合成的结果摘要（ADR-103）；写进 video_jobs.render_report_json。 */
+export interface VideoRenderReport {
+  version: 1;
+  ffmpeg: string;
+  ttsEngine: VideoTtsEngine | "mixed";
+  ttsVoice: string | null;
+  segments: VideoRenderSegmentReport[];
+  sync: {
+    /** audio = 以实测音频为准重排字幕；script = 脚本时间码与音频差 ≤ 0.5 秒。 */
+    mode: "audio" | "script";
+    maxDriftSec: number;
+    retimed: boolean;
+  };
+  shots: VideoRenderShotReport[];
+  placeholders: number;
+  subtitleCount: number;
+  warnings: string[];
+  files: {
+    final: string;
+    video: string;
+    audio: string;
+    subtitles: string;
+  };
+  output: {
+    bytes: number;
+    durationSec: number;
+    width: number;
+    height: number;
+    fps: number;
+  };
+  startedAt: string;
+  finishedAt: string;
+}
+
 export interface VideoJobView {
   id: string;
   sourceKind: VideoSourceKind;
@@ -126,8 +180,20 @@ export interface VideoJobView {
   storyboard: VideoStoryboardPayload | null;
   qa: VideoQaPayload;
   exportPath: string | null;
-  /** 人工从剪映导出的成片路径（仓库相对路径或本机绝对路径）。 */
+  /** 成片路径：人工上传 / 剪映登记，或本地合成产物（ADR-103）。 */
   finalVideoPath: string | null;
+  /** 本地合成状态与最近一次结果；none 表示还没跑过。 */
+  renderStatus: VideoRenderStatus;
+  renderStartedAt: string | null;
+  renderFinishedAt: string | null;
+  /** 实测成片时长、宽高；没合成成功时为空。 */
+  renderDurationSec: number | null;
+  renderWidth: number | null;
+  renderHeight: number | null;
+  /** 合成进度或最后完成的一步；失败时保留失败前的进度。 */
+  renderNote: string | null;
+  renderError: string | null;
+  renderReport: VideoRenderReport | null;
   draftStatus: VideoDraftStatus;
   draftUrl: string | null;
   draftUploadedAt: string | null;

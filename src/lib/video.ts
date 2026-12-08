@@ -46,6 +46,29 @@ export const VIDEO_JOB_STATUS_LABEL: Record<VideoJobStatus, string> = {
   exported: "已导出",
 };
 
+/** 本地成片合成状态（ADR-103）；none 表示还没跑过合成。 */
+export const VIDEO_RENDER_STATUSES = [
+  "none",
+  "rendering",
+  "ready",
+  "failed",
+] as const;
+export type VideoRenderStatus = (typeof VIDEO_RENDER_STATUSES)[number];
+
+export const VIDEO_RENDER_STATUS_LABEL: Record<VideoRenderStatus, string> = {
+  none: "未合成",
+  rendering: "合成中",
+  ready: "已合成",
+  failed: "合成失败",
+};
+
+export function isVideoRenderStatus(value: unknown): value is VideoRenderStatus {
+  return (
+    typeof value === "string" &&
+    (VIDEO_RENDER_STATUSES as readonly string[]).includes(value)
+  );
+}
+
 /** 草稿箱上传状态；none 表示还没传过。 */
 export const VIDEO_DRAFT_STATUSES = [
   "none",

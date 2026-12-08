@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { callJson } from "@/lib/api-fetch";
@@ -10,6 +10,7 @@ import {
   VIDEO_MATERIAL_KIND_LABEL,
   VIDEO_PLATFORM_IDS,
   VIDEO_PLATFORM_LABEL,
+  VIDEO_RENDER_STATUS_LABEL,
   VIDEO_SOURCE_KIND_LABEL,
   type VideoDraftStatus,
   type VideoJobStatus,
@@ -61,6 +62,12 @@ function metricNumber(value: number | null): string {
   return value === null ? "—" : String(value);
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
 function metricLine(job: VideoJobView): string {
   const metric = job.latestMetric;
   if (!metric) {
@@ -84,6 +91,15 @@ function metricLine(job: VideoJobView): string {
 
 function jobSourceLabel(job: VideoJobView): string {
   return VIDEO_SOURCE_KIND_LABEL[job.sourceKind];
+}
+
+const RENDER_STALE_MS = 20 * 60 * 1000;
+
+function renderStillRunning(job: VideoJobView): boolean {
+  if (job.renderStatus !== "rendering") return false;
+  const started = job.renderStartedAt ? new Date(job.renderStartedAt).getTime() : 0;
+  if (!Number.isFinite(started) || started <= 0) return false;
+  return Date.now() - started < RENDER_STALE_MS;
 }
 
 export function VideoWorkstation({
@@ -120,9 +136,23 @@ export function VideoWorkstation({
     firstJob?.publishedTitle ?? firstJob?.title ?? "",
   );
   const [publishUrl, setPublishUrl] = useState(firstJob?.externalUrl ?? "");
+  /** 合成中的实时进度；轮询拿到后覆盖这一条，直到下次整页刷新。 */
+  const [liveJobs, setLiveJobs] = useState<Record<string, VideoJobView>>({});
+  const pollTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   const sourceOptions = sourceKind === "pack" ? sources.packs : sources.demands;
-  const selectedJob = jobs.find((job) => job.id === selectedId) ?? jobs[0] ?? null;
+  const selectedJob =
+    (selectedId ? liveJobs[selectedId] : null) ??
+    jobs.find((job) => job.id === selectedId) ??
+    jobs[0] ??
+    null;
+
+  useEffect(() => {
+    const timers = pollTimers.current;
+    return () => {
+      Object.values(timers).forEach((timer) => clearTimeout(timer));
+    };
+  }, []);
 
   function selectJob(job: VideoJobView) {
     setSelectedId(job.id);
@@ -393,6 +423,45 @@ export function VideoWorkstation({
       `素材包已写到 ${call.data.exportPath}/：${call.data.files.join("、")}。素材文件仍是占位。`,
     );
     router.refresh();
+  }
+
+  function scheduleRenderPoll(id: string) {
+    const existing = pollTimers.current[id];
+    if (existing) clearTimeout(existing);
+    pollTimers.current[id] = setTimeout(async () => {
+      const call = await callJson<VideoJobView>(
+        `/api/admin/media/video-jobs/${id}/render`,
+      );
+      if (!call.ok) {
+        setError(call.message);
+        return;
+      }
+      setLiveJobs((prev) => ({ ...prev, [id]: call.data }));
+      if (call.data.renderStatus === "rendering") {
+        scheduleRenderPoll(id);
+      } else {
+        router.refresh();
+      }
+    }, 2000);
+  }
+
+  async function startRender(job: VideoJobView) {
+    if (!canWrite || busy) return;
+    setBusy(`render:${job.id}`);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<VideoJobView>(
+      `/api/admin/media/video-jobs/${job.id}/render`,
+      { method: "POST" },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setLiveJobs((prev) => ({ ...prev, [job.id]: call.data }));
+    setMessage("已开始本地合成。停在这一页可以看进度，完成后直接预览或去草稿箱。");
+    scheduleRenderPoll(job.id);
   }
 
   return (
@@ -699,9 +768,137 @@ export function VideoWorkstation({
             </label>
           ) : null}
 
+          <h3>本地合成成片</h3>
+          <p className="form-hint">
+            本地低成本合成：Windows 中文 TTS 配音 + ffmpeg 按分镜拼图并烧字幕，输出 1080×1920
+            的 mp4。画面朴素，适合先把一条片子跑出来；要精修请走上面的剪映导入包。不接云渲染，
+            不上传自动发布。
+          </p>
+          <div
+            className={`operations-health${
+              selectedJob.renderStatus === "failed" ? " health-warn" : ""
+            }`}
+          >
+            <span>
+              合成状态：{VIDEO_RENDER_STATUS_LABEL[selectedJob.renderStatus]}
+              {selectedJob.renderStatus === "rendering" && selectedJob.renderStartedAt
+                ? ` · 开始于 ${formatTime(selectedJob.renderStartedAt)}`
+                : ""}
+              {selectedJob.renderStatus === "ready" &&
+              selectedJob.renderDurationSec !== null
+                ? ` · ${selectedJob.renderDurationSec.toFixed(1)} 秒 · ${
+                    selectedJob.renderWidth ?? 1080
+                  }×${selectedJob.renderHeight ?? 1920}`
+                : ""}
+            </span>
+            {selectedJob.renderNote ? (
+              <>
+                <span className="health-sep">·</span>
+                <span>{selectedJob.renderNote}</span>
+              </>
+            ) : null}
+          </div>
+          {selectedJob.renderStatus === "rendering" ? (
+            <p className="form-hint">
+              正在合成：{selectedJob.renderNote ?? "准备中"}。配音、拼图和烧字幕依次进行，这条
+              可能要几分钟；离开页面合成仍会继续。
+            </p>
+          ) : null}
+          {selectedJob.renderError ? (
+            <p className="form-error">合成失败：{selectedJob.renderError}</p>
+          ) : null}
+          {selectedJob.renderStatus === "failed" ? (
+            <p className="form-hint">
+              失败前完成到「{selectedJob.renderNote ?? "准备中"}」。音频、分镜和报告留在
+              data/exports/video-{selectedJob.id}/render/，修好原因后可以重新合成，不会产出半成品。
+            </p>
+          ) : null}
+          {selectedJob.renderStatus === "ready" && selectedJob.finalVideoPath ? (
+            <>
+              <p className="form-hint">
+                成片：{selectedJob.finalVideoPath}
+                {selectedJob.renderReport
+                  ? ` · ${formatBytes(selectedJob.renderReport.output.bytes)} · ${selectedJob.renderReport.output.durationSec.toFixed(1)} 秒`
+                  : ""}
+              </p>
+              <video
+                controls
+                preload="metadata"
+                src={`/api/admin/media/video-jobs/${selectedJob.id}/video-file`}
+                style={{
+                  width: "100%",
+                  maxWidth: 360,
+                  borderRadius: 12,
+                  backgroundColor: "#000",
+                  display: "block",
+                  marginBottom: 12,
+                }}
+              />
+              <div className="llm-actions">
+                <a className="text-button" href="#video-draft-controls">
+                  去草稿箱
+                </a>
+                <a
+                  className="text-button"
+                  href={`/api/admin/media/video-jobs/${selectedJob.id}/video-file`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  单独打开成片
+                </a>
+              </div>
+              {selectedJob.renderReport && selectedJob.renderReport.warnings.length > 0 ? (
+                <p className="form-hint">
+                  合成提示：{selectedJob.renderReport.warnings.join("；")}
+                </p>
+              ) : null}
+              {selectedJob.renderReport ? (
+                <p className="form-hint">
+                  配音：{selectedJob.renderReport.ttsEngine}
+                  {selectedJob.renderReport.ttsVoice
+                    ? `（${selectedJob.renderReport.ttsVoice}）`
+                    : ""}
+                  · 字幕 {selectedJob.renderReport.subtitleCount} 条
+                  {selectedJob.renderReport.sync.retimed
+                    ? ` · 已按音频重排（最大差 ${selectedJob.renderReport.sync.maxDriftSec.toFixed(2)} 秒）`
+                    : " · 与脚本时间码一致"}
+                  · 占位 {selectedJob.renderReport.placeholders} 镜
+                </p>
+              ) : null}
+            </>
+          ) : null}
+          {canWrite ? (
+            <div className="llm-actions">
+              <button
+                className="primary-button"
+                type="button"
+                disabled={
+                  busy !== null ||
+                  (selectedJob.status !== "reviewed" && selectedJob.status !== "exported") ||
+                  renderStillRunning(selectedJob)
+                }
+                onClick={() => void startRender(selectedJob)}
+              >
+                {busy === `render:${selectedJob.id}`
+                  ? "启动中…"
+                  : renderStillRunning(selectedJob)
+                    ? "合成中…"
+                    : selectedJob.renderStatus === "ready"
+                      ? "重新合成"
+                      : "生成成片"}
+              </button>
+              {selectedJob.renderStatus === "rendering" && !renderStillRunning(selectedJob) ? (
+                <span className="form-hint">上次合成超过 20 分钟没有结果，可以重新发起。</span>
+              ) : null}
+              {selectedJob.status !== "reviewed" && selectedJob.status !== "exported" ? (
+                <span className="form-hint">先把脚本标记已审，才能本地合成成片。</span>
+              ) : null}
+            </div>
+          ) : null}
+
           <h3>成片与草稿箱</h3>
           <p className="form-hint">
-            成片：{selectedJob.finalVideoPath ?? "还没登记。可以从剪映导出 mp4 后上传，或填写本机路径。"}
+            成片：{selectedJob.finalVideoPath ?? "还没登记。可以本地合成，也可以从剪映导出 mp4 后上传，或填写本机路径。"}
           </p>
           {canWrite ? (
             <>
@@ -743,6 +940,7 @@ export function VideoWorkstation({
                 {busy === `upload:${selectedJob.id}` ? <span className="form-hint">上传中…</span> : null}
               </div>
 
+              <div id="video-draft-controls" />
               <div className="llm-fields">
                 <label className="field">
                   <span className="field-label">草稿箱标题（默认第一标题候选）</span>

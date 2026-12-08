@@ -1543,3 +1543,15 @@
 - **视频号结论**：真实打开被重定向到登录页，记 `skipped`，备注「视频号没有登录，已跳过；本轮不自动扫码」；未伪造成功。
 - **测试**：新增 `video-qa` / `video-draft` 单测；全量 136 文件通过 / 3 跳过，1516 条通过 / 5 跳过；lint 0 error、`tsc --noEmit`、`npm run build`、主题与对比度全过。
 - **未做**：没有发布任何视频；不做视频号扫码登录、小红书 / B站 草稿箱、剪映工程文件、视频合成与 TTS；未改公众号流程、评分、收入与反馈；未删数据或文件。
+
+## 2026-12-09（自媒体视频 · 本地成片合成）
+
+- **决策**：新增 **ADR-103**，条目 44。已审脚本可在本机合成 mp4：edge-tts 优先、Windows SAPI 回退，知识包视觉图或渐变占位，按实测音频时长拼分镜，烧 ASS 字幕并做响度归一化。不接云渲染、GPU 或付费 TTS。
+- **数据**：迁移 `0045_video_render.sql` 只给 `video_jobs` 增列：`render_status / render_started_at / render_finished_at / render_duration_sec / render_width / render_height / render_note / render_error / render_report_json`。成功写 `final_video_path` 并清空旧草稿结果；失败保留旧成片与中间产物。
+- **模块**：新增 `timeline` / `probe` / `process` / `tts` / `render` / `render-service`；知识包视觉图经 `src/shared/contracts/media-visuals.ts` 只读读取，不跨模块碰表。
+- **接口与页面**：新增 `GET/POST /api/admin/media/video-jobs/{id}/render`；`GET /video-file` 支持 Range 预览。视频工位新增「本地合成成片」：生成 / 重新合成、2 秒轮询进度、失败原因、成片预览与「去草稿箱」锚点。
+- **真实库**：迁移 `0045` 已应用，备份 `data/app.db.bak-2026-12-08T16-02-58-609Z`，`__drizzle_migrations=46`，旧行 `render_status=none`。
+- **真实成片**：`01M9B6A1FV4NRAX7JM4RBMNPNW`（应届生转行简历初筛通过法，8 段）→ `data/exports/video-01M9B6A1FV4NRAX7JM4RBMNPNW/final.mp4`，3,984,047 字节、106.033 秒、1080×1920、H.264 + AAC；edge-tts 8 段成功，最大段差 4.51 秒，字幕按音频重排，无占位镜。
+- **状态互斥**：`rendering` 未超 20 分钟时，重生成与替换成片路径都返回 409；手工换成片会清空合成状态、时长、宽高与报告，页面不再显示过期参数。
+- **测试**：新增 `video-render.test.ts`（15 条）与 `video-render-migration.test.ts`（2 条）；全量 143 文件 / 1561 条通过、5 条跳过；lint 0 error、`tsc --noEmit`、`npm run build` 通过。
+- **未做**：不做云渲染、付费 TTS、Ken Burns / 转场 / BGM、剪映工程、自动发布；不改图文指标、反馈、评分、收入与交付；未删数据或文件。
