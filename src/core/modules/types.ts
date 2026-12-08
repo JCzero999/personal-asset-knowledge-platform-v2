@@ -31,7 +31,8 @@ export interface ModuleManifest {
     | "radar"
     | "structure"
     | "video"
-    | "model-cost";
+    | "model-cost"
+    | "ai-news";
   title: string;
   summary: string;
   /** 没有首页导航的模块（需求主题）省略。首页四项不从这里自动增长。 */

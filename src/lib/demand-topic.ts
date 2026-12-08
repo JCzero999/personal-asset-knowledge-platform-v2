@@ -13,6 +13,7 @@ export const DEMAND_CHANNELS = [
   "wechat_mp",
   "bilibili",
   "wechat_channels",
+  "aihot",
 ] as const;
 export const DEMAND_STATUSES = ["pending", "approved", "rejected"] as const;
 
@@ -29,6 +30,7 @@ export const DEMAND_CHANNEL_LABEL: Record<DemandChannel, string> = {
   wechat_mp: "公众号",
   bilibili: "B站",
   wechat_channels: "视频号",
+  aihot: "AI 热点",
 };
 
 export const DEMAND_STATUS_LABEL: Record<DemandStatus, string> = {

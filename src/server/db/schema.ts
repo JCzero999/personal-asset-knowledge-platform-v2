@@ -727,7 +727,7 @@ export const demandTopics = sqliteTable(
   (table) => [
     check(
       "demand_topics_channel_check",
-      sql`channel in ('manual', 'douyin', 'x', 'lead', 'xiaohongshu', 'wechat_mp', 'bilibili', 'wechat_channels')`,
+      sql`channel in ('manual', 'douyin', 'x', 'lead', 'xiaohongshu', 'wechat_mp', 'bilibili', 'wechat_channels', 'aihot')`,
     ),
     check(
       "demand_topics_status_check",
@@ -2400,3 +2400,127 @@ export const videoMetricCollectRuns = sqliteTable(
 
 export type VideoMetricCollectRunRow = typeof videoMetricCollectRuns.$inferSelect;
 export type NewVideoMetricCollectRunRow = typeof videoMetricCollectRuns.$inferInsert;
+
+/**
+ * AIHOT 热点与精选（ADR-102）。
+ *
+ * 只读 AIHOT 的公开 JSON 接口，存公开标题、AI 摘要、来源站点、分类、
+ * 发布时间、AIHOT 评分与热榜排名。不存正文全文、不下载图片、不存作者
+ * 账号或 Cookie；原文版权归各来源。`url` 是原文链接（没有则退回站内页），
+ * `title_hash` 用于同题去重。通过条目生成的是 pending 需求主题，不自动
+ * approved、不打分、不进内库。
+ */
+export const aiNewsItems = sqliteTable(
+  "ai_news_items",
+  {
+    id: text("id").primaryKey(),
+    /** AIHOT 条目 id；热榜与精选可能共享同一 id。 */
+    externalId: text("external_id"),
+    /** 原文链接；原文不可用时退回 AIHOT 站内阅读页。 */
+    url: text("url").notNull(),
+    aihotUrl: text("aihot_url").notNull(),
+    /** 热榜事件页，只有热榜条目有。 */
+    storyUrl: text("story_url"),
+    title: text("title").notNull(),
+    /** NFKC + 小写 + 去空白与标点后的 SHA-256，用于同题去重。 */
+    titleHash: text("title_hash").notNull(),
+    /** AIHOT 生成的中文摘要，不是原文全文。 */
+    summary: text("summary").notNull().default(""),
+    /** 来源站点 / 栏目名，已去 @ 账号、邮箱与链接。 */
+    sourceName: text("source_name"),
+    /** 站点分类 slug：ai-models / ai-products / industry / paper / tip / opinion，缺失时推断。 */
+    category: text("category").notNull().default("other"),
+    /** 1 = 分类由本地关键词粗分，不是站点自带分类。 */
+    categoryInferred: integer("category_inferred", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    /** AIHOT 对精选条目的评分，不是热榜热度值。 */
+    score: integer("score"),
+    /** 热榜名次与讨论信号；非热榜条目为 NULL。 */
+    hotRank: integer("hot_rank"),
+    hotSignalCount: integer("hot_signal_count"),
+    hotSourceCount: integer("hot_source_count"),
+    isSelected: integer("is_selected", { mode: "boolean" }).notNull().default(false),
+    isHot: integer("is_hot", { mode: "boolean" }).notNull().default(false),
+    publishedAt: text("published_at"),
+    discoveredAt: text("discovered_at"),
+    firstSeenAt: text("first_seen_at").notNull(),
+    lastSeenAt: text("last_seen_at").notNull(),
+    fetchedAt: text("fetched_at").notNull(),
+    /** 通过后生成的需求主题；未通过为 NULL。 */
+    promotedTopicId: text("promoted_topic_id").references(() => demandTopics.id),
+    /** 原始公开条目，只保留接口返回的这一条，不存整段响应。 */
+    rawJson: text("raw_json").notNull().default("{}"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("ai_news_items_selected_check", sql`is_selected in (0, 1)`),
+    check("ai_news_items_hot_check", sql`is_hot in (0, 1)`),
+    check("ai_news_items_inferred_check", sql`category_inferred in (0, 1)`),
+    check("ai_news_items_title_check", sql`length(title) >= 1 AND length(title) <= 300`),
+    check("ai_news_items_url_check", sql`length(url) > 0 AND length(url) <= 500`),
+    check("ai_news_items_aihot_url_check", sql`length(aihot_url) > 0 AND length(aihot_url) <= 500`),
+    check("ai_news_items_story_url_check", sql`story_url IS NULL OR length(story_url) <= 500`),
+    check("ai_news_items_hash_check", sql`length(title_hash) = 64`),
+    check("ai_news_items_summary_check", sql`length(summary) <= 1000`),
+    check("ai_news_items_source_check", sql`source_name IS NULL OR length(source_name) <= 200`),
+    check("ai_news_items_category_check", sql`length(category) >= 1 AND length(category) <= 40`),
+    check("ai_news_items_score_check", sql`score IS NULL OR (score >= 0 AND score <= 100)`),
+    check(
+      "ai_news_items_counts_check",
+      sql`(hot_rank IS NULL OR hot_rank >= 1)
+        AND (hot_signal_count IS NULL OR hot_signal_count >= 0)
+        AND (hot_source_count IS NULL OR hot_source_count >= 0)`,
+    ),
+    check("ai_news_items_raw_check", sql`length(raw_json) <= 200000`),
+    uniqueIndex("ai_news_items_url_uq").on(table.url),
+    index("ai_news_items_title_hash_idx").on(table.titleHash),
+    index("ai_news_items_last_seen_idx").on(table.lastSeenAt),
+    index("ai_news_items_category_idx").on(table.category, table.lastSeenAt),
+    index("ai_news_items_published_idx").on(table.publishedAt),
+  ],
+);
+
+export type AiNewsItemRow = typeof aiNewsItems.$inferSelect;
+export type NewAiNewsItemRow = typeof aiNewsItems.$inferInsert;
+
+/**
+ * AIHOT 每次抓取的运行记录（ADR-102）。
+ *
+ * 每次自动 / 手动抓取一条；成功、部分成功、跳过、失败都写原因。
+ * 不存页面原文或接口整段响应。
+ */
+export const aiNewsRuns = sqliteTable(
+  "ai_news_runs",
+  {
+    id: text("id").primaryKey(),
+    trigger: text("trigger").notNull(),
+    status: text("status").notNull(),
+    itemsFetched: integer("items_fetched").notNull().default(0),
+    hotFetched: integer("hot_fetched").notNull().default(0),
+    inserted: integer("inserted").notNull().default(0),
+    updated: integer("updated").notNull().default(0),
+    /** 本轮取得的分类 -> 条数，JSON 对象。 */
+    categoryCounts: text("category_counts").notNull().default("{}"),
+    reason: text("reason"),
+    httpStatusItems: integer("http_status_items"),
+    httpStatusHot: integer("http_status_hot"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+    durationMs: integer("duration_ms").notNull().default(0),
+  },
+  (table) => [
+    check("ai_news_runs_trigger_check", sql`trigger in ('schedule', 'manual')`),
+    check("ai_news_runs_status_check", sql`status in ('ok', 'partial', 'skipped', 'failed')`),
+    check(
+      "ai_news_runs_counts_check",
+      sql`items_fetched >= 0 AND hot_fetched >= 0 AND inserted >= 0 AND updated >= 0 AND duration_ms >= 0`,
+    ),
+    check("ai_news_runs_reason_check", sql`reason IS NULL OR length(reason) <= 300`),
+    index("ai_news_runs_started_idx").on(table.startedAt),
+  ],
+);
+
+export type AiNewsRunRow = typeof aiNewsRuns.$inferSelect;
+export type NewAiNewsRunRow = typeof aiNewsRuns.$inferInsert;

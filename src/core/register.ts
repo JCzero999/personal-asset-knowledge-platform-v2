@@ -1,6 +1,7 @@
 import { platformBus } from "@/core/events/bus";
 import { clearModulesForTests, registerModule } from "@/core/modules/registry";
 import { adminManifest } from "@/modules/admin/manifest";
+import { aiNewsManifest } from "@/modules/ai-news/manifest";
 import { assetManifest } from "@/modules/asset/manifest";
 import { contentManifest } from "@/modules/content/manifest";
 import { deliveryManifest } from "@/modules/delivery/manifest";
@@ -27,6 +28,7 @@ export const PLATFORM_MODULES = [
   structureManifest,
   videoManifest,
   modelCostManifest,
+  aiNewsManifest,
 ] as const;
 
 let registered = false;

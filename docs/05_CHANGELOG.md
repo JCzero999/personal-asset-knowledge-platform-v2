@@ -1,3 +1,14 @@
+## 2026-12-08（AIHOT 热点源接入：精选 / 热榜只读入库 + 极简热点页）
+
+- 数据源：只用 aihot.news 公开只读 JSON 接口（`/api/v1/items?mode=selected&window=24h` 与 `/api/v1/hot-topics`），匿名访问、带 gzip 与署名、ETag 条件请求；每次采集固定 2 个请求，手动刷新 5 分钟冷却。不用浏览器、不登录、不抓 HTML、不绕频率限制。见 ADR-102。
+- 迁移 `0044_ai_news.sql`：`demand_topics` 的 channel 增加 `aihot`（重建表、旧行原样复制）；新建 `ai_news_items`（唯一 `url`、`title_hash` 同题去重、精选 / 热榜标记、评分 / 名次 / 信号数、原始单条）与 `ai_news_runs`（每次抓取的条数、分类统计、HTTP 状态与原因）。只增不删。
+- 采集服务：`src/modules/ai-news/`。精选与热榜分别解析，一个失败记 `partial`、两个失败记 `failed`，不写假条目；同题按 `external_id / url / title_hash` 合并，热榜只补名次与信号数；分类优先站点 slug，缺失才按关键词粗分并标「推断」。
+- 调度：运营循环每轮调用，本机 07:10 后每天一次（`AI_NEWS_COLLECT_TIME` 可改），当天已跑跳过，不新增常驻进程。
+- 入口：运营第二列新增「AI 热点」→ `/admin/ai-news`。顶部一行今日条数 / 上次抓取 / 分类分布；下面按时间倒序显示标题（新窗口打开原文）、来源、分类、时间、热度；右上角「去 aihot.news」与「立即刷新」。不做无限滚动、搜索筛选、全文阅读或发文。需求主题页保留「AI 热点候选」一键通过，只生成 pending 需求。
+- 接口：`GET /api/admin/ai-news`（列表 / 分类 / 日期）；`POST /api/admin/ai-news/refresh`；`POST /api/admin/ai-news/{id}`（`action=approve`）。
+- 真实结果：`0044` 已按 `openDatabase` 路径应用到真实库（备份 `data/app.db.bak-2026-12-08T15-53-28-203Z`，`__drizzle_migrations=45`）；真实抓取一次精选 19 条 + 热榜 10 条，新增 29 条，分类为行业 7 / 产品 6 / 其他 5 / 教程 5 / 论文 4 / 模型 2。
+- 测试：新增 2 个测试文件（模块 9 条、迁移 2 条，含真实库只读副本演练）；全量 141 文件 / 1544 条通过 / 5 跳过，`lint` 0 error，`tsc --noEmit`、`npm run build`、主题 / 对比度通过。迁移计数断言由 44 更新为 45。
+
 ## 2026-12-08（自媒体视频 V2：视频指标回流 + 视频分桶反馈）
 
 - 发布登记：`video_jobs` 只增 `published_at` / `published_title` / `external_url`；人工在平台发布后回填，只允许 `reviewed / exported`，不改状态、不发布、不删除。见 ADR-101。

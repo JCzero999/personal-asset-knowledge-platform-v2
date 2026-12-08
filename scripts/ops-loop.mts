@@ -17,6 +17,7 @@ import { syncOrders } from "../src/modules/delivery/logic/order-sync";
 import { ensureXianyuTokenFresh, xianyuFetch } from "../src/modules/delivery";
 import { runDemandCollectTick } from "../src/modules/demand";
 import { runRadarCollectTick } from "../src/modules/radar";
+import { runAiNewsCollectTick } from "../src/modules/ai-news";
 import {
   collectOwnComments,
   createOpsNotifiersFromEnv,
@@ -249,6 +250,32 @@ async function tickOnce(): Promise<void> {
       }
     } catch (error) {
       console.log(stamp(), "选题雷达失败：", error);
+    }
+
+    // AI 热点（ADR-102）：每天本地 07:10 后从 AIHOT 公开 JSON 接口抓一次。
+    // 失败只记录，不拖垮雷达、发布与其它 tick。
+    let aiNews: unknown = null;
+    try {
+      const result = await runAiNewsCollectTick(handle.db, ownerActor);
+      if (result) {
+        aiNews = {
+          status: result.status,
+          itemsFetched: result.itemsFetched,
+          hotFetched: result.hotFetched,
+          inserted: result.inserted,
+          updated: result.updated,
+          reason: result.reason,
+        };
+        console.log(
+          stamp(),
+          "AI 热点采集：",
+          result.status,
+          `精选 ${result.itemsFetched} / 热榜 ${result.hotFetched}，新增 ${result.inserted}`,
+        );
+      }
+    } catch (error) {
+      console.log(stamp(), "AI 热点采集失败：", error);
+      aiNews = { status: "failed", reason: String(error).slice(0, 200) };
     }
 
     let media: unknown = null;
@@ -545,6 +572,7 @@ async function tickOnce(): Promise<void> {
       last_sync: synced,
       demand,
       radar,
+      aiNews,
       media,
       assembly,
       comments,

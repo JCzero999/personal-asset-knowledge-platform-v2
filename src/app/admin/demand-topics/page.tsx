@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import type { AdminTocItem } from "@/components/admin-toc";
+import { AiNewsApproveButton } from "@/components/ai-news-controls";
 import { DemandQueue } from "@/components/demand-queue";
 import {
   DemandCollectButton,
@@ -33,6 +34,7 @@ import {
   readRadarLastRun,
   readRadarSettings,
 } from "@/modules/radar";
+import { listAiNewsCandidates } from "@/modules/ai-news";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
 import { requireSession } from "@/server/session";
@@ -87,12 +89,14 @@ export default async function DemandTopicsPage({
   const radarCandidates = listRadarCandidates(db, session.sub, "pending", 20);
   const radarRuns = listRadarRuns(db, session.sub, 6);
   const radarLastRun = readRadarLastRun(db);
+  const aiNewsCandidates = listAiNewsCandidates(db, 5);
 
   // 页内目录（ADR-088 同款）：只跳区块，不改页面行为。
   const toc: AdminTocItem[] = [
     { id: "demand-collect", label: "收集状态" },
     ...(canWrite ? [{ id: "demand-form", label: "自己补一条" }] : []),
     { id: "demand-radar", label: "选题雷达" },
+    { id: "demand-ai-news", label: "AI 热点候选" },
     { id: "demand-queue", label: "需求队列" },
   ];
 
@@ -252,6 +256,62 @@ export default async function DemandTopicsPage({
               </div>
             </details>
           ) : null}
+        </section>
+
+        <section className="panel admin-anchor" id="demand-ai-news" aria-labelledby="demand-ai-news-heading">
+          <div className="panel-heading">
+            <div>
+              <h2 id="demand-ai-news-heading">AI 热点候选</h2>
+              <p>
+                来源标记 <strong>AIHOT</strong>。取最近 5 条还没进需求的条目，
+                通过只生成待审核需求，不自动通过、不自动装配。
+              </p>
+            </div>
+            <Link className="text-button" href="/admin/ai-news">查看全部 AI 热点</Link>
+          </div>
+          {aiNewsCandidates.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-copy">
+                <strong>还没有 AI 热点候选</strong>
+                <p>运营循环每天 07:10 后抓一次，也可以到「AI 热点」页手动刷新。</p>
+              </div>
+            </div>
+          ) : (
+            <div className="admin-table-scroll">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th scope="col">候选</th>
+                    <th scope="col">来源</th>
+                    <th scope="col">分类</th>
+                    <th scope="col">时间</th>
+                    {canWrite ? <th scope="col">操作</th> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {aiNewsCandidates.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+                      </td>
+                      <td>
+                        <span className="meta-chip">AIHOT</span>
+                        {item.sourceName ? <p className="admin-action-note">{item.sourceName}</p> : null}
+                      </td>
+                      <td>
+                        {item.categoryLabel}
+                        {item.categoryInferred ? "（推断）" : ""}
+                      </td>
+                      <td><time dateTime={item.occurredAt}>{formatDateTime(item.occurredAt)}</time></td>
+                      {canWrite ? (
+                        <td><AiNewsApproveButton id={item.id} /></td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
         <section className="admin-anchor" id="demand-queue">

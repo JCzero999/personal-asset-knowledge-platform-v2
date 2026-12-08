@@ -2334,7 +2334,73 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 - **同日 upsert**：`(owner_sub, provider, snapshot_date)` 唯一；重复采集合并余额与用量，来源合并为 `api+page`。
 - **调度**：运营循环默认本地 06:00 后跑一轮；整轮 `skipped` 释放当天额度，失败保留当天额度。
 
+### 7.17 AI 热点（ADR-102）
+
+只读 aihot.news 的公开 JSON 接口，条目写 `ai_news_items`，每次抓取写 `ai_news_runs`。列表供 `/admin/ai-news` 与后续关键词云复用；**不返回 `raw_json`，不写库**。
+
+| 方法 | 路径 | 权限 | 作用 |
+|------|------|------|------|
+| GET | `/api/admin/ai-news` | `system:read` | 列表 + 今日概览；`category`（站点 slug）、`date`（`YYYY-MM-DD`，本机日期）、`limit`（1–100） |
+| POST | `/api/admin/ai-news/refresh` | `settings:write` | 立即抓取一次；与每日调度共用采集服务，受 5 分钟冷却 |
+| POST | `/api/admin/ai-news/{id}` | `settings:write` | body `{ "action": "approve" }`；生成一条 pending 需求主题，重复通过幂等 |
+
+`GET` 响应：
+
+```json
+{
+  "items": [
+    {
+      "id": "01…",
+      "title": "标题",
+      "url": "https://example.com/article",
+      "aihotUrl": "https://aihot.news/items/…",
+      "storyUrl": null,
+      "summary": "AIHOT 摘要",
+      "sourceName": "来源站点",
+      "category": "ai-models",
+      "categoryLabel": "模型",
+      "categoryInferred": false,
+      "score": 88,
+      "hotRank": null,
+      "hotSignalCount": null,
+      "hotSourceCount": null,
+      "isSelected": true,
+      "isHot": false,
+      "publishedAt": "2026-12-08T03:00:00.000Z",
+      "occurredAt": "2026-12-08T03:00:00.000Z",
+      "promotedTopicId": null
+    }
+  ],
+  "summary": {
+    "total": 29,
+    "todayCount": 29,
+    "todayCategories": [{ "category": "industry", "label": "行业", "count": 7 }],
+    "lastFetchedAt": "2026-12-08T15:53:29.048Z"
+  },
+  "lastRun": {
+    "trigger": "manual",
+    "status": "ok",
+    "itemsFetched": 19,
+    "hotFetched": 10,
+    "inserted": 29,
+    "updated": 0,
+    "reason": null
+  }
+}
+```
+
+`refresh` 响应即采集报告：`{ at, trigger, status, itemsFetched, hotFetched, inserted, updated, categoryCounts, notModified, reason, durationMs }`。冷却期返回 200 + `status="skipped"` 与原因；接口失败返回 200 + `partial / failed` 与原因，不伪造条目。
+
+几条边界：
+
+- **公开接口**：只调 `/api/v1/items?mode=selected&window=24h` 与 `/api/v1/hot-topics`，匿名只读；不登录、不抓 HTML、不绕频率限制。
+- **频率**：每次采集固定 2 个请求；手动刷新最短 5 分钟；每日默认本机 07:10 后一次。
+- **去重**：`url` 唯一，另按 `external_id` 与 `title_hash` 查重；同题合并，热榜只补名次 / 信号数。
+- **转需求**：只生成 `channel=aihot`、`status=pending` 的需求主题，不自动 approved、不自动装配、不发文。
+- **失败可见**：一个接口失败记 `partial`，两个都失败记 `failed`，原因写 `ai_news_runs` 并在页面显示。
+
 ---
+
 
 ## 8. 大模型配置（`settings:*`，仅管理员）
 

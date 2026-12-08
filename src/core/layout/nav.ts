@@ -13,9 +13,9 @@ function homeNav(item: ModuleNavItem | undefined, id: string): ModuleNavItem {
 }
 
 /**
- * 「运营」不是独立业务模块，而是四个运营页（需求主题 / 生成知识包 /
- * 交付与经营 / 自媒体运营）在壳上的共同入口，所以直接写在布局层。
- * 点开先落到需求主题，第二列由 `OperationsDirectory` 给出四项。
+ * 「运营」不是独立业务模块，而是五个运营页（需求主题 / AI 热点 / 生成
+ * 知识包 / 交付与经营 / 自媒体运营）在壳上的共同入口，所以直接写在布局层。
+ * 点开先落到需求主题，第二列由 `OperationsDirectory` 给出五项。
  */
 const operationsNav: ModuleNavItem = {
   key: "operations",

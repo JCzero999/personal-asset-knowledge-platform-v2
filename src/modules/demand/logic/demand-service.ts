@@ -342,6 +342,71 @@ export function createRadarDemandTopic(
   return toView(row);
 }
 
+/**
+ * AIHOT 条目通过后生成的需求主题（ADR-102）。
+ *
+ * 与线索 / 雷达转需求一样只写 `pending`，不送自动审核、不自动 approved。
+ * 渠道固定 `aihot`，`source_topic_id = ai-news:<条目 id>` 用于回溯与幂等。
+ */
+export function createAiNewsDemandTopic(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: { topicText: string; sourceUrl: string | null; itemId: string },
+  nowIso = new Date().toISOString(),
+): DemandTopicView {
+  const topicText = readTopicText(input.topicText);
+  const sourceUrl = readOptionalPublicUrl(input.sourceUrl ?? undefined);
+  const itemId = input.itemId.trim();
+  if (!itemId) throw new ValidationError("AI 热点条目编号是空的", { field: "itemId" });
+  const sourceTopicId = `ai-news:${itemId}`;
+  if (sourceTopicId.length > 200) {
+    throw new ValidationError("AI 热点条目编号太长", { field: "itemId" });
+  }
+
+  let createdId = "";
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    const outcome = insertRow(database, {
+      topicText,
+      channel: "aihot",
+      sourceUrl,
+      sourceTopicId,
+      nowIso,
+    });
+    if (outcome === "duplicate") {
+      throw new DomainError("CONFLICT", "这条 AI 热点已经生成过需求", {
+        field: "itemId",
+      });
+    }
+
+    const created = database
+      .select({ id: demandTopics.id })
+      .from(demandTopics)
+      .where(
+        and(
+          eq(demandTopics.channel, "aihot"),
+          eq(demandTopics.sourceTopicId, sourceTopicId),
+        ),
+      )
+      .get();
+    if (!created) throw new DomainError("INTERNAL", "题目没有写进去");
+    createdId = created.id;
+
+    writeAudit(database, {
+      actor,
+      action: "demand.topic.create",
+      targetType: "demand_topic",
+      targetId: createdId,
+      detail: { channel: "aihot", aiNewsItemId: itemId },
+      createdAt: nowIso,
+    });
+  });
+
+  const row = db.select().from(demandTopics).where(eq(demandTopics.id, createdId)).get();
+  if (!row) throw new DomainError("INTERNAL", "题目没有写进去");
+  return toView(row);
+}
+
 export function reviewDemandTopic(
   db: AppDatabase,
   actor: ActorContext,

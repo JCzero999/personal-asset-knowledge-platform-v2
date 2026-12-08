@@ -5030,3 +5030,39 @@ ADR-084 只采集小红书公开页。主人 2026-12-08 拍板：抖音作品数
 ### 不做
 
 不做自动发布与定时发布；不做视频号扫码登录；不做 B站 / 视频号指标；不从划走率、播放量或其它字段推导完播率；不做粉丝增长到单条视频的归因；不改图文反馈、评分、收入与交付逻辑；不新建视频作品主数据或跨平台账号体系；不删除任何数据。
+
+## ADR-102｜AIHOT 热点与精选接入：只读公开 API、候选转需求、极简热点页
+
+- 状态：已采纳（2026-12-08）
+- 关联：条目 45、条目 47（后续关键词云）、`src/modules/ai-news/`、`src/lib/ai-news.ts`、迁移 `0044_ai_news.sql`、`scripts/ops-loop.mts`、`docs/modules/ai-news.md`
+
+### 背景
+
+主人指定 aihot.news 是最重要的信息来源之一：每天抓热点与精选文章，作为 AI 新闻素材；后续关键词云也要复用同一批条目。现有系统已有需求主题、生成知识包与自媒体运营，但没有任何外部热点源，也没有把「今天有什么值得写」沉淀成候选的地方。
+
+先做了只读调查：站点公开提供 `llms.txt`、`openapi-v1.json` 与 `/api/v1/` 接口，`robots.txt` 明确允许 `/api/v1/`；接口匿名只读、不需要登录或 API Key，返回精选条目、热点榜、分类与时间等公开字段。站点要求 `Accept-Encoding: gzip`，同一 IP 每小时最多 150 次、同一接口最短 60 秒；个人非商业使用免费，但要求保留来源与署名。因此不需要浏览器渲染、HTML 抓取或任何风控绕过。
+
+### 决策
+
+1. **只走公开 JSON 接口，不用浏览器。** 每次采集固定两个请求：`GET https://aihot.news/api/v1/items?mode=selected&window=24h&limit=100&by=timeline`（精选）与 `GET https://aihot.news/api/v1/hot-topics`（过去 48 小时热榜）。带 `accept-encoding: gzip`、明确的 User-Agent 与署名；带 ETag 做条件请求，304 视为成功且不写重复条目。不使用 cookie、登录态、账号或任何反爬绕过。
+2. **数据落两张新表，只增不删。** `ai_news_items` 存公开字段：标题、AIHOT 摘要、原文 / 站内 / 事件页链接、来源站点、分类、发布时间、发现时间、首次 / 最近入库时间、AIHOT 评分、热榜名次 / 信号数 / 来源数、`is_selected` / `is_hot`、原始单条条目。`ai_news_runs` 每次抓取一条：触发方式、状态、精选 / 热榜条数、新增 / 更新、分类统计、HTTP 状态、失败原因、耗时。不存正文全文、图片、作者账号或 Cookie。
+3. **同题合并，不按天重复。** `url` 唯一；`title_hash` 是标题 NFKC + 小写 + 去空白标点后的 SHA-256。采集时按 `external_id` / `url` / `title_hash` 三路查找已有行；同题先由精选建行，热榜后来只补名次与信号数。`title_hash` 只建普通索引、不建唯一约束，避免跨天同名标题被错误合并。
+4. **分类优先站点，缺失才推断。** 精选条目直接用站点 slug（`ai-models / ai-products / industry / paper / tip / opinion`）；缺失或热榜条目按关键词粗分，落 `category_inferred=1`，页面上标「推断」。不把推断当站点事实。
+5. **失败可见，不写假条目。** 两个接口各自请求；一个失败记 `partial`，两个都失败记 `failed`，格式不对也记原因；只有成功解析的条目才入库。手动刷新与每日调度共用同一服务，手动最短间隔 5 分钟，冷却期只写一条 `skipped` 记录、不访问 AIHOT。
+6. **调度并进现有运营循环。** `scripts/ops-loop.mts` 每轮调用 `runAiNewsCollectTick`，本机时间过 07:10 且当天没跑过才跑；默认 `07:10`，可用 `AI_NEWS_COLLECT_TIME` 改。跑过写 `settings` 的 `ai-news:last_run`；当天已跑返回 null，不新增常驻进程。失败留在 `ai_news_runs`，当天不自动重试。
+7. **候选转需求，只到 pending。** 新增 demand 契约 `createAiNewsDemandTopic`：channel 固定 `aihot`，`source_topic_id = ai-news:<itemId>`，状态 `pending`，写审计。`approveAiNewsItem` 幂等；重复通过返回原需求主题。不自动 approved、不送自动审核、不自动装配、不生成知识包。
+8. **入口是极简「AI 热点」页。** 运营第二列新增 `/admin/ai-news`，复用 `AdminPageShell` / `OperationsDirectory` 与毛玻璃目录，导航仍在 `src/components/directory.tsx` 一处维护。页面顶部一行显示今日抓取条数、上次抓取时间与分类分布（文字，不画图表）；下面是时间倒序列表：标题（新窗口打开原文）、来源、分类、时间、热度（热榜名次 / 信号数优先，其次 AIHOT 评分）。右上角「去 aihot.news」外链与「立即刷新」。不做无限滚动、搜索筛选面板、阅读全文或发文。需求主题页保留少量「AI 热点候选」与一键通过，主入口仍是这个页面。
+9. **只读接口供页面与后续关键词云复用。** `GET /api/admin/ai-news` 支持 `category`、`date`（本机日期键）、`limit`，返回 `items / summary / lastRun`，不返回 `raw_json`。后续条目 47 直接读这张表，不另建采集链路。
+10. **迁移重建 `demand_topics` 只为放宽 channel 约束。** SQLite 不能直接改 CHECK，按既有做法重建表并原样复制旧行，channel 增加 `aihot`；迁移期外键关闭、结束后仍跑 `foreign_key_check`。`ai_news_items` / `ai_news_runs` 全部新建，不删除、不改旧列。
+
+### 后果
+
+- 2026-12-08 迁移 `0044` 已按既有 `openDatabase` 路径应用到真实库：应用前自动 `VACUUM INTO` 备份为 `data/app.db.bak-2026-12-08T15-53-28-203Z`；迁移后 `__drizzle_migrations=45`，`demand_topics` 旧行保留，`ai_news_items` / `ai_news_runs` 存在，外键与完整性检查通过。
+- 真实抓取一次（2026-12-08 15:53 UTC）：精选 19 条、热榜 10 条，新增 29 条、更新 0 条，耗时约 0.8 秒。分类分布：行业 7、产品 6、其他 5、教程 5、论文 4、模型 2。没有伪造条目，也没有自动生成需求主题或内容。
+- 页面 `/admin/ai-news` 与只读接口已通过 `npm run build`；导航、主题 / 对比度检查通过。
+- 测试：新增 `tests/modules/ai-news.test.ts`（9 条：归一化、同题合并、冷却、304、partial / failed、通过幂等、每日调度）与 `tests/server/ai-news-migration.test.ts`（2 条：合成旧库迁移；真实库只读副本演练）。全量 141 文件通过 / 3 跳过，1544 条通过 / 5 跳过；`lint` 0 error，`tsc --noEmit`、`npm run build`、主题 / 对比度通过。迁移计数断言由 44 更新为 45。
+- 边界：不删除数据、不清 `node_modules`、不 push；不存密钥 / Cookie；不做多账号；不改公众号流程；不影响现有雷达；不自动发布或自动通过需求。
+
+### 不做
+
+不做 HTML 抓取、浏览器渲染或登录；不绕过频率限制；不抓正文全文、图片或作者账号；不做无限滚动、搜索筛选面板或全文阅读；不自动生成需求主题、不自动 approved、不自动装配知识包、不自动发文；不做多账号；后续关键词云只复用本表，不另建采集链路。
