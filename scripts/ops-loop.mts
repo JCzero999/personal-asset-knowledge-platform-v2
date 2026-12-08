@@ -14,6 +14,7 @@
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import { syncOrders } from "../src/modules/delivery/logic/order-sync";
+import { ensureXianyuTokenFresh, xianyuFetch } from "../src/modules/delivery";
 import { runDemandCollectTick } from "../src/modules/demand";
 import { runRadarCollectTick } from "../src/modules/radar";
 import {
@@ -49,8 +50,6 @@ const ALERTS = `${OPS_DIR}/alerts.json`;
 const ALERT_HISTORY = `${OPS_DIR}/alerts.jsonl`;
 const PENDING_PUBLISH_STATE = `${OPS_DIR}/pending-publish.json`;
 const LOOP_PID_FILE = `${OPS_DIR}/loop.pid`;
-const TOOL = (process.env.XIANYU_BRIDGE_BASE_URL || "").replace(/\/$/, "");
-const TOKEN = process.env.XIANYU_BRIDGE_TOKEN || "";
 const INTERVAL_MS = 10 * 60 * 1000;
 const BRIDGE_BASE = (process.env.MEDIA_BRIDGE_BASE_URL || `http://127.0.0.1:${process.env.MEDIA_BRIDGE_PORT || 9400}`).replace(/\/$/, "");
 const BRIDGE_TOKEN = process.env.MEDIA_BRIDGE_TOKEN || "";
@@ -91,14 +90,17 @@ function stamp(): string {
 }
 
 async function toolApi(path: string, body?: unknown): Promise<unknown> {
-  if (!TOOL || !TOKEN) throw new Error("没有配置本机工具地址或 token");
-  const response = await fetch(`${TOOL}/api/v1${path}`, {
+  const result = await xianyuFetch(`/api/v1${path}`, {
     method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(90_000),
+    body,
+    timeoutMs: 90_000,
   });
-  return response.json();
+  if (!result.ok) {
+    throw new Error(
+      result.kind === "missing-config" ? "没有配置本机工具地址或 token" : result.error,
+    );
+  }
+  return result.response.json();
 }
 
 function todayKey(): string {
@@ -194,6 +196,22 @@ async function tick(): Promise<void> {
 async function tickOnce(): Promise<void> {
   const handle = openDatabase({ file: "data/app.db", migrate: false });
   try {
+    // 闲鱼登录态续期（ADR-098）：每轮检查剩余有效期，< 6 小时就换新 token。
+    // 失败只记录，不拖垮订单同步与其它运营动作；订单 / 商品请求遇 401 仍会自行刷新一次。
+    let xianyuAuth: unknown = null;
+    try {
+      const result = await ensureXianyuTokenFresh();
+      xianyuAuth = result;
+      if (result.refreshed) {
+        console.log(stamp(), "闲鱼登录态已续期，新的 access 到期：", result.expiresAt);
+      } else if (result.reason) {
+        console.log(stamp(), "闲鱼登录态未续期：", result.reason);
+      }
+    } catch (error) {
+      xianyuAuth = { refreshed: false, reason: String(error).slice(0, 200) };
+      console.log(stamp(), "闲鱼登录态续期失败：", error);
+    }
+
     let synced: unknown = null;
     try {
       const result = await syncOrders(handle.db, ownerActor, {});
@@ -487,6 +505,7 @@ async function tickOnce(): Promise<void> {
       autoScheduleTime: settings.autoScheduleTime,
       metricsAutoEnabled: settings.metricsAutoEnabled,
       lastTickAt: stamp(),
+      xianyu_auth: xianyuAuth,
       last_sync: synced,
       demand,
       radar,

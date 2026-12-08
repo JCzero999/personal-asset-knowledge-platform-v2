@@ -4894,3 +4894,33 @@ ADR-084 只采集小红书公开页。主人 2026-12-08 拍板：抖音作品数
 ### 不做
 
 不新建独立商品体系或商品 CRUD；不做多对多、多账号、多平台商品；不改闲鱼工具鉴权或加账号体系；不改订单金额、日期、来源、收入看板与销售反馈口径；不改交付流程、首页入口、上传 / 解析 / 检索 / 图谱 / 打分 / 归档 / 导出；不删除任何数据。
+
+## ADR-098｜闲鱼本机工具登录态自动续期：token 落本地文件，401 与定时双保险
+
+- 状态：已采纳（2026-12-08）
+- 关联：ADR-067（订单回写）、ADR-097（商品 ↔ 资产）、`src/modules/delivery/logic/xianyu-auth.ts`、`scripts/xianyu-auth-bootstrap.mts`、`scripts/ops-loop.mts`、`docs/modules/delivery.md`
+
+### 背景
+
+`XIANYU_BRIDGE_TOKEN` 是本机闲鱼工具签发的 24 小时 JWT（工具配置实测：access 1440 分钟、refresh 10080 分钟）。平台侧原来在进程启动时读环境变量，token 过期后订单同步与在售商品列表一起降级，只能每天重新登录、改 `.env.local` 再重启。工具已有 `POST /api/v1/auth/refresh`：用 refresh token 换新 access + 新 refresh，属于滚动续期；只要 7 天内刷新过一次，登录态就不会断。登录接口需要用户名密码，但工具当前已关闭登录验证码（`login_captcha_enabled=false`），可只在本机做一次性初始化。
+
+### 决策
+
+1. **token 存本地文件。** 登录态写 `data/xianyu-auth.json`（`accessToken` / `refreshToken` / `expiresAt` / `refreshExpiresAt` / `refreshedAt`）。`/data/` 已在 `.gitignore` 内；写入先写临时文件再 rename，并尝试 `0600`（Windows 上可能显示为 0666，实际保护依赖 gitignore 与用户目录权限）。仓库、数据库、审计、日志、测试与文档都不出现任何 token、refresh token 或密码。
+2. **运行时读取，不绑启动。** 新增 `logic/xianyu-auth.ts` 的 `getXianyuToken()` / `xianyuFetch()`：每次请求读文件（30 秒内存缓存），文件不存在或格式坏掉才回落 `XIANYU_BRIDGE_TOKEN`。因此续期写完文件后无需重启平台进程；`ops-loop.mts` 不再在启动时固化 token。
+3. **401 双形状都要认。** 工具鉴权失败实际是 **HTTP 200 + `{success:false, code:401}`**，部分路由 / 代理也可能是 HTTP 401。`xianyuFetch` 两种都识别；token 来自文件时刷新一次、写回文件、重试一次，最多重试一次。刷新请求用模块级 Promise 做 single-flight，并发请求只发一次 refresh；`env` 兜底 token 没有 refresh token，不尝试续期。
+4. **定时续期兜底。** `scripts/ops-loop.mts` 每轮（10 分钟）调用 `ensureXianyuTokenFresh()`，剩余有效期 < 6 小时就刷新；结果写 `data/ops/status.json` 的 `xianyu_auth`（只有过期时间与原因，不含 token）。失败只记录，不拖垮订单同步、采集、发布与其它 tick。
+5. **一次性初始化。** `npm run xianyu:auth` 跑 `scripts/xianyu-auth-bootstrap.mts`：从 `.env.local` / 进程环境读 `XIANYU_ADMIN_USERNAME`（默认 `admin`）与 `XIANYU_ADMIN_PASSWORD`，登录成功后写 token 文件。密码只在首次初始化时用，完成后从 `.env.local` 删除；只有文件丢失或 refresh token 也过期（默认 7 天没续期）时才需要再跑一次。
+6. **降级边界不变。** 商品在售列表、订单同步仍按原规则：没配置 / 未授权 / 工具没起 → 明确原因并降级，不编数、不写半条记录。业务级 401 不再被当成「成功但 0 条」，订单同步会按 skipped 处理。不改商品 ↔ 资产、订单归因、交付、发布、评分与收入口径。
+7. **只加续期能力。** 不绕验证码 / 风控，不做多账号，不改工具容器、数据卷或鉴权实现，不把密码或 token 写进代码 / 测试 / 文档 / commit。
+
+### 后果
+
+- 2026-12-08 用 `.env.local` 里的密码在本机工具登录成功，初始化写入 `data/xianyu-auth.json`：access 到期 2026-12-09T14:15:05Z，refresh 到期 2026-12-15T14:15:05Z；密码随后从 `.env.local` 删除。
+- 真实验证：`GET /api/v1/items?page=1&page_size=100` 返回 9 条；真实调用 refresh 后 access 到期延后到 2026-12-09T14:15:59Z、refresh 到期延后到 2026-12-15T14:15:59Z，文件内容同步更新；把文件里的 access token 改成坏值后，`xianyuFetch` 收到业务 401、自动 refresh、重试后仍返回 9 条（`refreshed=true`）。
+- 单测覆盖：文件缺失回落 env、文件优先、业务 401 触发 refresh 并重试一次、并发 refresh 只发一次、剩余 < 6 小时时 `ensureFresh` 刷新而 7 小时不刷新、env 兜底 401 不触发 refresh、无 token 时给出明确原因。`tsc --noEmit` 与相关 delivery 测试通过。
+- 残留风险：若 ops-loop 连续停止超过 refresh token 的 7 天有效期，需要重新跑一次 `npm run xianyu:auth`；Windows 上文件权限位不保证 0600，实际保护依赖 `.gitignore` 与当前用户目录 ACL。
+
+### 不做
+
+不做多账号 / 多平台登录态；不改工具鉴权、验证码、风控或容器数据卷；不把密码长期留在 `.env.local`；不新增商品 / 订单 / 归因 / 收入逻辑；不在日志、审计、状态文件或页面展示 token 与 refresh token。

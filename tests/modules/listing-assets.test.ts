@@ -66,6 +66,19 @@ describe("闲鱼商品 ↔ 资产", () => {
     expect(unauthorized.ok).toBe(false);
     expect(unauthorized.reason).toContain("未授权");
 
+    const businessUnauthorized = await readOnSaleItems({
+      env: { XIANYU_BRIDGE_BASE_URL: "http://127.0.0.1:9000", XIANYU_BRIDGE_TOKEN: "t" },
+      fetchImpl: async () =>
+        Response.json({
+          success: false,
+          code: 401,
+          message: "Could not validate credentials",
+          data: null,
+        }),
+    });
+    expect(businessUnauthorized.ok).toBe(false);
+    expect(businessUnauthorized.reason).toContain("未授权");
+
     const okRead = await readOnSaleItems({
       env: { XIANYU_BRIDGE_BASE_URL: "http://127.0.0.1:9000", XIANYU_BRIDGE_TOKEN: "t" },
       fetchImpl: async () =>

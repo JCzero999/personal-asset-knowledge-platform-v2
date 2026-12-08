@@ -1,3 +1,11 @@
+## 2026-12-08（闲鱼工具登录态自动续期：token 落本地文件，不再每天重登）
+
+- 背景：`XIANYU_BRIDGE_TOKEN` 是 24 小时 JWT，过期后订单同步与在售列表一起降级；原实现启动时读环境变量，续期必须改 `.env.local` 并重启。
+- 机制（ADR-098）：token 存 `data/xianyu-auth.json`（`/data/` 已 gitignore），平台运行时读取并做 30 秒缓存；文件不存在才回落 `XIANYU_BRIDGE_TOKEN`。请求遇 401（含工具 HTTP 200 + `code:401` 的业务响应）用 refresh token 换新、写回文件并重试一次；并发刷新合并成一个请求。`scripts/ops-loop.mts` 每轮检查剩余有效期，< 6 小时自动续期；`npm run xianyu:auth` 用于首次或 refresh token 也过期后的重新初始化。
+- 真实结果：本机工具初始化成功（access 24 小时 / refresh 7 天），之后密码从 `.env.local` 删除；`/api/v1/items` 返回 9 条；真实 refresh 延后有效期并写回文件；把文件里的 access token 改坏后，401 触发刷新并重试，仍返回 9 条。
+- 边界：不改商品 ↔ 资产、订单归因、交付、发布、评分与收入口径；不把 token / refresh token / 密码写进仓库、数据库、审计或日志；不做多账号、不绕风控、不改工具容器。
+- 测试：新增 `tests/modules/xianyu-auth.test.ts` 7 条；全量 134 文件 / 1478 通过 / 5 跳过，`tsc --noEmit` 与 lint 0 error。
+
 ## 2026-12-08（闲鱼商品 ↔ 资产关联：卖的就是资产）
 
 - 口径：主人拍板「闲鱼商品就是资产的延伸，卖的就是资产」，按「商品 ↔ 资产」关联登记，不另建商品主数据 / 商品 CRUD。见 ADR-097。

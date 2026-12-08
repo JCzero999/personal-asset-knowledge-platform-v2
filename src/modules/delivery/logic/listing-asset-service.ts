@@ -12,6 +12,7 @@ import {
 import { writeAudit } from "@/server/services/audit-service";
 
 import { normalizeListingTitle, orderTitleFromNote } from "./order-mapping";
+import { xianyuFetch, type XianyuAuth } from "./xianyu-auth";
 
 /**
  * 闲鱼商品 ↔ 资产关联（ADR-097）。
@@ -142,35 +143,31 @@ function payloadItems(payload: unknown): unknown[] {
 /**
  * 只读本机闲鱼工具的在售商品列表。
  *
- * 用和订单同步同一套 `XIANYU_BRIDGE_BASE_URL` / `XIANYU_BRIDGE_TOKEN`；
+ * 用和订单同步同一套本机桥接配置；token 走 `xianyu-auth` 的运行时读取
+ * （文件优先、env 兜底），401 时自动刷新并重试一次。
  * 没配、没起、token 失效或返回形状不认识时返回 `ok: false` 与原因，
  * 页面据此降级为「订单里出现过的商品 + 已关联记录」。
  */
 export async function readOnSaleItems(options: {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
+  auth?: XianyuAuth;
+  tokenFile?: string | null;
 } = {}): Promise<OnSaleRead> {
-  const env = options.env ?? process.env;
-  const base = (env.XIANYU_BRIDGE_BASE_URL ?? "").trim().replace(/\/+$/, "");
-  const token = (env.XIANYU_BRIDGE_TOKEN ?? "").trim();
-  if (!base || !token) {
-    return { ok: false, items: [], reason: "未配置 XIANYU_BRIDGE_BASE_URL / XIANYU_BRIDGE_TOKEN" };
+  // 显式注入 env 的调用（单测）默认不读真实 token 文件，保持可复现。
+  const tokenFile = options.tokenFile ?? (options.env ? null : undefined);
+  const result = await xianyuFetch("/api/v1/items?page=1&page_size=100", {
+    env: options.env,
+    fetchImpl: options.fetchImpl,
+    auth: options.auth,
+    tokenFile,
+    timeoutMs: ON_SALE_TIMEOUT_MS,
+  });
+  if (!result.ok) {
+    return { ok: false, items: [], reason: result.error };
   }
 
-  let response: Response;
-  try {
-    response = await (options.fetchImpl ?? fetch)(`${base}/api/v1/items?page=1&page_size=100`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(ON_SALE_TIMEOUT_MS),
-    });
-  } catch (error) {
-    return {
-      ok: false,
-      items: [],
-      reason: `本机工具不可用：${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-
+  const response = result.response;
   if (!response.ok) {
     return {
       ok: false,
@@ -187,6 +184,21 @@ export async function readOnSaleItems(options: {
     payload = await response.json();
   } catch {
     return { ok: false, items: [], reason: "本机工具返回的不是 JSON" };
+  }
+
+  // 工具统一业务响应：鉴权失败是 HTTP 200 + code 401，不能当成功空列表。
+  if (isRecord(payload) && payload.success === false) {
+    const code = Number(payload.code);
+    return {
+      ok: false,
+      items: [],
+      reason:
+        code === 401
+          ? "本机工具未授权（token 失效或未登录）"
+          : typeof payload.message === "string" && payload.message
+            ? payload.message
+            : `本机工具返回业务错误 ${code}`,
+    };
   }
 
   const seen = new Set<string>();
@@ -667,9 +679,19 @@ export function listListingAssetOverview(
 export async function fetchListingAssetOverview(
   db: AppDatabase,
   ownerSub: string,
-  options: { fetchImpl?: typeof fetch; env?: Record<string, string | undefined> } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    env?: Record<string, string | undefined>;
+    auth?: XianyuAuth;
+    tokenFile?: string | null;
+  } = {},
 ): Promise<ListingAssetOverview> {
-  const onSale = await readOnSaleItems({ fetchImpl: options.fetchImpl, env: options.env });
+  const onSale = await readOnSaleItems({
+    fetchImpl: options.fetchImpl,
+    env: options.env,
+    auth: options.auth,
+    tokenFile: options.tokenFile,
+  });
   return listListingAssetOverview(db, ownerSub, {
     onSaleItems: onSale.items,
     onSaleReason: onSale.ok ? null : (onSale.reason ?? "在售列表不可用"),

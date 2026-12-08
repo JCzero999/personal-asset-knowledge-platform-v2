@@ -6,6 +6,7 @@ import { addRevenueEntry } from "@/modules/studio";
 import { listAttributableListings } from "./order-attribution";
 import { observeListingItem } from "./listing-asset-service";
 import { matchOrderToListing, orderSyncNote } from "./order-mapping";
+import { xianyuFetch } from "./xianyu-auth";
 
 /**
  * 订单回写（ADR-067）：把本机闲鱼工具里的成交订单记成收入。
@@ -72,21 +73,36 @@ function amountFenOf(order: BridgeOrder): number {
 }
 
 async function defaultFetchOrders(): Promise<BridgeOrder[]> {
-  const base = process.env.XIANYU_BRIDGE_BASE_URL;
-  const token = process.env.XIANYU_BRIDGE_TOKEN;
-  if (!base || !token) {
-    throw new Error("没有配置 XIANYU_BRIDGE_BASE_URL / XIANYU_BRIDGE_TOKEN");
-  }
-
-  const url = `${base.replace(/\/$/, "")}/api/v1/orders?page=1&page_size=${PAGE_SIZE}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(8000),
+  const result = await xianyuFetch(`/api/v1/orders?page=1&page_size=${PAGE_SIZE}`, {
+    timeoutMs: 8000,
   });
-  if (!response.ok) {
-    throw new Error(`本机工具返回 ${response.status}`);
+  if (!result.ok) {
+    throw new Error(
+      result.kind === "missing-config"
+        ? "没有配置 XIANYU_BRIDGE_BASE_URL / XIANYU_BRIDGE_TOKEN"
+        : result.error,
+    );
   }
-  const payload = (await response.json()) as { data?: unknown };
+  if (!result.response.ok) {
+    throw new Error(`本机工具返回 ${result.response.status}`);
+  }
+  const payload = (await result.response.json()) as {
+    success?: unknown;
+    code?: unknown;
+    message?: unknown;
+    data?: unknown;
+  };
+  // 工具鉴权失败是 HTTP 200 + success:false/code:401；不能当成「0 笔订单」。
+  if (payload.success === false) {
+    if (Number(payload.code) === 401) {
+      throw new Error("本机工具未授权（token 失效或未登录）");
+    }
+    throw new Error(
+      typeof payload.message === "string" && payload.message
+        ? payload.message
+        : "本机工具返回业务错误",
+    );
+  }
   return Array.isArray(payload.data) ? (payload.data as BridgeOrder[]) : [];
 }
 

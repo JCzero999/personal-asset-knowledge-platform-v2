@@ -16,9 +16,10 @@
 - 不发上架 / 发货 / 改价 / 下架请求：只读订单列表与在售商品列表两类本机工具接口，其余动作仍由本机工具与 studio 承担。
 - 订单回写的业务规则在 `logic/order-sync.ts`；调度在仓库内 `scripts/ops-loop.mts`，脚本不写业务判断。
 - 商品关联的业务规则在 `logic/listing-asset-service.ts`：在售列表只读本机工具同一套 `XIANYU_BRIDGE_*`，未配置 / 未授权 / 不可用时只降级，不报错、不编数；`asset_object_id` 只接受本人未删除的资产，作品不行。
+- 本机工具登录态（ADR-098）在 `logic/xianyu-auth.ts`：优先读 `data/xianyu-auth.json`（30 秒缓存），文件不存在才回落 `XIANYU_BRIDGE_TOKEN`；请求遇 401（含工具 HTTP 200 + `code:401` 的业务响应）用 refresh token 换新并重试一次，并发刷新合并成一个请求。`scripts/ops-loop.mts` 每轮检查剩余有效期，< 6 小时就续期；首次 / refresh token 也过期时用 `npm run xianyu:auth` 重新初始化。
 - 归因规则集中在 `logic/order-mapping.ts` 的纯函数：商品 ID → 标题精确 → 短标题 ≥ 6 字符的包含；命中多条或低置信一律不回填。只填空 `listingId`，不覆盖已有归因。商品 → 资产的归因另走 `xianyu_item_id`；历史订单只有标题时，仅在标题完全一致且对应商品唯一时匹配，否则保持未关联。
 - 一次性回填用 `npm run delivery:map-orders`（默认 dry-run），加 `-- --apply` 才写库；只处理备注能还原商品标题的同步订单，手工记账不猜。
-- 不存账号与密钥；渠道记录里只写「由谁执行」的自然语言说明。
+- 不把账号与密钥写进仓库 / 数据库 / 审计；闲鱼登录态只存本机 `data/xianyu-auth.json`（`/data/` 已 gitignore，文件权限按 0600 写），密码只在首次初始化时从 `.env.local` 读一次。
 - 收入只读 `revenue_entries`，开支只写 `operating_costs`；收入看板口径不变（ADR-057）。
 - 模型成本只写 `model_cost_*` 三张表：余额只读官方接口，用量页只读、不点任何按钮；不写 `revenue_entries`，也不自动写 `operating_costs`。失败 / 跳过写运行记录，不写假数；不存 API Key 与完整响应。
 - 没成交时不把「还差几单」算成 0。

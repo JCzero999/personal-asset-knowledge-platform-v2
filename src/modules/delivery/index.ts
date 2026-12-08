@@ -103,6 +103,25 @@ export {
   type OnSaleRead,
 } from "./logic/listing-asset-service";
 export {
+  XIANYU_TOKEN_FILE,
+  XIANYU_TOKEN_REFRESH_THRESHOLD_MS,
+  buildXianyuTokenState,
+  createXianyuAuth,
+  ensureXianyuTokenFresh,
+  getXianyuToken,
+  jwtExpiryMs,
+  refreshXianyuToken,
+  writeXianyuTokenState,
+  xianyuFetch,
+  type XianyuAuth,
+  type XianyuAuthOptions,
+  type XianyuEnsureFreshResult,
+  type XianyuFetchResult,
+  type XianyuRefreshResult,
+  type XianyuTokenInfo,
+  type XianyuTokenState,
+} from "./logic/xianyu-auth";
+export {
   DELIVERY_CHANNELS,
   DELIVERY_MEDIUMS,
   activeChannels,
