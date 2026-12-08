@@ -125,8 +125,8 @@ export interface VideoRenderSegmentReport {
 
 export interface VideoRenderShotReport {
   shot: number;
-  /** episode-visual = 知识包视觉图；placeholder = 渐变占位。 */
-  source: "episode-visual" | "placeholder";
+  /** episode-visual = 知识包视觉图；recording = 本地录屏；placeholder = 渐变占位。 */
+  source: "episode-visual" | "recording" | "placeholder";
   image: string | null;
   durationSec: number;
   frames: number;
@@ -166,12 +166,22 @@ export interface VideoRenderReport {
   finishedAt: string;
 }
 
+export interface VideoJobTemplateRef {
+  id: string;
+  name: string;
+  version: number;
+  platform: string;
+  kind: string;
+}
+
 export interface VideoJobView {
   id: string;
   sourceKind: VideoSourceKind;
   sourceId: string;
   platform: VideoPlatformId;
   structureTemplateIds: string[];
+  /** 所用结构模板的名称与版本；已删除 / 找不到时为空数组。 */
+  structureTemplates: VideoJobTemplateRef[];
   title: string;
   status: VideoJobStatus;
   /** 从脚本时间码推导的预计时长；没有脚本时为 null。 */
@@ -194,6 +204,8 @@ export interface VideoJobView {
   renderNote: string | null;
   renderError: string | null;
   renderReport: VideoRenderReport | null;
+  /** 合成时选用的本地录屏素材 id（ADR-104）。 */
+  renderRecordingIds: string[];
   draftStatus: VideoDraftStatus;
   draftUrl: string | null;
   draftUploadedAt: string | null;

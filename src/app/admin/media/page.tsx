@@ -51,12 +51,18 @@ import {
   readOpsStatus,
 } from "@/modules/media";
 import {
+  listLocalRecordingMaterials,
   listStructureRuns,
   listStructureSamples,
   listStructureTemplates,
   readStructureSettings,
+  structureSampleBatchCounts,
 } from "@/modules/structure";
-import { listVideoJobs, listVideoSources } from "@/modules/video";
+import {
+  listVideoJobs,
+  listVideoSources,
+  listVideoTemplateUsageStats,
+} from "@/modules/video";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
 import { requireSession } from "@/server/session";
@@ -146,6 +152,9 @@ export default async function MediaPage() {
   const structureSamples = listStructureSamples(db, session.sub, "all", { limit: 50 });
   const structureTemplates = listStructureTemplates(db, session.sub);
   const structureRuns = listStructureRuns(db, session.sub, 12);
+  const templateSampleCounts = structureSampleBatchCounts(db, session.sub);
+  const videoTemplateUsage = listVideoTemplateUsageStats(db, session.sub);
+  const recordingMaterials = listLocalRecordingMaterials(db, session.sub, 20);
   const videoJobs = listVideoJobs(db, session.sub, 50);
   const videoSources = listVideoSources(db, session.sub);
 
@@ -571,6 +580,7 @@ export default async function MediaPage() {
         <VideoWorkstation
           jobs={videoJobs}
           sources={videoSources}
+          recordings={recordingMaterials}
           canWrite={canWrite}
         />
       </section>
@@ -592,6 +602,9 @@ export default async function MediaPage() {
           samples={structureSamples}
           templates={structureTemplates}
           runs={structureRuns}
+          templateStats={videoTemplateUsage.byTemplate}
+          templateBaseline={videoTemplateUsage.baseline}
+          sampleBatchCounts={templateSampleCounts}
           canWrite={canWrite}
         />
       </section>

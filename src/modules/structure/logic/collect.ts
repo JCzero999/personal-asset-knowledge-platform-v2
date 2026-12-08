@@ -18,6 +18,7 @@ import {
   toSampleView,
   type StructureBridgeSample,
   type StructureSampleView,
+  type StructureVideoBridgeSample,
 } from "./samples";
 import {
   advanceStructureKeywordIndex,
@@ -57,11 +58,23 @@ export interface StructureCollectRequest {
   minPlays: number;
 }
 
+export interface StructureVideoCollectRequest extends StructureCollectRequest {
+  /** 视频采集只按公开页面可见元数据，不打开他人主页。 */
+  mode: "video";
+}
+
 export interface StructureCollectBridgeResult {
   ok: boolean;
   skipped?: boolean;
   reason?: string;
   items?: StructureBridgeSample[];
+}
+
+export interface StructureVideoCollectBridgeResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  items?: StructureVideoBridgeSample[];
 }
 
 export interface StructureArticleRequest {
@@ -70,6 +83,9 @@ export interface StructureArticleRequest {
 
 export interface StructureBridge {
   collect(request: StructureCollectRequest): Promise<StructureCollectBridgeResult>;
+  videoCollect(
+    request: StructureVideoCollectRequest,
+  ): Promise<StructureVideoCollectBridgeResult>;
   article(request: StructureArticleRequest): Promise<StructureCollectBridgeResult>;
 }
 
@@ -111,6 +127,15 @@ export class HttpStructureBridge implements StructureBridge {
 
   collect(request: StructureCollectRequest): Promise<StructureCollectBridgeResult> {
     return this.post("/structures/collect", request);
+  }
+
+  videoCollect(
+    request: StructureVideoCollectRequest,
+  ): Promise<StructureVideoCollectBridgeResult> {
+    return this.post(
+      "/structures/video-collect",
+      request,
+    ) as unknown as Promise<StructureVideoCollectBridgeResult>;
   }
 
   article(request: StructureArticleRequest): Promise<StructureCollectBridgeResult> {
@@ -271,7 +296,7 @@ function parseRunResults(raw: string): StructureRunPlatformResult[] {
   }
 }
 
-function platformRoundsToday(
+export function platformRoundsToday(
   db: AppDatabase,
   ownerSub: string,
   platform: StructurePlatformId,
@@ -299,7 +324,7 @@ function platformRoundsToday(
   return rounds;
 }
 
-function platformLastAttemptAt(
+export function platformLastAttemptAt(
   db: AppDatabase,
   ownerSub: string,
   platform: StructurePlatformId,
@@ -323,7 +348,7 @@ function platformLastAttemptAt(
   return null;
 }
 
-function recordRun(
+export function recordRun(
   db: AppDatabase,
   ownerSub: string,
   input: {
@@ -351,13 +376,13 @@ function recordRun(
     .run();
 }
 
-function safeReason(message: unknown): string | null {
+export function safeReason(message: unknown): string | null {
   if (typeof message !== "string" || !message.trim()) return null;
   const scrubbed = stripIdentityText(message.replace(/Bearer\s+\S+/gi, "Bearer ***"));
   return (scrubbed || "桥接没有返回可读原因").slice(0, 300);
 }
 
-function aggregateStatus(
+export function aggregateStatus(
   results: StructureRunPlatformResult[],
 ): StructureCollectReport["status"] {
   if (results.length === 0) return "skipped";
@@ -367,7 +392,7 @@ function aggregateStatus(
   return "partial";
 }
 
-function emptyResult(
+export function emptyResult(
   platform: StructurePlatformId,
   keyword: string | null,
   status: StructureRunPlatformResult["status"],

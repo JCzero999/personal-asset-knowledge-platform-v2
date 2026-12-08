@@ -1555,3 +1555,15 @@
 - **状态互斥**：`rendering` 未超 20 分钟时，重生成与替换成片路径都返回 409；手工换成片会清空合成状态、时长、宽高与报告，页面不再显示过期参数。
 - **测试**：新增 `video-render.test.ts`（15 条）与 `video-render-migration.test.ts`（2 条）；全量 143 文件 / 1561 条通过、5 条跳过；lint 0 error、`tsc --noEmit`、`npm run build` 通过。
 - **未做**：不做云渲染、付费 TTS、Ken Burns / 转场 / BGM、剪映工程、自动发布；不改图文指标、反馈、评分、收入与交付；未删数据或文件。
+
+## 2026-12-09（自媒体视频 · 结构与录屏 V3）
+
+- **决策**：新增 **ADR-104**，条目 44。补本地录屏导入、公开视频样本采集、结构模板版本与按模板数据建议；不下载 / 搬运平台视频，不登录他人账号，不绕风控，录屏只在本机处理。
+- **数据**：迁移 `0046_video_structure_loop.sql` 只增不删：`structure_samples` 增加 `source_type / author_followers / like_count / published_at / low_follower_high_like / confirmed_at / source_file_path`；`structure_templates` 增加 `version / root_template_id / parent_template_id`；`video_jobs` 增加 `render_recording_ids`；新增两个索引。迁移已应用到真实库，备份 `data/app.db.bak-2026-12-08T16-34-39-712Z`，`__drizzle_migrations=47`，旧行未改写。
+- **录屏导入**：新增 `src/shared/media/video-analysis.ts`（ffprobe 时长 / 宽高 / 帧率 / 音轨，ffmpeg 场景切镜，10% / 50% / 90% 抽 3 帧）与 `structure/logic/recordings.ts`；文件复制到 `data/uploads/recordings/`，源文件不动。真实导入 `01M9B847J30YGB5S2X8E00XE6A`：12 秒、2 镜、节奏中、640×360、H.264 + AAC，抽 3 帧，未确认。
+- **公开采集**：新增 `POST /api/admin/structures/video-collect` 与桥接同名路由，只读小红书 / 抖音 / B站公开搜索列表，视频号无公开搜索直接 `skipped`。真实一轮（关键词「简历」）小红书新增 3、B站新增 2、抖音空白 `skipped`、视频号 `skipped`；首轮误把列表里的 0 粉丝当真实值，已统一把 0 视为读不到并修正本轮 5 条样本，当前没有可判定的低粉高赞样本。
+- **确认门槛**：视频样本必须人工补齐时长 / 钩子 / 分镜数 / 字幕风格 / CTA 并写 `confirmed_at`，才进入模板归纳；已用于归纳的样本不能再改。
+- **模板版本与建议**：`POST /templates/{id}/versions` 生成新 `draft` 版本，旧行与旧任务引用不变；注入时同家族取最高 active 版本。`listVideoTemplateUsageStats` 按模板统计任务 / 发布 / 指标与观测天数，≥3 条作品且 ≥7 天才给保留 / 修改 / 淘汰建议，不足如实显示。
+- **页面**：结构库视频筛选新增来源类型、低粉高赞、确认状态、模板版本、样本 / 任务 / 均指标与建议，以及导入录屏、采集、补全确认、改出新版本；视频工位显示模板名与版本，并可勾选本地录屏进入本地合成。
+- **测试**：新增 `video-structure-v3.test.ts`（14 条）；全量 144 文件 / 1575 条通过、5 条跳过；lint 0 error、`tsc --noEmit`、`npm run build` 通过。
+- **未做**：不下载 / 搬运视频；不做他人账号登录、代理池、验证码绕过；不做视频号公开搜索；不自动确认样本、不自动启用新版本、不自动淘汰模板；不改图文生成、评分、收入与交付；未删数据或文件。

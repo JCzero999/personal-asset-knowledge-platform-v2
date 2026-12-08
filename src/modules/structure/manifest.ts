@@ -14,9 +14,13 @@ export const structureManifest = {
   routes: [
     "api/admin/structures/route.ts",
     "api/admin/structures/collect/route.ts",
+    "api/admin/structures/video-collect/route.ts",
     "api/admin/structures/article/route.ts",
     "api/admin/structures/generate/route.ts",
+    "api/admin/structures/recordings/route.ts",
+    "api/admin/structures/recordings/[id]/file/route.ts",
     "api/admin/structures/templates/[id]/route.ts",
+    "api/admin/structures/templates/[id]/versions/route.ts",
     "api/admin/structures/samples/[id]/route.ts",
     "api/admin/structures/samples/route.ts",
   ],

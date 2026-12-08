@@ -15,6 +15,56 @@ export interface StructureVideoFields {
   cta: string;
 }
 
+/** 视频字段的「部分填写」形态：采集 / 录屏导入后由人补全。 */
+export interface StructureVideoDraft {
+  durationSec: number | null;
+  hookType: string | null;
+  shotCount: number | null;
+  subtitleStyle: string | null;
+  cta: string | null;
+}
+
+function readDraftInt(value: unknown, min: number, max: number): number | null {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number)) return null;
+  const rounded = Math.round(number);
+  if (rounded < min || rounded > max) return null;
+  return rounded;
+}
+
+function readDraftText(value: unknown, max: number): string | null {
+  const text =
+    typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+  return text || null;
+}
+
+/** 从数据库行读取部分视频字段；图文行全部为空。 */
+export function readVideoDraftFromRow(row: {
+  videoDurationSec: number | null;
+  videoHookType: string | null;
+  videoShotCount: number | null;
+  videoSubtitleStyle: string | null;
+  videoCta: string | null;
+}): StructureVideoDraft {
+  return {
+    durationSec: readDraftInt(row.videoDurationSec, 1, 3600),
+    hookType: readDraftText(row.videoHookType, 20),
+    shotCount: readDraftInt(row.videoShotCount, 1, 200),
+    subtitleStyle: readDraftText(row.videoSubtitleStyle, 40),
+    cta: readDraftText(row.videoCta, 80),
+  };
+}
+
+export function isVideoDraftComplete(draft: StructureVideoDraft): boolean {
+  return (
+    draft.durationSec !== null &&
+    draft.hookType !== null &&
+    draft.shotCount !== null &&
+    draft.subtitleStyle !== null &&
+    draft.cta !== null
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -23,6 +23,7 @@ import type {
   VideoQaCheckStatus,
   VideoSourceOptions,
 } from "@/modules/video";
+import type { StructureSampleView } from "@/modules/structure";
 
 /**
  * 视频工位客户端控件（ADR-099 / ADR-100）。
@@ -105,10 +106,12 @@ function renderStillRunning(job: VideoJobView): boolean {
 export function VideoWorkstation({
   jobs,
   sources,
+  recordings,
   canWrite,
 }: {
   jobs: VideoJobView[];
   sources: VideoSourceOptions;
+  recordings: StructureSampleView[];
   canWrite: boolean;
 }) {
   const router = useRouter();
@@ -138,6 +141,8 @@ export function VideoWorkstation({
   const [publishUrl, setPublishUrl] = useState(firstJob?.externalUrl ?? "");
   /** 合成中的实时进度；轮询拿到后覆盖这一条，直到下次整页刷新。 */
   const [liveJobs, setLiveJobs] = useState<Record<string, VideoJobView>>({});
+  /** 每条任务的录屏勾选草稿；未改过的任务回落到已保存值。 */
+  const [recordingDrafts, setRecordingDrafts] = useState<Record<string, string[]>>({});
   const pollTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   const sourceOptions = sourceKind === "pack" ? sources.packs : sources.demands;
@@ -146,6 +151,9 @@ export function VideoWorkstation({
     jobs.find((job) => job.id === selectedId) ??
     jobs[0] ??
     null;
+  const recordingIds = selectedJob
+    ? recordingDrafts[selectedJob.id] ?? selectedJob.renderRecordingIds
+    : [];
 
   useEffect(() => {
     const timers = pollTimers.current;
@@ -445,6 +453,37 @@ export function VideoWorkstation({
     }, 2000);
   }
 
+  async function saveRecordingSelection(job: VideoJobView) {
+    if (!canWrite || busy) return;
+    setBusy(`recordings:${job.id}`);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<VideoJobView>(
+      `/api/admin/media/video-jobs/${job.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ renderRecordingIds: recordingIds }),
+      },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setLiveJobs((prev) => ({ ...prev, [job.id]: call.data }));
+    setRecordingDrafts((current) => {
+      const next = { ...current };
+      delete next[job.id];
+      return next;
+    });
+    setMessage(
+      recordingIds.length > 0
+        ? "已保存本地录屏素材选择；重新合成时按选的顺序循环用作画面。"
+        : "已清空本地录屏素材选择。",
+    );
+  }
+
   async function startRender(job: VideoJobView) {
     if (!canWrite || busy) return;
     setBusy(`render:${job.id}`);
@@ -615,6 +654,16 @@ export function VideoWorkstation({
                 {VIDEO_PLATFORM_LABEL[selectedJob.platform]} · {jobSourceLabel(selectedJob)} ·{" "}
                 {VIDEO_JOB_STATUS_LABEL[selectedJob.status as VideoJobStatus]}
                 {selectedJob.exportPath ? ` · ${selectedJob.exportPath}/` : ""}
+              </p>
+              <p className="form-hint">
+                结构模板：
+                {selectedJob.structureTemplates.length > 0
+                  ? selectedJob.structureTemplates
+                      .map((template) => `${template.name} v${template.version}`)
+                      .join("、")
+                  : selectedJob.structureTemplateIds.length > 0
+                    ? "引用的模板版本已不可用（仍保留旧 id）"
+                    : "生成时没有启用中的视频模板"}
               </p>
             </div>
             {canWrite ? (
@@ -867,6 +916,68 @@ export function VideoWorkstation({
               ) : null}
             </>
           ) : null}
+          <h3>本地录屏素材</h3>
+          {recordings.length === 0 ? (
+            <p className="form-hint">
+              还没有导入录屏。到下方「结构模板」区点「导入本地录屏」，导入后可以在这里勾选。
+            </p>
+          ) : (
+            <>
+              <div className="llm-fields">
+                {recordings.map((recording) => {
+                  const duration = recording.videoDraft?.durationSec;
+                  const shots = recording.videoDraft?.shotCount;
+                  return (
+                    <label className="check-row" key={recording.id}>
+                      <input
+                        type="checkbox"
+                        disabled={!canWrite || busy !== null}
+                        checked={recordingIds.includes(recording.id)}
+                        onChange={(event) => {
+                          if (!selectedJob) return;
+                          const jobId = selectedJob.id;
+                          const checked = event.target.checked;
+                          setRecordingDrafts((current) => {
+                            const base = current[jobId] ?? selectedJob.renderRecordingIds;
+                            return {
+                              ...current,
+                              [jobId]: checked
+                                ? [...base, recording.id]
+                                : base.filter((id) => id !== recording.id),
+                            };
+                          });
+                        }}
+                      />
+                      <span>
+                        {recording.title}
+                        {duration ? ` · ${duration} 秒` : ""}
+                        {shots ? ` · ${shots} 镜` : ""}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              {canWrite ? (
+                <div className="llm-actions">
+                  <button
+                    className="text-button"
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void saveRecordingSelection(selectedJob)}
+                  >
+                    {busy === `recordings:${selectedJob.id}` ? "保存中…" : "保存素材选择"}
+                  </button>
+                  <span className="form-hint">
+                    重新合成时按勾选顺序循环作画面；不勾选则仍用知识包视觉图或渐变占位。
+                  </span>
+                </div>
+              ) : null}
+              <p className="form-hint">
+                录屏只在本机读取，不上传第三方；素材选择变化后需要重新合成才会生效。
+              </p>
+            </>
+          )}
+
           {canWrite ? (
             <div className="llm-actions">
               <button

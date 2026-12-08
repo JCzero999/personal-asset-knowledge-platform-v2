@@ -22,6 +22,7 @@ export {
   registerVideoPublish,
   regenerateVideoJob,
   runVideoQa,
+  setRenderRecordingIds,
   setVideoFinalFile,
   videoJobStatusLabel,
   type CreateVideoJobInput,
@@ -148,6 +149,7 @@ export {
 export {
   emptyQaPayload,
   emptyQaReview,
+  type VideoJobTemplateRef,
   type VideoJobView,
   type VideoMaterialItem,
   type VideoQaCheck,
@@ -168,3 +170,8 @@ export {
   type VideoSubtitleLine,
   type VideoTtsEngine,
 } from "./logic/types";
+export {
+  listVideoTemplateUsageStats,
+  type VideoTemplateUsageSnapshot,
+  type VideoTemplateUsageStat,
+} from "./logic/template-stats";

@@ -1965,6 +1965,12 @@ export const structureTemplates = sqliteTable(
     videoShotCount: integer("video_shot_count"),
     videoSubtitleStyle: text("video_subtitle_style"),
     videoCta: text("video_cta"),
+    /** 模板版本号；修改生成新版本，旧任务仍指向旧版（ADR-104）。 */
+    version: integer("version").notNull().default(1),
+    /** 同一模板家族的根 id（首版 id）；首版自己为空。 */
+    rootTemplateId: text("root_template_id"),
+    /** 从哪一版派生出来；首版为空。 */
+    parentTemplateId: text("parent_template_id"),
     status: text("status").notNull().default("draft"),
     origin: text("origin").notNull().default("ai_extracted"),
     /** 归纳这批模板所用的样本批次。 */
@@ -2016,10 +2022,15 @@ export const structureTemplates = sqliteTable(
       "structure_templates_video_cta_check",
       sql`video_cta IS NULL OR (length(video_cta) >= 1 AND length(video_cta) <= 80)`,
     ),
+    check("structure_templates_version_check", sql`version >= 1`),
     index("structure_templates_owner_platform_idx").on(
       table.ownerSub,
       table.platform,
       table.status,
+    ),
+    index("structure_templates_owner_root_idx").on(
+      table.ownerSub,
+      table.rootTemplateId,
     ),
     index("structure_templates_owner_kind_idx").on(
       table.ownerSub,
@@ -2059,6 +2070,20 @@ export const structureSamples = sqliteTable(
     videoShotCount: integer("video_shot_count"),
     videoSubtitleStyle: text("video_subtitle_style"),
     videoCta: text("video_cta"),
+    /** public = 公开页面采集；manual = 手工录入；local_recording = 本地录屏（ADR-104）。 */
+    sourceType: text("source_type").notNull().default("public"),
+    /** 作者粉丝量（页面可见时）；读不到为空，不估算。 */
+    authorFollowers: integer("author_followers"),
+    /** 列表公开点赞数；读不到为空。 */
+    likeCount: integer("like_count"),
+    /** 公开发布时间（ISO 或页面原样）；读不到为空。 */
+    publishedAt: text("published_at"),
+    /** 低粉高赞标记：粉丝量可见且达到门槛才置 1（ADR-104）。 */
+    lowFollowerHighLike: integer("low_follower_high_like").notNull().default(0),
+    /** 人工确认可参与模板归纳的时间；为空表示还没确认。 */
+    confirmedAt: text("confirmed_at"),
+    /** 本地录屏导入后的仓库相对路径；只在本机读写。 */
+    sourceFilePath: text("source_file_path"),
     fingerprint: text("fingerprint").notNull(),
     /** 采集方式：search（公开搜索列表）、paste（主人粘贴公众号链接）、manual。 */
     source: text("source").notNull().default("search"),
@@ -2113,6 +2138,23 @@ export const structureSamples = sqliteTable(
       sql`video_cta IS NULL OR (length(video_cta) >= 1 AND length(video_cta) <= 80)`,
     ),
     check(
+      "structure_samples_source_type_check",
+      sql`source_type in ('public', 'manual', 'local_recording')`,
+    ),
+    check(
+      "structure_samples_followers_check",
+      sql`author_followers IS NULL OR author_followers >= 0`,
+    ),
+    check("structure_samples_like_count_check", sql`like_count IS NULL OR like_count >= 0`),
+    check(
+      "structure_samples_low_follower_check",
+      sql`low_follower_high_like in (0, 1)`,
+    ),
+    check(
+      "structure_samples_source_file_check",
+      sql`source_file_path IS NULL OR (length(source_file_path) >= 1 AND length(source_file_path) <= 500)`,
+    ),
+    check(
       "structure_samples_fingerprint_check",
       sql`length(fingerprint) >= 1 AND length(fingerprint) <= 200`,
     ),
@@ -2124,6 +2166,12 @@ export const structureSamples = sqliteTable(
       table.ownerSub,
       table.status,
       table.collectedAt,
+    ),
+    index("structure_samples_owner_kind_source_idx").on(
+      table.ownerSub,
+      table.kind,
+      table.sourceType,
+      table.status,
     ),
     index("structure_samples_owner_kind_idx").on(
       table.ownerSub,
@@ -2219,6 +2267,8 @@ export const videoJobs = sqliteTable(
     renderError: text("render_error"),
     /** 合成报告：TTS 引擎、时间码对齐、分镜取图、成片参数等。 */
     renderReportJson: text("render_report_json").notNull().default("{}"),
+    /** 合成时选用的本地录屏素材 id，JSON 字符串数组（ADR-104）。 */
+    renderRecordingIds: text("render_recording_ids").notNull().default("[]"),
     /** 草稿箱上传状态：none / uploading / uploaded / manual / failed / skipped。 */
     draftStatus: text("draft_status").notNull().default("none"),
     /** 平台草稿链接（平台能给时）；不给就为空。 */
@@ -2263,6 +2313,10 @@ export const videoJobs = sqliteTable(
     check(
       "video_jobs_final_video_path_check",
       sql`final_video_path IS NULL OR (length(final_video_path) >= 1 AND length(final_video_path) <= 500)`,
+    ),
+    check(
+      "video_jobs_render_recording_ids_check",
+      sql`length(render_recording_ids) <= 4000`,
     ),
     check(
       "video_jobs_draft_url_check",

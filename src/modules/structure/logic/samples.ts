@@ -1,12 +1,14 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
 import { sanitizePublicUrl } from "@/lib/identity";
 import {
+  isLowFollowerHighLike,
   STRUCTURE_SAMPLE_STATUS_LABEL,
   type StructureKind,
   type StructurePlatformId,
   type StructureSampleStatus,
+  type StructureSourceType,
 } from "@/lib/structures";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
@@ -25,9 +27,11 @@ import {
 import { isStructureItemUrl } from "./url-policy";
 import {
   readVideoBreakdown,
+  readVideoDraftFromRow,
   readVideoFieldsFromRow,
   requireVideoBreakdown,
   requireVideoFields,
+  type StructureVideoDraft,
   type StructureVideoFields,
 } from "./video-fields";
 
@@ -65,12 +69,24 @@ export interface StructureSampleView {
   title: string;
   url: string | null;
   structure: StructureFeatures | null;
-  /** 视频样本的时长 / 钩子 / 分镜数 / 字幕风格 / CTA；图文样本为空。 */
+  /** 视频样本的完整五字段；缺任一项为空，改用 `videoDraft` 看已填部分。 */
   video: StructureVideoFields | null;
+  /** 视频样本的部分字段（采集 / 录屏导入后由人补全）。 */
+  videoDraft: StructureVideoDraft | null;
   /** 视频样本的结构拆解 JSON；图文样本为空。 */
   breakdown: Record<string, unknown> | null;
   signals: Record<string, string | number>;
   source: "search" | "paste" | "manual";
+  /** public / manual / local_recording（ADR-104）。 */
+  sourceType: StructureSourceType;
+  authorFollowers: number | null;
+  likeCount: number | null;
+  publishedAt: string | null;
+  lowFollowerHighLike: boolean;
+  /** 人工确认后才会被视频模板归纳使用；为空表示还没确认。 */
+  confirmedAt: string | null;
+  /** 本地录屏文件的仓库相对路径。 */
+  sourceFilePath: string | null;
   status: StructureSampleStatus;
   batchId: string;
   collectedAt: string;
@@ -109,6 +125,7 @@ function parseFeatures(raw: string): StructureFeatures | null {
 
 export function toSampleView(row: typeof structureSamples.$inferSelect): StructureSampleView {
   const kind = row.kind as StructureKind;
+  const videoDraft = kind === "video" ? readVideoDraftFromRow(row) : null;
   return {
     id: row.id,
     platform: row.platform as StructurePlatformId,
@@ -117,9 +134,17 @@ export function toSampleView(row: typeof structureSamples.$inferSelect): Structu
     url: row.url,
     structure: kind === "article" ? parseFeatures(row.structure) : null,
     video: kind === "video" ? readVideoFieldsFromRow(row) : null,
+    videoDraft,
     breakdown: kind === "video" ? readVideoBreakdown(row.structure) : null,
     signals: parseSignals(row.signals),
     source: row.source as StructureSampleView["source"],
+    sourceType: (row.sourceType as StructureSourceType) ?? "public",
+    authorFollowers: row.authorFollowers ?? null,
+    likeCount: row.likeCount ?? null,
+    publishedAt: row.publishedAt ?? null,
+    lowFollowerHighLike: row.lowFollowerHighLike === 1,
+    confirmedAt: row.confirmedAt ?? null,
+    sourceFilePath: row.sourceFilePath ?? null,
     status: row.status as StructureSampleStatus,
     batchId: row.batchId,
     collectedAt: row.collectedAt,
@@ -199,6 +224,7 @@ export function insertStructureSamples(
         signals: JSON.stringify(signals),
         fingerprint: normalized.fingerprint,
         source,
+        sourceType: source === "manual" ? "manual" : "public",
         batchId,
         status: "pending",
         collectedAt: nowIso,
@@ -270,7 +296,22 @@ export function listPendingSamplesForPlatform(
   limit = 10,
   kind: StructureKind = "article",
 ): StructureSampleView[] {
-  return listStructureSamples(db, ownerSub, "pending", { platform, kind, limit });
+  const conditions = [
+    eq(structureSamples.ownerSub, ownerSub),
+    eq(structureSamples.status, "pending"),
+    eq(structureSamples.platform, platform),
+    eq(structureSamples.kind, kind),
+  ];
+  // 视频样本采集 / 录屏导入后必须人工确认，才允许进入模板归纳（ADR-104）。
+  if (kind === "video") conditions.push(isNotNull(structureSamples.confirmedAt));
+  return db
+    .select()
+    .from(structureSamples)
+    .where(and(...conditions))
+    .orderBy(desc(structureSamples.collectedAt), desc(structureSamples.id))
+    .limit(Math.max(1, Math.min(limit, LIST_LIMIT)))
+    .all()
+    .map(toSampleView);
 }
 
 function readSample(
@@ -414,6 +455,8 @@ export function createVideoStructureSample(
     videoCta: video.cta,
     fingerprint: structureFingerprint(title, url ?? `platform:${platform}`),
     source: "manual",
+    sourceType: "manual",
+    confirmedAt: nowIso,
     batchId,
     status: "pending",
     collectedAt: nowIso,
@@ -438,4 +481,279 @@ export function createVideoStructureSample(
   });
 
   return toSampleView(readSample(db, actor.sub, row.id));
+}
+
+/** 桥接采到的视频样本元数据：只含公开可见字段，缺项留空。 */
+export interface StructureVideoBridgeSample {
+  title?: unknown;
+  url?: unknown;
+  signals?: unknown;
+  video?: unknown;
+  structure?: unknown;
+}
+
+interface NormalizedVideoSample {
+  title: string;
+  url: string;
+  durationSec: number | null;
+  subject: string | null;
+  authorFollowers: number | null;
+  likeCount: number | null;
+  publishedAt: string | null;
+  signals: Record<string, string | number>;
+  extra: Record<string, unknown>;
+}
+
+function readOptionalInt(value: unknown, min: number, max: number): number | null {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number)) return null;
+  const rounded = Math.round(number);
+  if (rounded < min || rounded > max) return null;
+  return rounded;
+}
+
+function readOptionalText(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\s+/g, " ").trim().slice(0, max);
+  return text || null;
+}
+
+function normalizeVideoBridgeSample(
+  raw: StructureVideoBridgeSample,
+  platform: StructurePlatformId,
+): NormalizedVideoSample | null {
+  const title = cleanStructureTitle(raw.title);
+  if (!title) return null;
+  if (typeof raw.url !== "string" || !raw.url.trim()) return null;
+  const parsed = sanitizePublicUrl(raw.url);
+  if (!parsed.ok) return null;
+  if (!isStructureItemUrl(platform, parsed.url)) return null;
+
+  const video =
+    typeof raw.video === "object" && raw.video !== null && !Array.isArray(raw.video)
+      ? (raw.video as Record<string, unknown>)
+      : {};
+  const structure =
+    typeof raw.structure === "object" && raw.structure !== null && !Array.isArray(raw.structure)
+      ? (raw.structure as Record<string, unknown>)
+      : {};
+  return {
+    title,
+    url: parsed.url,
+    durationSec: readOptionalInt(video.durationSec, 1, 3600),
+    subject: readOptionalText(video.author, 60),
+    authorFollowers: readOptionalInt(video.authorFollowers, 1, 1_000_000_000),
+    likeCount: readOptionalInt(video.likeCount, 0, 1_000_000_000),
+    publishedAt: readOptionalText(video.publishedAt, 40),
+    signals: normalizeSignals(raw.signals),
+    extra: structure,
+  };
+}
+
+/**
+ * 公开页面采到的视频样本（ADR-104）。
+ *
+ * 只存标题、公开链接、公开可见的粉丝 / 点赞 / 发布时间、列表信号，
+ * 以及自动能得到的结构特征（时长、赞粉比、话题）。钩子类型、分镜数、
+ * 字幕风格留空，等人工补全；未确认前不参与模板归纳。
+ */
+export function insertVideoStructureSamples(
+  db: AppDatabase,
+  ownerSub: string,
+  platform: StructurePlatformId,
+  batchId: string,
+  items: StructureVideoBridgeSample[],
+  nowIso: string,
+  options: { keyword?: string | null } = {},
+): InsertStructureSamplesResult {
+  const keyword = typeof options.keyword === "string" ? options.keyword.trim() : "";
+  let inserted = 0;
+  let duplicates = 0;
+  let filtered = 0;
+
+  for (const item of items) {
+    const normalized = normalizeVideoBridgeSample(item, platform);
+    if (!normalized) {
+      filtered += 1;
+      continue;
+    }
+    const lowFollowerHighLike = isLowFollowerHighLike(
+      normalized.authorFollowers,
+      normalized.likeCount,
+    );
+    const ratio =
+      normalized.authorFollowers !== null && normalized.likeCount !== null
+        ? Math.round((normalized.likeCount / Math.max(normalized.authorFollowers, 1)) * 100) / 100
+        : null;
+    const structure = {
+      source: "public_metadata",
+      durationSec: normalized.durationSec,
+      likeFollowerRatio: ratio,
+      hookType: null,
+      shotCount: null,
+      subtitleStyle: null,
+      note: "钩子类型 / 分镜数 / 字幕风格需要人工补全后再确认",
+      ...normalized.extra,
+    };
+    const signals: Record<string, string | number> = { ...normalized.signals };
+    if (normalized.authorFollowers !== null) signals.粉丝 ??= normalized.authorFollowers;
+    if (normalized.likeCount !== null) signals.点赞 ??= normalized.likeCount;
+    if (normalized.durationSec !== null) signals.时长 ??= `${normalized.durationSec}秒`;
+    if (ratio !== null) signals.赞粉比 ??= ratio;
+    if (keyword) signals.信号源 = `搜索:${keyword}`;
+
+    const result = db
+      .insert(structureSamples)
+      .values({
+        id: ulid(),
+        ownerSub,
+        platform,
+        kind: "video",
+        title: normalized.title,
+        url: normalized.url,
+        structure: JSON.stringify(structure).slice(0, 8000),
+        signals: JSON.stringify(signals).slice(0, 1000),
+        videoDurationSec: normalized.durationSec,
+        videoHookType: null,
+        videoShotCount: null,
+        videoSubtitleStyle: null,
+        videoCta: null,
+        sourceType: "public",
+        authorFollowers: normalized.authorFollowers,
+        likeCount: normalized.likeCount,
+        publishedAt: normalized.publishedAt,
+        lowFollowerHighLike: lowFollowerHighLike ? 1 : 0,
+        confirmedAt: null,
+        fingerprint: structureFingerprint(normalized.title, normalized.url),
+        source: "search",
+        batchId,
+        status: "pending",
+        collectedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .onConflictDoNothing()
+      .run();
+    if (result.changes > 0) inserted += 1;
+    else duplicates += 1;
+  }
+
+  return { inserted, duplicates, filtered };
+}
+
+/**
+ * 人工补全并确认一条视频样本（ADR-104）。
+ *
+ * 视频五字段必须齐全；确认后才会进入视频模板归纳。只改本行，不删数据。
+ */
+export function completeVideoStructureSample(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  body: unknown,
+  now: Date = new Date(),
+): StructureSampleView {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const current = readSample(db, actor.sub, id);
+  if (current.kind !== "video") {
+    throw new ValidationError("只有视频样本需要补全视频字段", { field: "kind" });
+  }
+  if (current.status === "used") {
+    throw new DomainError("INVALID_TRANSITION", "这条样本已经用于归纳模板，不能再改", {
+      from: current.status,
+    });
+  }
+  const rawVideo = isRecord(body.video) ? body.video : body;
+  const video = requireVideoFields({
+    durationSec: rawVideo.durationSec ?? current.videoDurationSec,
+    hookType: rawVideo.hookType,
+    shotCount: rawVideo.shotCount ?? current.videoShotCount,
+    subtitleStyle: rawVideo.subtitleStyle,
+    cta: rawVideo.cta,
+  });
+  let breakdown: Record<string, unknown>;
+  if (body.breakdown === undefined) {
+    breakdown = readVideoBreakdown(current.structure) ?? {};
+  } else {
+    breakdown = requireVideoBreakdown(body.breakdown);
+  }
+  breakdown = {
+    ...breakdown,
+    confirmed: true,
+    confirmedAt: now.toISOString(),
+    note: "人工补全后确认",
+  };
+  if (JSON.stringify(breakdown).length > 8000) {
+    throw new ValidationError("结构拆解太长，最多 8000 字", { field: "breakdown" });
+  }
+
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(structureSamples)
+      .set({
+        videoDurationSec: video.durationSec,
+        videoHookType: video.hookType,
+        videoShotCount: video.shotCount,
+        videoSubtitleStyle: video.subtitleStyle,
+        videoCta: video.cta,
+        structure: JSON.stringify(breakdown).slice(0, 8000),
+        confirmedAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .where(eq(structureSamples.id, id))
+      .run();
+    writeAudit(database, {
+      actor,
+      action: "structure.sample.complete_video",
+      targetType: "structure_sample",
+      targetId: id,
+      detail: {
+        platform: current.platform,
+        durationSec: video.durationSec,
+        shotCount: video.shotCount,
+      },
+      createdAt: nowIso,
+    });
+  });
+
+  return toSampleView(readSample(db, actor.sub, id));
+}
+
+/** 本地录屏素材条目：只返回还没有被忽略、且文件路径已登记的视频样本。 */
+export function listLocalRecordingMaterials(
+  db: AppDatabase,
+  ownerSub: string,
+  limit = 50,
+): StructureSampleView[] {
+  return db
+    .select()
+    .from(structureSamples)
+    .where(
+      and(
+        eq(structureSamples.ownerSub, ownerSub),
+        eq(structureSamples.kind, "video"),
+        eq(structureSamples.sourceType, "local_recording"),
+        isNotNull(structureSamples.sourceFilePath),
+      ),
+    )
+    .orderBy(desc(structureSamples.collectedAt), desc(structureSamples.id))
+    .limit(Math.max(1, Math.min(limit, LIST_LIMIT)))
+    .all()
+    .map(toSampleView);
+}
+
+/** 每个样本批次的条数；模板页用它显示这一版模板用了多少样本。 */
+export function structureSampleBatchCounts(
+  db: AppDatabase,
+  ownerSub: string,
+): Record<string, number> {
+  const rows = db
+    .select({ batchId: structureSamples.batchId, n: sql<number>`count(*)` })
+    .from(structureSamples)
+    .where(eq(structureSamples.ownerSub, ownerSub))
+    .groupBy(structureSamples.batchId)
+    .all();
+  return Object.fromEntries(rows.map((row) => [row.batchId, Number(row.n)]));
 }

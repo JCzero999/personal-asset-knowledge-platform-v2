@@ -48,6 +48,12 @@ export function isStructureItemUrl(platform: StructurePlatformId, value: string)
   if (platform === "wechat_mp") {
     return host === "mp.weixin.qq.com" && path.startsWith("/s");
   }
+  if (platform === "wechat_channels") {
+    return (
+      host === "channels.weixin.qq.com" ||
+      (host === "weixin.qq.com" && path.startsWith("/sph/"))
+    );
+  }
   return false;
 }
 

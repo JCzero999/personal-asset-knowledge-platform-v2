@@ -86,12 +86,18 @@ function visualAbsolutePath(rootDir: string, relative: string): string | null {
   const absolute = path.isAbsolute(relative) ? relative : path.join(rootDir, relative);
   if (!existsSync(absolute)) return null;
   const ext = path.extname(absolute).toLowerCase();
-  if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return null;
+  if (![".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".m4v", ".webm"].includes(ext)) {
+    return null;
+  }
   try {
     return statSync(absolute).isFile() ? absolute : null;
   } catch {
     return null;
   }
+}
+
+function isVideoVisual(relative: string): boolean {
+  return [".mp4", ".mov", ".m4v", ".webm"].includes(path.extname(relative).toLowerCase());
 }
 
 function errorMessage(error: unknown): string {
@@ -244,22 +250,30 @@ export async function runRenderPipeline(input: RenderPipelineInput): Promise<Ren
         if (!absolute) {
           throw new RenderError(`第 ${shot.shot} 镜的图片读不到：${shot.image}`, stage);
         }
-        args.push(
-          "-loop",
-          "1",
-          "-framerate",
-          String(RENDER_FPS),
-          "-t",
-          duration,
-          "-i",
-          absolute,
-        );
-        // 竖屏化：完整图片居中，空白处用同一张图放大模糊填充，避免裁掉标题。
-        videoFilter =
-          `[0:v]scale=${RENDER_WIDTH}:${RENDER_HEIGHT}:force_original_aspect_ratio=increase,` +
-          `crop=${RENDER_WIDTH}:${RENDER_HEIGHT},boxblur=24:2,eq=brightness=-0.08[bg];` +
-          `[0:v]scale=${RENDER_WIDTH}:${RENDER_HEIGHT}:force_original_aspect_ratio=decrease[fg];` +
-          `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]`;
+        if (isVideoVisual(shot.image)) {
+          // 本地录屏素材：循环 / 截断到本镜时长，铺满竖屏画面。
+          args.push("-stream_loop", "-1", "-t", duration, "-i", absolute);
+          videoFilter =
+            `[0:v]scale=${RENDER_WIDTH}:${RENDER_HEIGHT}:force_original_aspect_ratio=increase,` +
+            `crop=${RENDER_WIDTH}:${RENDER_HEIGHT},format=yuv420p[v]`;
+        } else {
+          args.push(
+            "-loop",
+            "1",
+            "-framerate",
+            String(RENDER_FPS),
+            "-t",
+            duration,
+            "-i",
+            absolute,
+          );
+          // 竖屏化：完整图片居中，空白处用同一张图放大模糊填充，避免裁掉标题。
+          videoFilter =
+            `[0:v]scale=${RENDER_WIDTH}:${RENDER_HEIGHT}:force_original_aspect_ratio=increase,` +
+            `crop=${RENDER_WIDTH}:${RENDER_HEIGHT},boxblur=24:2,eq=brightness=-0.08[bg];` +
+            `[0:v]scale=${RENDER_WIDTH}:${RENDER_HEIGHT}:force_original_aspect_ratio=decrease[fg];` +
+            `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]`;
+        }
       } else {
         const [c0, c1] = placeholderColors(shot.shot);
         args.push(
@@ -504,7 +518,11 @@ export async function runRenderPipeline(input: RenderPipelineInput): Promise<Ren
       },
       shots: shots.map((shot) => ({
         shot: shot.shot,
-        source: shot.placeholder ? "placeholder" : "episode-visual",
+        source: shot.placeholder
+          ? "placeholder"
+          : shot.image && isVideoVisual(shot.image)
+            ? "recording"
+            : "episode-visual",
         image: shot.image,
         durationSec: shot.durationSec,
         frames: shot.frames,

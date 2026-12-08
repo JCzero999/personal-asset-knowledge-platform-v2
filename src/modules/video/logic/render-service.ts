@@ -7,6 +7,7 @@ import { videoJobs } from "@/server/db/schema";
 import { writeAudit } from "@/server/services/audit-service";
 import { eq } from "drizzle-orm";
 import { listPackEpisodeVisuals } from "@/shared/contracts/media-visuals";
+import { getRecordingMaterialsByIds } from "@/shared/contracts/structure-recordings";
 
 import { getVideoJob } from "./video-service";
 import type { VideoJobView } from "./types";
@@ -83,18 +84,41 @@ function renderVisuals(
   deps: VideoRenderDeps,
 ): RenderImageAsset[] {
   if (deps.visuals) return deps.visuals;
-  if (job.sourceKind !== "pack") return [];
-  try {
-    return listPackEpisodeVisuals(
-      db,
-      actor.sub,
-      job.sourceId,
-      deps.rootDir ?? process.cwd(),
-    ).map((asset) => ({ path: asset.path, kind: asset.kind }));
-  } catch {
-    // 视觉图查询失败不阻断合成；缺图会走渐变占位并在报告里写明。
-    return [];
+  const visuals: RenderImageAsset[] = [];
+  if (job.sourceKind === "pack") {
+    try {
+      visuals.push(
+        ...listPackEpisodeVisuals(
+          db,
+          actor.sub,
+          job.sourceId,
+          deps.rootDir ?? process.cwd(),
+        ).map((asset) => ({ path: asset.path, kind: asset.kind })),
+      );
+    } catch {
+      // 视觉图查询失败不阻断合成；缺图会走渐变占位并在报告里写明。
+    }
   }
+  // 本地录屏素材按选的顺序循环参与画面（ADR-104）。
+  if (job.renderRecordingIds.length > 0) {
+    try {
+      const recordings = getRecordingMaterialsByIds(
+        db,
+        actor.sub,
+        job.renderRecordingIds,
+        deps.rootDir ?? process.cwd(),
+      );
+      visuals.push(
+        ...recordings.map((recording) => ({
+          path: recording.relativePath,
+          kind: "recording",
+        })),
+      );
+    } catch {
+      // 素材读不到就只用知识包视觉图，不阻断合成。
+    }
+  }
+  return visuals;
 }
 
 function normalizeError(error: unknown): string {

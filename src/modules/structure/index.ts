@@ -2,6 +2,7 @@
 export {
   buildStructurePromptSection,
   buildVideoStructurePromptSection,
+  createTemplateVersion,
   DEFAULT_STRUCTURE_SKELETON,
   generateStructureTemplates,
   getStructurePromptContext,
@@ -45,24 +46,32 @@ export {
   parseWechatArticleUrl,
 } from "./logic/url-policy";
 export {
+  completeVideoStructureSample,
   createVideoStructureSample,
   dismissStructureSample,
   insertStructureSamples,
+  insertVideoStructureSamples,
+  listLocalRecordingMaterials,
   listPendingSamplesForPlatform,
   listStructureSamples,
   markStructureSamplesUsed,
   normalizeStructureSample,
+  structureSampleBatchCounts,
   structureSampleCounts,
   toSampleView,
   type StructureBridgeSample,
   type StructureSampleView,
+  type StructureVideoBridgeSample,
 } from "./logic/samples";
 export {
+  isVideoDraftComplete,
   normalizeVideoFields,
   readVideoBreakdown,
+  readVideoDraftFromRow,
   readVideoFieldsFromRow,
   requireVideoBreakdown,
   requireVideoFields,
+  type StructureVideoDraft,
   type StructureVideoFields,
 } from "./logic/video-fields";
 export {
@@ -99,3 +108,22 @@ export {
   type StructureRunPlatformResult,
   type StructureRunView,
 } from "./logic/collect";
+export {
+  collectVideoStructureSamples,
+  STRUCTURE_VIDEO_MAX_SAMPLES,
+  STRUCTURE_VIDEO_SEARCH_PLATFORMS,
+  type CollectVideoStructureOptions,
+} from "./logic/video-collect";
+export {
+  copyLocalRecording,
+  getRecordingMaterialsByIds,
+  importLocalRecording,
+  RECORDING_DIR,
+  RECORDING_MAX_BYTES,
+  resolveRecordingFile,
+  writeUploadedRecording,
+  type ImportRecordingDeps,
+  type ImportRecordingInput,
+  type RecordingMaterial,
+  type RecordingUploadFile,
+} from "./logic/recordings";

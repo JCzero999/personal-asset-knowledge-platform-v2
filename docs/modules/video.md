@@ -1,6 +1,6 @@
 # video · 自媒体视频工位 v1
 
-从生成知识包或已通过需求生成短视频脚本、逐行字幕与分镜，自动质检，人工审后导出文本素材包 / 剪映导入包；已审脚本可在本机低成本合成 mp4（TTS + 画面 + 烧字幕），把成片送进抖音或视频号草稿箱；人工在平台发布后回填发布信息，系统只读采集视频指标并参与分桶反馈。见 ADR-099、ADR-100、ADR-101、ADR-103。
+从生成知识包或已通过需求生成短视频脚本、逐行字幕与分镜，自动质检，人工审后导出文本素材包 / 剪映导入包；已审脚本可在本机低成本合成 mp4（TTS + 画面 + 烧字幕），把成片送进抖音或视频号草稿箱；人工在平台发布后回填发布信息，系统只读采集视频指标并参与分桶反馈。见 ADR-099、ADR-100、ADR-101、ADR-103、ADR-104。
 
 平台：`douyin` / `wechat_channels` / `xiaohongshu` / `bilibili`。
 
@@ -16,7 +16,7 @@
 
 | 表 / 字段 | 内容 |
 |----|------|
-| `video_jobs` | 来源 `pack / demand`、来源 id、平台、`structure_template_ids`、标题、状态 `draft / qa_passed / qa_failed / reviewed / exported`、`script_json`、`storyboard_json`、`qa_json`、`export_path`、`final_video_path`、`render_status`、`render_started_at`、`render_finished_at`、`render_duration_sec`、`render_width`、`render_height`、`render_note`、`render_error`、`render_report_json`、`draft_status`、`draft_url`、`draft_uploaded_at`、`draft_note`、`published_at`、`published_title`、`external_url`、创建 / 更新时间 |
+| `video_jobs` | 来源 `pack / demand`、来源 id、平台、`structure_template_ids`、标题、状态 `draft / qa_passed / qa_failed / reviewed / exported`、`script_json`、`storyboard_json`、`qa_json`、`export_path`、`final_video_path`、`render_status`、`render_started_at`、`render_finished_at`、`render_duration_sec`、`render_width`、`render_height`、`render_note`、`render_error`、`render_report_json`、`render_recording_ids`、`draft_status`、`draft_url`、`draft_uploaded_at`、`draft_note`、`published_at`、`published_title`、`external_url`、创建 / 更新时间 |
 | `video_jobs.render_status` | `none / rendering / ready / failed`；应用层校验，失败保留旧 `final_video_path` |
 | `video_jobs.render_report_json` | TTS 引擎与逐段实测时长、时间码对齐方式、分镜取图 / 占位、字幕数、成片参数、告警 |
 | `video_jobs.draft_status` | `none / uploading / uploaded / manual / failed / skipped` |
@@ -24,11 +24,14 @@
 | `video_metric_collect_runs` | 每次采集尝试一条：平台、`ok / skipped / failed`、可空指标、`reason`、开始 / 结束时间 |
 | `structure_templates.kind` | `article / video`，旧行默认 `article` |
 | `structure_templates.video_*` | 视频模板的时长、钩子类型、分镜数、字幕风格、CTA |
+| `structure_templates.version / root_template_id / parent_template_id` | 模板版本与家族；改模板生成新版本，旧任务仍指向旧版（ADR-104） |
 | `structure_samples.kind` | `article / video` |
 | `structure_samples.video_*` | 视频样本字段；`url` 可空 |
 | `structure_samples.structure` | 视频样本存结构拆解 JSON |
+| `structure_samples.source_type / confirmed_at` | 公开采集 / 手工录入 / 本地录屏；视频样本人工确认后才参与归纳 |
+| `video_jobs.render_recording_ids` | 选入本地合成的录屏素材 id，JSON 字符串数组，≤20 条 |
 
-迁移：`0041_video_studio.sql` 建表与结构模板扩展；`0042_video_qa_drafts.sql` 重建成片与草稿箱字段、扩展状态约束；`0043_video_metrics.sql` 增加发布登记列、视频指标表与反馈视频分桶字段；`0045_video_render.sql` 只增本地合成状态与成片参数，均只增不删。
+迁移：`0041_video_studio.sql` 建表与结构模板扩展；`0042_video_qa_drafts.sql` 重建成片与草稿箱字段、扩展状态约束；`0043_video_metrics.sql` 增加发布登记列、视频指标表与反馈视频分桶字段；`0045_video_render.sql` 只增本地合成状态与成片参数；`0046_video_structure_loop.sql` 增加录屏素材选择与结构模板版本 / 样本确认字段，均只增不删。
 
 ## 生成
 
@@ -89,6 +92,13 @@
 
 这条路是「本地低成本合成」，画面朴素；要精修走剪映导入包。发布永远人工点。
 
+## 结构版本与本地录屏素材（ADR-104）
+
+- 视频工位生成时把实际注入的模板 id 写进 `structure_template_ids`；详情显示模板名与版本。模板改版会生成新版本，旧任务仍显示旧版本，不会因为模板改名而失真。
+- 详情可勾选结构库导入的本地录屏素材，保存到 `render_recording_ids`（最多 20 条）。只接受当前 owner、文件仍在 `data/uploads/recordings/` 下的样本；未知 id 或文件被移动直接 400，不静默跳过。
+- 合成时先把选中的录屏追加在知识包视觉图之后循环使用；视频素材用 `-stream_loop -1 -t <镜长>` 截取并缩放裁切，图片仍走模糊填充；报告把来源记为 `recording`。没有选录屏时行为与 ADR-103 完全一致。
+- 结构库按模板汇总任务数、已发布数、有指标作品数、观测天数与均值，达到「≥3 条作品且观测 ≥7 天」才给保留 / 修改 / 淘汰建议；不足显示「样本不足」。建议只作提示，不自动改模板或停用。
+
 ## 成片与草稿箱
 
 1. 本地合成成功会直接写 `final_video_path`；也可以剪映导出 mp4 后，在页面填本机绝对路径，或直接上传 `.mp4 / .mov / .m4v`（≤500MB）。上传文件落到 `data/uploads/videos/`，登记进 `final_video_path`。
@@ -129,4 +139,6 @@
 - 不推导完播率、不写假指标；不做视频号 / B站指标；不做粉丝增长到单条视频的归因；不改图文指标与反馈口径。
 - 不做云渲染、不装 GPU / 重型视频框架；本地合成只用 ffmpeg 与本机 TTS。
 - 不接付费 TTS；不推送平台、不做多账号、不绕风控、不存密钥 / 密码 / Cookie。
+- 不下载 / 搬运平台视频；录屏只在本机处理；结构模板只经契约读取，不在视频模块直接读写结构表。
+- 不自动确认视频样本、不自动启用模板新版本、不自动淘汰模板。
 - 不接未审核题目；不自动写知识库；不删除任何数据、文件或平台草稿。

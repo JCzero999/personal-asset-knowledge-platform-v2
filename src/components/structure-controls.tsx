@@ -5,16 +5,20 @@ import { useRouter } from "next/navigation";
 
 import { callJson } from "@/lib/api-fetch";
 import {
+  buildTemplateAdvice,
   STRUCTURE_KIND_LABEL,
   STRUCTURE_PLATFORM_LABEL,
   STRUCTURE_SAMPLE_STATUS_LABEL,
   STRUCTURE_SECTION_ROLE_LABEL,
+  STRUCTURE_SOURCE_TYPE_LABEL,
+  STRUCTURE_TEMPLATE_ADVICE_LABEL,
   STRUCTURE_TEMPLATE_ORIGIN_LABEL,
   STRUCTURE_TEMPLATE_STATUS_LABEL,
   STRUCTURE_TEXT_TYPE_LABEL,
   type StructureKind,
   type StructurePlatformId,
 } from "@/lib/structures";
+import type { VideoTemplateUsageStat } from "@/modules/video";
 import {
   VIDEO_PLATFORM_IDS,
   VIDEO_PLATFORM_LABEL,
@@ -43,8 +47,14 @@ function formatTime(iso: string): string {
 
 function featureSummary(sample: StructureSampleView): string {
   if (sample.kind === "video") {
-    if (!sample.video) return "视频字段不完整";
-    return `${sample.video.durationSec} 秒 · 钩子 ${sample.video.hookType} · ${sample.video.shotCount} 个分镜 · ${sample.video.subtitleStyle} · CTA ${sample.video.cta}`;
+    const draft = sample.videoDraft;
+    if (!draft) return "视频字段不完整";
+    const duration = draft.durationSec === null ? "时长待补" : `${draft.durationSec} 秒`;
+    const shots = draft.shotCount === null ? "分镜待补" : `${draft.shotCount} 镜`;
+    const hook = draft.hookType ?? "钩子待补";
+    const subtitle = draft.subtitleStyle ?? "字幕待补";
+    const cta = draft.cta ?? "CTA 待补";
+    return `${duration} · ${shots} · ${hook} · ${subtitle} · ${cta}`;
   }
   const features = sample.structure;
   if (!features) return "结构统计不可用";
@@ -53,10 +63,14 @@ function featureSummary(sample: StructureSampleView): string {
 }
 
 function kindSummary(sample: StructureSampleView): string {
-  if (sample.kind === "video" && sample.video) {
-    return `视频 · ${sample.video.shotCount} 镜`;
+  if (sample.kind === "video" && sample.videoDraft?.shotCount != null) {
+    return `视频 · ${sample.videoDraft.shotCount} 镜`;
   }
   return STRUCTURE_KIND_LABEL[sample.kind];
+}
+
+function sampleSourceLabel(sample: StructureSampleView): string {
+  return STRUCTURE_SOURCE_TYPE_LABEL[sample.sourceType] ?? "公开采集";
 }
 
 function skeletonSummary(template: StructureTemplateView): string {
@@ -93,12 +107,18 @@ export function StructureTemplatePanel({
   samples,
   templates,
   runs,
+  templateStats,
+  templateBaseline,
+  sampleBatchCounts,
   canWrite,
 }: {
   settings: StructureSettingsView;
   samples: StructureSampleView[];
   templates: StructureTemplateView[];
   runs: StructureRunView[];
+  templateStats: Record<string, VideoTemplateUsageStat>;
+  templateBaseline: VideoTemplateUsageStat;
+  sampleBatchCounts: Record<string, number>;
   canWrite: boolean;
 }) {
   const router = useRouter();
@@ -118,6 +138,31 @@ export function StructureTemplatePanel({
   const [videoBreakdown, setVideoBreakdown] = useState(
     '{\n  "hook": "先给结果",\n  "body": ["步骤一", "步骤二"],\n  "cta": "评论区说说你的做法"\n}',
   );
+  const [recordingPlatform, setRecordingPlatform] = useState<VideoPlatformId>("douyin");
+  const [recordingTitle, setRecordingTitle] = useState("");
+  const [recordingPath, setRecordingPath] = useState("");
+  const [recordingFile, setRecordingFile] = useState<File | null>(null);
+  const [collectPlatform, setCollectPlatform] = useState<VideoPlatformId>("douyin");
+  const [collectKeyword, setCollectKeyword] = useState("");
+  const [completingId, setCompletingId] = useState<string | null>(null);
+  const [completeHook, setCompleteHook] = useState("");
+  const [completeSubtitle, setCompleteSubtitle] = useState("");
+  const [completeCta, setCompleteCta] = useState("");
+  const [completeShots, setCompleteShots] = useState("");
+  const [versionSourceId, setVersionSourceId] = useState(templates[0]?.id ?? "");
+  const [versionName, setVersionName] = useState(templates[0]?.name ?? "");
+  const [versionHook, setVersionHook] = useState(templates[0]?.video?.hookType ?? "");
+  const [versionSubtitle, setVersionSubtitle] = useState(
+    templates[0]?.video?.subtitleStyle ?? "",
+  );
+  const [versionCta, setVersionCta] = useState(templates[0]?.video?.cta ?? "");
+  const [versionShots, setVersionShots] = useState(
+    templates[0]?.video ? String(templates[0].video.shotCount) : "",
+  );
+  const [versionDuration, setVersionDuration] = useState(
+    templates[0]?.video ? String(templates[0].video.durationSec) : "",
+  );
+  const [versionSkeleton, setVersionSkeleton] = useState("");
   const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +177,20 @@ export function StructureTemplatePanel({
   }, {});
   const visibleSamples =
     kindFilter === "all" ? samples : samples.filter((sample) => sample.kind === kindFilter);
+  const templateRows = templates.map((template) => {
+    const stat = templateStats[template.id];
+    const sampleCount = template.sampleBatchId
+      ? (sampleBatchCounts[template.sampleBatchId] ?? 0)
+      : 0;
+    const advice = stat
+      ? buildTemplateAdvice(stat, templateBaseline)
+      : {
+          action: "insufficient" as const,
+          label: STRUCTURE_TEMPLATE_ADVICE_LABEL.insufficient,
+          basis: "还没有引用这条模板的视频任务指标",
+        };
+    return { template, stat, sampleCount, advice };
+  });
 
   async function saveSettings() {
     if (!canWrite || busy) return;
@@ -282,6 +341,191 @@ export function StructureTemplatePanel({
     setMessage("视频样本已记录，等待归纳。");
     setVideoTitle("");
     setVideoUrl("");
+    router.refresh();
+  }
+
+  async function importRecording() {
+    if (!canWrite || busy) return;
+    if (!recordingFile && !recordingPath.trim()) {
+      setError("先选择录屏文件或填写本机路径");
+      return;
+    }
+    setBusy("recording");
+    setError(null);
+    setMessage(null);
+    let call;
+    if (recordingFile) {
+      const form = new FormData();
+      form.set("file", recordingFile);
+      form.set("platform", recordingPlatform);
+      if (recordingTitle.trim()) form.set("title", recordingTitle.trim());
+      call = await callJson<StructureSampleView>("/api/admin/structures/recordings", {
+        method: "POST",
+        body: form,
+      });
+    } else {
+      call = await callJson<StructureSampleView>("/api/admin/structures/recordings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          localPath: recordingPath.trim(),
+          platform: recordingPlatform,
+          title: recordingTitle.trim() || undefined,
+        }),
+      });
+    }
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    const duration = call.data.videoDraft?.durationSec;
+    const shots = call.data.videoDraft?.shotCount;
+    setMessage(
+      `录屏已导入：${call.data.title}（${duration ?? "?"} 秒，${shots ?? "?"} 个镜头）。补全钩子 / 字幕风格 / CTA 并确认后才会参与模板归纳。`,
+    );
+    setRecordingFile(null);
+    setRecordingPath("");
+    setRecordingTitle("");
+    router.refresh();
+  }
+
+  async function collectVideo() {
+    if (!canWrite || busy) return;
+    setBusy("collect:video");
+    setError(null);
+    setMessage(null);
+    const call = await callJson<StructureCollectReport>(
+      "/api/admin/structures/video-collect",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          platform: collectPlatform,
+          keyword: collectKeyword.trim() || undefined,
+        }),
+      },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    const source = call.data.platforms[0];
+    if (call.data.status === "skipped" || call.data.status === "failed") {
+      setMessage(
+        `${STRUCTURE_PLATFORM_LABEL[collectPlatform]} 没有采到样本：${
+          source?.reason ?? "平台拦截或没有公开结果"
+        }。可改用下图的手工录入样本。`,
+      );
+    } else {
+      setMessage(
+        `${STRUCTURE_PLATFORM_LABEL[collectPlatform]} 采集完成：新增 ${call.data.inserted} 条，重复 ${call.data.duplicates} 条，过滤 ${call.data.filtered} 条。样本需补全并确认后才会参与归纳。`,
+      );
+    }
+    router.refresh();
+  }
+
+  function startComplete(sample: StructureSampleView) {
+    setCompletingId(sample.id);
+    setCompleteHook(sample.videoDraft?.hookType ?? "");
+    setCompleteSubtitle(sample.videoDraft?.subtitleStyle ?? "");
+    setCompleteCta(sample.videoDraft?.cta ?? "");
+    setCompleteShots(sample.videoDraft?.shotCount ? String(sample.videoDraft.shotCount) : "");
+    setError(null);
+    setMessage(null);
+  }
+
+  async function submitComplete(sample: StructureSampleView) {
+    if (!canWrite || busy) return;
+    const duration = sample.videoDraft?.durationSec;
+    if (!duration) {
+      setError("这条样本没有时长，先手工录入一条完整样本");
+      return;
+    }
+    setBusy(`complete:${sample.id}`);
+    setError(null);
+    setMessage(null);
+    const call = await callJson<StructureSampleView>(
+      `/api/admin/structures/samples/${sample.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "complete",
+          video: {
+            durationSec: duration,
+            hookType: completeHook,
+            shotCount: Number(completeShots || sample.videoDraft?.shotCount || 0),
+            subtitleStyle: completeSubtitle,
+            cta: completeCta,
+          },
+        }),
+      },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setCompletingId(null);
+    setMessage("已补全并确认；这条视频样本现在可以参与模板归纳。");
+    router.refresh();
+  }
+
+  function selectVersionSource(id: string) {
+    setVersionSourceId(id);
+    const template = templates.find((item) => item.id === id);
+    setVersionName(template?.name ?? "");
+    setVersionHook(template?.video?.hookType ?? "");
+    setVersionSubtitle(template?.video?.subtitleStyle ?? "");
+    setVersionCta(template?.video?.cta ?? "");
+    setVersionShots(template?.video ? String(template.video.shotCount) : "");
+    setVersionDuration(template?.video ? String(template.video.durationSec) : "");
+    setVersionSkeleton(template?.skeleton ? JSON.stringify(template.skeleton, null, 2) : "");
+  }
+
+  async function createVersion() {
+    if (!canWrite || busy || !versionSourceId) return;
+    const source = templates.find((item) => item.id === versionSourceId);
+    if (!source) return;
+    const body: Record<string, unknown> = { name: versionName };
+    if (source.kind === "video") {
+      body.video = {
+        durationSec: Number(versionDuration),
+        hookType: versionHook,
+        shotCount: Number(versionShots),
+        subtitleStyle: versionSubtitle,
+        cta: versionCta,
+      };
+    } else {
+      try {
+        body.skeleton = JSON.parse(versionSkeleton) as unknown;
+      } catch {
+        setError("骨架不是合法 JSON");
+        return;
+      }
+    }
+    setBusy("version");
+    setError(null);
+    setMessage(null);
+    const call = await callJson<StructureTemplateView>(
+      `/api/admin/structures/templates/${versionSourceId}/versions`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage(
+      `已生成新版本 v${call.data.version}（${call.data.name}），旧任务仍指向旧版；启用新版本后才会注入生成。`,
+    );
+    setVersionSourceId(call.data.id);
     router.refresh();
   }
 
@@ -460,6 +704,128 @@ export function StructureTemplatePanel({
         </div>
         {error ? <p className="form-error">{error}</p> : null}
         {message ? <p className="form-hint">{message}</p> : null}
+      </section>
+
+      <section className="panel" aria-label="采集爆款视频样本">
+        <div className="panel-heading">
+          <div>
+            <h2>采集爆款视频样本</h2>
+            <p>
+              按雷达关键词在抖音 / 小红书 / B站公开搜索页找「低粉高赞」视频，只读标题、点赞、
+              时长、链接等公开元数据；不下载视频、不登录他人账号、不高频请求。视频号没有公开搜索页，
+              会如实记跳过并改用手工录入。采到的样本要补全并确认后才参与模板归纳。
+            </p>
+          </div>
+        </div>
+        <div className="llm-fields">
+          <label className="field">
+            <span className="field-label">平台</span>
+            <select
+              className="text-input"
+              value={collectPlatform}
+              disabled={!canWrite}
+              onChange={(event) => setCollectPlatform(event.target.value as VideoPlatformId)}
+            >
+              {VIDEO_PLATFORM_IDS.map((platform) => (
+                <option key={platform} value={platform}>
+                  {VIDEO_PLATFORM_LABEL[platform]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">关键词（可空，默认用雷达词）</span>
+            <input
+              className="text-input"
+              maxLength={40}
+              placeholder="例如：简历 转行"
+              value={collectKeyword}
+              disabled={!canWrite}
+              onChange={(event) => setCollectKeyword(event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="llm-actions">
+          <button
+            className="primary-button"
+            type="button"
+            disabled={!canWrite || busy !== null}
+            onClick={() => void collectVideo()}
+          >
+            {busy === "collect:video" ? "采集中…" : "采集低粉高赞视频样本"}
+          </button>
+        </div>
+      </section>
+
+      <section className="panel" aria-label="导入本地录屏">
+        <div className="panel-heading">
+          <div>
+            <h2>导入本地录屏</h2>
+            <p>
+              导入主人自己的录屏，本机用 ffprobe / ffmpeg 读时长、分辨率、帧率与音轨，
+              按场景切换切镜头并抽 3 帧看字幕；不上传第三方、不公开。文件复制到
+              `data/uploads/recordings/`（已在 .gitignore 覆盖），源文件不动。
+              录屏同时作为成片合成可选的本地素材。
+            </p>
+          </div>
+        </div>
+        <div className="llm-fields">
+          <label className="field">
+            <span className="field-label">平台</span>
+            <select
+              className="text-input"
+              value={recordingPlatform}
+              disabled={!canWrite}
+              onChange={(event) => setRecordingPlatform(event.target.value as VideoPlatformId)}
+            >
+              {VIDEO_PLATFORM_IDS.map((platform) => (
+                <option key={platform} value={platform}>
+                  {VIDEO_PLATFORM_LABEL[platform]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">标题（可空，默认用文件名）</span>
+            <input
+              className="text-input"
+              maxLength={200}
+              value={recordingTitle}
+              disabled={!canWrite}
+              onChange={(event) => setRecordingTitle(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">选择本机录屏（≤2GB）</span>
+            <input
+              className="text-input"
+              type="file"
+              accept=".mp4,.mov,.m4v,.webm,video/*"
+              disabled={!canWrite}
+              onChange={(event) => setRecordingFile(event.target.files?.[0] ?? null)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">或填写本机绝对路径</span>
+            <input
+              className="text-input"
+              placeholder="D:/recordings/demo.mp4"
+              value={recordingPath}
+              disabled={!canWrite}
+              onChange={(event) => setRecordingPath(event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="llm-actions">
+          <button
+            className="primary-button"
+            type="button"
+            disabled={!canWrite || busy !== null}
+            onClick={() => void importRecording()}
+          >
+            {busy === "recording" ? "分析中…" : "导入并分析录屏"}
+          </button>
+        </div>
       </section>
 
       <section className="panel" aria-label="手工记录视频结构样本">
@@ -669,9 +1035,11 @@ export function StructureTemplatePanel({
                 <tr>
                   <th scope="col">类型</th>
                   <th scope="col">平台</th>
+                  <th scope="col">来源</th>
                   <th scope="col">标题</th>
-                  <th scope="col">结构</th>
+                  <th scope="col">视频 / 结构</th>
                   <th scope="col">信号</th>
+                  <th scope="col">低粉高赞</th>
                   <th scope="col">状态</th>
                   <th scope="col">采集时间</th>
                   {canWrite ? <th scope="col">操作</th> : null}
@@ -682,6 +1050,21 @@ export function StructureTemplatePanel({
                   <tr key={sample.id}>
                     <td>{kindSummary(sample)}</td>
                     <td>{STRUCTURE_PLATFORM_LABEL[sample.platform]}</td>
+                    <td>
+                      {sampleSourceLabel(sample)}
+                      {sample.sourceType === "local_recording" && sample.sourceFilePath ? (
+                        <>
+                          <br />
+                          <a
+                            href={`/api/admin/structures/recordings/${sample.id}/file`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            预览录屏
+                          </a>
+                        </>
+                      ) : null}
+                    </td>
                     <td>
                       {sample.url ? (
                         <a href={sample.url} target="_blank" rel="noreferrer">
@@ -697,10 +1080,28 @@ export function StructureTemplatePanel({
                         .map(([key, value]) => `${key}:${value}`)
                         .join(" / ") || "—"}
                     </td>
-                    <td>{STRUCTURE_SAMPLE_STATUS_LABEL[sample.status]}</td>
+                    <td>{sample.lowFollowerHighLike ? "是" : "—"}</td>
+                    <td>
+                      {STRUCTURE_SAMPLE_STATUS_LABEL[sample.status]}
+                      {sample.kind === "video" ? (
+                        <span className="form-hint">
+                          {sample.confirmedAt ? " · 已确认" : " · 待确认"}
+                        </span>
+                      ) : null}
+                    </td>
                     <td>{formatTime(sample.collectedAt)}</td>
                     {canWrite ? (
                       <td>
+                        {sample.status === "pending" && sample.kind === "video" && !sample.confirmedAt ? (
+                          <button
+                            className="text-button"
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() => startComplete(sample)}
+                          >
+                            补全
+                          </button>
+                        ) : null}{" "}
                         {sample.status === "pending" ? (
                           <button
                             className="text-button"
@@ -710,9 +1111,8 @@ export function StructureTemplatePanel({
                           >
                             忽略
                           </button>
-                        ) : (
-                          "—"
-                        )}
+                        ) : null}
+                        {sample.status !== "pending" ? "—" : null}
                       </td>
                     ) : null}
                   </tr>
@@ -722,6 +1122,81 @@ export function StructureTemplatePanel({
           </div>
         )}
       </section>
+
+      {completingId ? (
+        <section className="panel" aria-label="补全视频样本">
+          <div className="panel-heading">
+            <div>
+              <h2>补全并确认视频样本</h2>
+              <p>
+                时长与分镜数来自采集 / 录屏分析；钩子类型、字幕风格与 CTA 需要人工补。
+                确认后才会进入视频模板归纳。
+              </p>
+            </div>
+          </div>
+          <div className="llm-fields">
+            <label className="field">
+              <span className="field-label">钩子类型</span>
+              <input
+                className="text-input"
+                maxLength={20}
+                value={completeHook}
+                onChange={(event) => setCompleteHook(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">分镜数</span>
+              <input
+                className="text-input"
+                type="number"
+                min={1}
+                max={200}
+                value={completeShots}
+                onChange={(event) => setCompleteShots(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">字幕风格</span>
+              <input
+                className="text-input"
+                maxLength={40}
+                value={completeSubtitle}
+                onChange={(event) => setCompleteSubtitle(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">结尾 CTA</span>
+              <input
+                className="text-input"
+                maxLength={80}
+                value={completeCta}
+                onChange={(event) => setCompleteCta(event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="llm-actions">
+            <button
+              className="primary-button"
+              type="button"
+              disabled={busy !== null}
+              onClick={() => {
+                const sample = samples.find((item) => item.id === completingId);
+                if (sample) void submitComplete(sample);
+              }}
+            >
+              {busy?.startsWith("complete:") ? "保存中…" : "补全并确认"}
+            </button>
+            <button
+              className="text-button"
+              type="button"
+              disabled={busy !== null}
+              onClick={() => setCompletingId(null)}
+            >
+              取消
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       <section className="panel admin-table-panel" aria-label="结构模板">
         <div className="panel-heading">
@@ -782,15 +1257,19 @@ export function StructureTemplatePanel({
                   <th scope="col">类型</th>
                   <th scope="col">平台</th>
                   <th scope="col">名称</th>
+                  <th scope="col">版本</th>
                   <th scope="col">骨架</th>
                   <th scope="col">技巧</th>
+                  <th scope="col">样本 / 任务</th>
+                  <th scope="col">均指标</th>
+                  <th scope="col">建议</th>
                   <th scope="col">来源</th>
                   <th scope="col">状态</th>
                   {canWrite ? <th scope="col">操作</th> : null}
                 </tr>
               </thead>
               <tbody>
-                {templates.map((template) => (
+                {templateRows.map(({ template, stat, sampleCount, advice }) => (
                   <tr key={template.id}>
                     <td>{STRUCTURE_KIND_LABEL[template.kind]}</td>
                     <td>{STRUCTURE_PLATFORM_LABEL[template.platform]}</td>
@@ -811,8 +1290,27 @@ export function StructureTemplatePanel({
                         template.name
                       )}
                     </td>
+                    <td>v{template.version}</td>
                     <td>{skeletonSummary(template)}</td>
                     <td>{template.tricks.join("、") || "—"}</td>
+                    <td>
+                      样本 {sampleCount} / 任务 {stat?.taskCount ?? 0}
+                      {stat?.publishedCount ? `（已发布 ${stat.publishedCount}）` : ""}
+                    </td>
+                    <td className="form-hint">
+                      {stat && stat.metricWorks > 0
+                        ? `播 ${stat.avgViews ?? "—"} · 赞 ${stat.avgLikes ?? "—"} · 完播 ${
+                            stat.avgCompletionRate === null
+                              ? "—"
+                              : `${Math.round(stat.avgCompletionRate * 1000) / 10}%`
+                          }`
+                        : "还没有指标"}
+                    </td>
+                    <td>
+                      {advice.label}
+                      <br />
+                      <span className="form-hint">{advice.basis}</span>
+                    </td>
                     <td>
                       {template.sourceSummary ? (
                         template.sourceSummary.url ? (
@@ -840,6 +1338,14 @@ export function StructureTemplatePanel({
                           onClick={() => void saveName(template)}
                         >
                           保存名称
+                        </button>{" "}
+                        <button
+                          className="text-button"
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => selectVersionSource(template.id)}
+                        >
+                          改出新版本
                         </button>{" "}
                         {template.status === "active" ? (
                           <button
@@ -869,6 +1375,126 @@ export function StructureTemplatePanel({
           </div>
         )}
       </section>
+
+      {canWrite && templates.length > 0 ? (
+        <section className="panel" aria-label="模板版本编辑">
+          <div className="panel-heading">
+            <div>
+              <h2>改出新版本</h2>
+              <p>
+                选一条模板，改字段后生成新版本；旧版本不删，旧视频任务仍指向旧版。
+                新版本先进草稿，启用后才会注入生成，同一家族只注入最高版本。
+              </p>
+            </div>
+          </div>
+          <div className="llm-fields">
+            <label className="field">
+              <span className="field-label">基于哪条模板</span>
+              <select
+                className="text-input"
+                value={versionSourceId}
+                onChange={(event) => selectVersionSource(event.target.value)}
+              >
+                {templates.map((template) => (
+                  <option key={template.id} value={template.id}>
+                    {STRUCTURE_PLATFORM_LABEL[template.platform]} · {template.name} · v
+                    {template.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">新版本名称</span>
+              <input
+                className="text-input"
+                maxLength={60}
+                value={versionName}
+                onChange={(event) => setVersionName(event.target.value)}
+              />
+            </label>
+            {(() => {
+              const source = templates.find((item) => item.id === versionSourceId);
+              if (!source) return null;
+              if (source.kind === "video") {
+                return (
+                  <>
+                    <label className="field">
+                      <span className="field-label">时长（秒）</span>
+                      <input
+                        className="text-input"
+                        type="number"
+                        min={1}
+                        max={3600}
+                        value={versionDuration}
+                        onChange={(event) => setVersionDuration(event.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">钩子类型</span>
+                      <input
+                        className="text-input"
+                        maxLength={20}
+                        value={versionHook}
+                        onChange={(event) => setVersionHook(event.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">分镜数</span>
+                      <input
+                        className="text-input"
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={versionShots}
+                        onChange={(event) => setVersionShots(event.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">字幕风格</span>
+                      <input
+                        className="text-input"
+                        maxLength={40}
+                        value={versionSubtitle}
+                        onChange={(event) => setVersionSubtitle(event.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">结尾 CTA</span>
+                      <input
+                        className="text-input"
+                        maxLength={80}
+                        value={versionCta}
+                        onChange={(event) => setVersionCta(event.target.value)}
+                      />
+                    </label>
+                  </>
+                );
+              }
+              return (
+                <label className="field">
+                  <span className="field-label">结构骨架（JSON）</span>
+                  <textarea
+                    className="text-input"
+                    rows={6}
+                    value={versionSkeleton}
+                    onChange={(event) => setVersionSkeleton(event.target.value)}
+                  />
+                </label>
+              );
+            })()}
+          </div>
+          <div className="llm-actions">
+            <button
+              className="primary-button"
+              type="button"
+              disabled={busy !== null || !versionSourceId}
+              onClick={() => void createVersion()}
+            >
+              {busy === "version" ? "生成中…" : "保存为新版本"}
+            </button>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

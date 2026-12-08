@@ -4,7 +4,7 @@ import { readJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
-import { getVideoJob, markVideoJobReviewed, registerVideoPublish } from "@/modules/video";
+import { getVideoJob, markVideoJobReviewed, registerVideoPublish, setRenderRecordingIds } from "@/modules/video";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,8 +48,15 @@ export async function PATCH(
       publishedAt?: unknown;
       publishedTitle?: unknown;
       externalUrl?: unknown;
+      renderRecordingIds?: unknown;
     };
     const { id } = await params;
+
+    if (body.renderRecordingIds !== undefined) {
+      return ok(
+        setRenderRecordingIds(getDb(), toActor(session!), id, body.renderRecordingIds),
+      );
+    }
 
     if (body.status === "reviewed") {
       if (body.overrideReason !== undefined && typeof body.overrideReason !== "string") {

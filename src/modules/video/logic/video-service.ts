@@ -21,6 +21,8 @@ import { videoJobs } from "@/server/db/schema";
 import { writeAudit } from "@/server/services/audit-service";
 import { listApprovedDemandTopics } from "@/shared/contracts/demand-topics";
 import { getGeneratedPack, listGeneratedPacks } from "@/shared/contracts/studio-pack";
+import { listStructureTemplatesByIds } from "@/shared/contracts/structure-templates";
+import { getRecordingMaterialsByIds } from "@/shared/contracts/structure-recordings";
 
 import {
   generateVideoContent,
@@ -184,15 +186,20 @@ function toView(
   row: typeof videoJobs.$inferSelect,
   latestMetric: VideoMetricView | null = null,
   lastCollect: VideoMetricCollectRunView | null = null,
+  templateRefs: Map<string, { id: string; name: string; version: number; platform: string; kind: string }> = new Map(),
 ): VideoJobView {
   const platform = row.platform as VideoPlatformId;
   const script = parseScript(row.scriptJson);
+  const structureTemplateIds = parseStringArray(row.structureTemplateIds);
   return {
     id: row.id,
     sourceKind: row.sourceKind as VideoSourceKind,
     sourceId: row.sourceId,
     platform,
-    structureTemplateIds: parseStringArray(row.structureTemplateIds),
+    structureTemplateIds,
+    structureTemplates: structureTemplateIds
+      .map((id) => templateRefs.get(id))
+      .filter((item): item is NonNullable<typeof item> => item !== undefined),
     title: row.title,
     status: row.status as VideoJobStatus,
     durationSec: script?.estimatedDurationSec ?? null,
@@ -210,6 +217,7 @@ function toView(
     renderNote: row.renderNote ?? null,
     renderError: row.renderError ?? null,
     renderReport: parseRenderReport(row.renderReportJson),
+    renderRecordingIds: parseStringArray(row.renderRecordingIds),
     draftStatus: isVideoDraftStatus(row.draftStatus) ? row.draftStatus : "none",
     draftUrl: row.draftUrl ?? null,
     draftUploadedAt: row.draftUploadedAt ?? null,
@@ -222,6 +230,32 @@ function toView(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+function templateRefsFor(
+  db: AppDatabase,
+  ownerSub: string,
+  ids: string[],
+): Map<string, { id: string; name: string; version: number; platform: string; kind: string }> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  try {
+    const rows = listStructureTemplatesByIds(db, ownerSub, unique);
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        {
+          id: row.id,
+          name: row.name,
+          version: row.version,
+          platform: row.platform,
+          kind: row.kind,
+        },
+      ]),
+    );
+  } catch {
+    return new Map();
+  }
 }
 
 export function listVideoJobs(
@@ -239,7 +273,14 @@ export function listVideoJobs(
   const ids = rows.map((row) => row.id);
   const metrics = latestVideoMetricsForJobs(db, ownerSub, ids);
   const runs = latestVideoCollectRunsForJobs(db, ownerSub, ids);
-  return rows.map((row) => toView(row, metrics.get(row.id) ?? null, runs.get(row.id) ?? null));
+  const refs = templateRefsFor(
+    db,
+    ownerSub,
+    rows.flatMap((row) => parseStringArray(row.structureTemplateIds)),
+  );
+  return rows.map((row) =>
+    toView(row, metrics.get(row.id) ?? null, runs.get(row.id) ?? null, refs),
+  );
 }
 
 export function getVideoJob(
@@ -255,7 +296,8 @@ export function getVideoJob(
   if (!row) throw new NotFoundError("没有这条视频工位记录");
   const metric = latestVideoMetricsForJobs(db, ownerSub, [id]).get(id) ?? null;
   const run = latestVideoCollectRunsForJobs(db, ownerSub, [id]).get(id) ?? null;
-  return toView(row, metric, run);
+  const refs = templateRefsFor(db, ownerSub, parseStringArray(row.structureTemplateIds));
+  return toView(row, metric, run, refs);
 }
 
 /**
@@ -694,6 +736,62 @@ export function runVideoQa(
     });
   });
 
+  return getVideoJob(db, actor.sub, id);
+}
+
+/**
+ * 选择合成时使用的本地录屏素材（ADR-104）。
+ * 只接受当前 owner 的 local_recording 样本，文件必须仍在；不下载 / 不复制。
+ */
+export function setRenderRecordingIds(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  rawIds: unknown,
+  now: Date = new Date(),
+): VideoJobView {
+  const ids = Array.isArray(rawIds)
+    ? [
+        ...new Set(
+          rawIds.filter(
+            (item): item is string => typeof item === "string" && item.trim().length > 0,
+          ),
+        ),
+      ]
+    : [];
+  if (ids.length > 20) {
+    throw new ValidationError("最多选 20 条本地录屏素材", { field: "renderRecordingIds" });
+  }
+  const current = getVideoJob(db, actor.sub, id);
+  if (ids.length > 0) {
+    const found = getRecordingMaterialsByIds(db, actor.sub, ids);
+    if (found.length !== ids.length) {
+      throw new ValidationError("有录屏素材不存在或文件已被移动", {
+        field: "renderRecordingIds",
+      });
+    }
+  }
+  const json = JSON.stringify(ids);
+  if (json.length > 4000) {
+    throw new ValidationError("选中的录屏素材太多", { field: "renderRecordingIds" });
+  }
+  const nowIso = now.toISOString();
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .update(videoJobs)
+      .set({ renderRecordingIds: json, updatedAt: nowIso })
+      .where(eq(videoJobs.id, id))
+      .run();
+    writeAudit(database, {
+      actor,
+      action: "video.job.render_recordings",
+      targetType: "video_job",
+      targetId: id,
+      detail: { from: current.renderRecordingIds, to: ids },
+      createdAt: nowIso,
+    });
+  });
   return getVideoJob(db, actor.sub, id);
 }
 

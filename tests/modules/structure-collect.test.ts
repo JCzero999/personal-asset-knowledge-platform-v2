@@ -66,6 +66,15 @@ class FakeStructureBridge implements StructureBridge {
     this.articleCalls.push(request.url);
     return this.articleHandler();
   }
+
+  async videoCollect(): Promise<{
+    ok: boolean;
+    skipped?: boolean;
+    reason?: string;
+    items?: never[];
+  }> {
+    return { ok: false, skipped: true, reason: "视频采集不在这个用例里" };
+  }
 }
 
 function xhsSample(index: number) {

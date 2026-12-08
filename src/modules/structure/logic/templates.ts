@@ -86,6 +86,12 @@ export interface StructureTemplateView {
   status: StructureTemplateStatus;
   origin: "ai_extracted" | "manual";
   sampleBatchId: string | null;
+  /** 模板版本号；修改生成新版本（ADR-104）。 */
+  version: number;
+  /** 同一模板家族的根 id；首版为空。 */
+  rootTemplateId: string | null;
+  /** 从哪一版派生；首版为空。 */
+  parentTemplateId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -238,6 +244,9 @@ export function toTemplateView(
     status: row.status as StructureTemplateStatus,
     origin: row.origin as StructureTemplateView["origin"],
     sampleBatchId: row.sampleBatchId,
+    version: row.version ?? 1,
+    rootTemplateId: row.rootTemplateId ?? null,
+    parentTemplateId: row.parentTemplateId ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -297,11 +306,19 @@ export function listActiveTemplatesForPlatform(
   kind: StructureKind = "article",
 ): StructureTemplateView[] {
   if (!readStructureSettings(db).enabled) return [];
-  return listStructureTemplates(db, ownerSub, { platform, status: "active", kind })
-    .filter((item) =>
-      kind === "video" ? item.video !== null : item.skeleton !== null,
-    )
-    .slice(0, MAX_ACTIVE_IN_PROMPT);
+  const rows = listStructureTemplates(db, ownerSub, {
+    platform,
+    status: "active",
+    kind,
+  }).filter((item) => (kind === "video" ? item.video !== null : item.skeleton !== null));
+  // 同一模板家族只注入当前最高版本；旧版本记录保留，旧任务仍指向旧 id。
+  const families = new Map<string, StructureTemplateView>();
+  for (const item of rows) {
+    const key = item.rootTemplateId ?? item.id;
+    const current = families.get(key);
+    if (!current || item.version > current.version) families.set(key, item);
+  }
+  return [...families.values()].slice(0, MAX_ACTIVE_IN_PROMPT);
 }
 
 /** 把模板骨架转成给模型的「组织要求」。只描述结构，不含示例正文 / 标题。 */
@@ -502,6 +519,151 @@ export function updateStructureTemplate(
     .get();
   if (!updated) throw new NotFoundError("没有这条结构模板");
   return toTemplateView(updated);
+}
+
+/**
+ * 修改模板字段并生成新版本（ADR-104）。
+ *
+ * 旧行不动，旧任务仍指向旧 id；新行 `version + 1`、`root_template_id`
+ * 指向家族根、`parent_template_id` 指向当前版本，先进草稿，等主人启用。
+ */
+export function createTemplateVersion(
+  db: AppDatabase,
+  actor: ActorContext,
+  id: string,
+  body: unknown,
+  now: Date = new Date(),
+): StructureTemplateView {
+  if (!isRecord(body)) throw new ValidationError("请求体不是对象");
+  const row = db
+    .select()
+    .from(structureTemplates)
+    .where(
+      and(eq(structureTemplates.id, id), eq(structureTemplates.ownerSub, actor.sub)),
+    )
+    .get();
+  if (!row) throw new NotFoundError("没有这条结构模板");
+
+  const kind = row.kind as StructureKind;
+  const name = body.name === undefined ? row.name : text(body.name, MAX_NAME);
+  if (name.length < NAME_MIN) {
+    throw new ValidationError("模板名称至少 2 个字", { field: "name" });
+  }
+
+  let videoFields: ReturnType<typeof normalizeVideoFields> = null;
+  if (kind === "video") {
+    const rawVideo = isRecord(body.video)
+      ? body.video
+      : {
+          durationSec: row.videoDurationSec,
+          hookType: row.videoHookType,
+          shotCount: row.videoShotCount,
+          subtitleStyle: row.videoSubtitleStyle,
+          cta: row.videoCta,
+        };
+    videoFields = normalizeVideoFields(rawVideo);
+    if (!videoFields) {
+      throw new ValidationError("视频模板五个字段必须齐全", { field: "video" });
+    }
+  }
+
+  let skeletonRaw = row.skeleton;
+  if (body.skeleton !== undefined) {
+    if (typeof body.skeleton === "string") {
+      skeletonRaw = body.skeleton;
+    } else {
+      skeletonRaw = JSON.stringify(body.skeleton);
+    }
+  }
+  let skeleton: StructureSkeleton | null = null;
+  if (kind === "article") {
+    try {
+      skeleton = normalizeSkeleton(parseJson<unknown>(skeletonRaw, {}));
+    } catch (error) {
+      throw new ValidationError(
+        error instanceof Error ? error.message : "结构骨架不可用",
+        { field: "skeleton" },
+      );
+    }
+  }
+
+  const existingTricks = parseJson<unknown>(row.tricks, []);
+  const sourceTricks = body.tricks === undefined ? existingTricks : body.tricks;
+  const tricks = (Array.isArray(sourceTricks) ? sourceTricks : [])
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.replace(/\s+/g, " ").trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, MAX_TRICKS);
+
+  const rootId = row.rootTemplateId ?? row.id;
+  const familyRows = db
+    .select()
+    .from(structureTemplates)
+    .where(
+      and(
+        eq(structureTemplates.ownerSub, actor.sub),
+        eq(structureTemplates.platform, row.platform),
+      ),
+    )
+    .all()
+    .filter((item) => (item.rootTemplateId ?? item.id) === rootId);
+  const nextVersion =
+    Math.max(1, ...familyRows.map((item) => item.version ?? 1)) + 1;
+
+  const nowIso = now.toISOString();
+  const newId = ulid();
+  const skeletonJson =
+    kind === "article" ? JSON.stringify(skeleton) : row.skeleton || "{}";
+  db.transaction((tx) => {
+    const database = tx as unknown as AppDatabase;
+    database
+      .insert(structureTemplates)
+      .values({
+        id: newId,
+        ownerSub: actor.sub,
+        platform: row.platform,
+        kind,
+        name,
+        skeleton: skeletonJson,
+        tricks: JSON.stringify(tricks),
+        sourceSummary: row.sourceSummary,
+        videoDurationSec: videoFields?.durationSec ?? null,
+        videoHookType: videoFields?.hookType ?? null,
+        videoShotCount: videoFields?.shotCount ?? null,
+        videoSubtitleStyle: videoFields?.subtitleStyle ?? null,
+        videoCta: videoFields?.cta ?? null,
+        version: nextVersion,
+        rootTemplateId: rootId,
+        parentTemplateId: row.id,
+        status: "draft",
+        origin: "manual",
+        sampleBatchId: row.sampleBatchId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+    writeAudit(database, {
+      actor,
+      action: "structure.template.version",
+      targetType: "structure_template",
+      targetId: newId,
+      detail: {
+        from: row.id,
+        version: nextVersion,
+        root: rootId,
+        name,
+      },
+      createdAt: nowIso,
+    });
+  });
+
+  const created = db
+    .select()
+    .from(structureTemplates)
+    .where(eq(structureTemplates.id, newId))
+    .get();
+  if (!created) throw new NotFoundError("新版本没有写入");
+  return toTemplateView(created);
 }
 
 export interface GenerateTemplatesResult {
