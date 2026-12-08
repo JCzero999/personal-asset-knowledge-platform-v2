@@ -8896,7 +8896,206 @@ a.object-main:hover small {
 
 /* ---------- 后台分区、折叠说明与需求页控件 ---------- */
 
-/* 页面级分区：收集状态 / 自己补一条 / 选题雷达 / 队列之间留出呼吸。 */
+/* 页内目录与分区（ADR-088）：桌面右侧常驻，窄屏顶部横向条。 */
+.admin-page-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.admin-page-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.admin-zone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.admin-zone > .admin-stats {
+  margin-bottom: 0;
+}
+
+.admin-zone > .operations-health {
+  margin-top: 0;
+}
+
+.admin-zone-head h2 {
+  font-size: var(--fs-16);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.01em;
+  line-height: var(--lh-tight);
+  margin: 0;
+}
+
+.admin-zone-head p {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  margin: var(--sp-1) 0 0;
+}
+
+/* 锚点落点给顶部 sticky 目录条留出位置。 */
+.admin-anchor {
+  scroll-margin-top: var(--sp-6);
+}
+
+.admin-toc {
+  min-width: 0;
+}
+
+.admin-toc-title {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.12em;
+  margin: 0 0 var(--sp-2);
+  text-transform: uppercase;
+}
+
+.admin-toc-list {
+  display: flex;
+  gap: var(--sp-1);
+  list-style: none;
+  margin: 0;
+  overflow-x: auto;
+  padding: 0 0 var(--sp-1);
+  scrollbar-width: none;
+}
+
+.admin-toc-list::-webkit-scrollbar {
+  display: none;
+}
+
+.admin-toc-link {
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  padding: 5px 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.admin-toc-link:hover {
+  border-color: var(--green-300);
+  color: var(--text-1);
+}
+
+.admin-toc-link.is-active {
+  background: var(--green-050);
+  border-color: var(--green-300);
+  color: var(--green-700);
+  font-weight: var(--fw-medium);
+}
+
+.admin-inline-details {
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-inline-details > summary {
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  padding: var(--sp-3) var(--sp-6);
+}
+
+.admin-inline-details > summary:hover {
+  color: var(--text-1);
+}
+
+.admin-inline-details[open] > summary {
+  border-bottom: 1px solid var(--line-soft);
+}
+
+@media (max-width: 1399px) {
+  .admin-toc {
+    background: var(--paper);
+    border-bottom: 1px solid var(--line-soft);
+    padding: var(--sp-2) 0 var(--sp-3);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+
+  .admin-anchor {
+    scroll-margin-top: 108px;
+  }
+}
+
+@media (min-width: 1400px) {
+  .admin-page-layout {
+    align-items: start;
+    display: grid;
+    gap: var(--sp-6);
+    grid-template-columns: minmax(0, 1fr) 176px;
+  }
+
+  .admin-page-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .admin-toc {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    top: var(--sp-2);
+  }
+
+  .admin-toc-title {
+    padding-left: var(--sp-3);
+  }
+
+  .admin-toc-list {
+    flex-direction: column;
+    gap: 2px;
+    overflow: visible;
+  }
+
+  .admin-toc-link {
+    border: 0;
+    border-left: 2px solid var(--line);
+    border-radius: 0;
+    padding: 5px var(--sp-3);
+    white-space: normal;
+  }
+
+  .admin-toc-link.is-active {
+    background: transparent;
+    border-left-color: var(--green-700);
+    color: var(--text-1);
+  }
+}
+
+/* 期内的平台文案可以折叠，已发布期默认收起，长页面不用一路滚到底。 */
+.media-episode-copies {
+  border-top: 1px solid var(--line-soft);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+}
+
+.media-episode-copies > summary {
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  margin-bottom: var(--sp-2);
+}
+
+.media-episode-copies > summary:hover {
+  color: var(--text-1);
+}
+
 .admin-section-stack {
   display: flex;
   flex-direction: column;

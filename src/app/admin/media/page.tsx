@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
+import type { AdminTocItem } from "@/components/admin-toc";
 import {
   MediaCommentSyncPanel,
   MediaCopyActions,
@@ -45,6 +46,16 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const SOURCE_LABEL = { pack: "生成知识包", asset: "外库资产", free: "手写" } as const;
+
+const TOC: readonly AdminTocItem[] = [
+  { id: "media-overview", label: "今日概览" },
+  { id: "media-health", label: "运行状态" },
+  { id: "media-episodes", label: "内容与发布" },
+  { id: "media-data", label: "作品数据" },
+  { id: "media-leads", label: "线索与需求" },
+  { id: "media-rules", label: "运营规则" },
+  { id: "media-platforms", label: "平台" },
+];
 
 function episodeStatusLabel(status: string): string {
   return MEDIA_EPISODE_STATUS_LABEL[status as MediaEpisodeStatus] ?? status;
@@ -130,297 +141,301 @@ export default async function MediaPage() {
         categories: vocabulary.categories.filter((item) => item.state === "active").length,
         tags: vocabulary.tags.length,
       }}
+      toc={TOC}
     >
-      <section className="admin-stats" aria-label="今日运营数据">
-        {stats.map((item) => (
-          <div className="admin-stat" key={item.label}>
-            <span className="admin-stat-icon" aria-hidden="true">
-              <Icon name={item.icon} size={18} />
-            </span>
-            <div>
-              <strong>{item.value}</strong>
-              <span>{item.label}</span>
+      <section className="admin-zone admin-anchor" id="media-overview" aria-label="今日概览">
+        <div className="admin-zone-head">
+          <h2>今日概览</h2>
+          <p>今天的发布、阅读、互动与待处理线索；本机桥接和运营循环是否活着也在这里。</p>
+        </div>
+
+        <section className="admin-stats" aria-label="今日运营数据">
+          {stats.map((item) => (
+            <div className="admin-stat" key={item.label}>
+              <span className="admin-stat-icon" aria-hidden="true">
+                <Icon name={item.icon} size={18} />
+              </span>
+              <div>
+                <strong>{item.value}</strong>
+                <span>{item.label}</span>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </section>
+
+        {reminder.pendingCount > 0 ? (
+          <p className="operations-health" aria-label="每日数据提醒">
+            <span className="health-warn">
+              今天还有 {reminder.pendingCount} 条已发布作品没登记数据
+            </span>
+            <span className="health-sep">·</span>
+            <a className="text-button" href="#media-data">
+              现在去登记
+            </a>
+          </p>
+        ) : null}
+
+        <p className="operations-health" aria-label="本机循环状态">
+          <span className={`health-dot${ops?.bridge.up ? " is-up" : ""}`} aria-hidden="true" />
+          <span>本机桥接{ops?.bridge.up ? "在线" : "离线"}</span>
+          <span className="health-sep">·</span>
+          <span>
+            {ops?.updatedAtLocal
+              ? `运营循环上一轮 ${ops.updatedAtLocal}`
+              : "运营循环还没跑过"}
+          </span>
+          {ops ? (
+            <>
+              <span className="health-sep">·</span>
+              <span>第 {ops.tickCount} 轮</span>
+            </>
+          ) : null}
+          {ops?.heartbeatStale ? (
+            <>
+              <span className="health-sep">·</span>
+              <span className="health-warn">心跳已超过 25 分钟没更新</span>
+            </>
+          ) : null}
+          {ops && ops.lastErrorCount > 0 ? (
+            <>
+              <span className="health-sep">·</span>
+              <span className="health-warn">本轮 {ops.lastErrorCount} 个错误</span>
+            </>
+          ) : null}
+        </p>
       </section>
 
-      {reminder.pendingCount > 0 ? (
-        <p className="operations-health" aria-label="每日数据提醒">
-          <span className="health-warn">
-            今天还有 {reminder.pendingCount} 条已发布作品没登记数据
-          </span>
-          <span className="health-sep">·</span>
-          <a className="text-button" href="#media-data">
-            现在去登记
-          </a>
-        </p>
-      ) : null}
-
-      <p className="operations-health" aria-label="本机循环状态">
-        <span className={`health-dot${ops?.bridge.up ? " is-up" : ""}`} aria-hidden="true" />
-        <span>本机桥接{ops?.bridge.up ? "在线" : "离线"}</span>
-        <span className="health-sep">·</span>
-        <span>
-          {ops?.updatedAtLocal
-            ? `运营循环上一轮 ${ops.updatedAtLocal}`
-            : "运营循环还没跑过"}
-        </span>
-        {ops ? (
-          <>
-            <span className="health-sep">·</span>
-            <span>第 {ops.tickCount} 轮</span>
-          </>
-        ) : null}
-        {ops?.heartbeatStale ? (
-          <>
-            <span className="health-sep">·</span>
-            <span className="health-warn">心跳已超过 25 分钟没更新</span>
-          </>
-        ) : null}
-        {ops && ops.lastErrorCount > 0 ? (
-          <>
-            <span className="health-sep">·</span>
-            <span className="health-warn">本轮 {ops.lastErrorCount} 个错误</span>
-          </>
-        ) : null}
-      </p>
-
-      <section className="panel operations-checks" aria-label="保活检查与告警">
-        <div className="panel-heading">
-          <div>
-            <h2>保活检查</h2>
-            <p>
-              每轮检查心跳、桥接、登录态与应用端口；连续 2 次失败才提醒一次，恢复后自动清零。
-              运营循环自己停掉时，由独立看门狗按心跳发现。
-            </p>
-          </div>
+      <section className="admin-zone admin-anchor" id="media-health" aria-label="运行状态">
+        <div className="admin-zone-head">
+          <h2>运行状态</h2>
+          <p>心跳、桥接、登录态与应用端口；连续失败与告警历史都收在这一区。</p>
         </div>
-        {ops && ops.checks.length > 0 ? (
-          <ul className="ops-check-list">
-            {ops.checks.map((check) => (
-              <li className={`ops-check is-${check.state}`} key={check.id}>
-                <span
-                  className={`health-dot${check.state === "ok" ? " is-up" : ""}`}
-                  aria-hidden="true"
-                />
-                <strong>{check.label}</strong>
-                <span>{check.detail}</span>
-                {check.state === "fail" && check.nextStep ? (
-                  <span className="health-warn">下一步：{check.nextStep}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="operations-health">
-            还没有保活检查结果；运营循环跑完一轮后出现在这里。
-          </p>
-        )}
-        {ops && ops.activeFaults.length > 0 ? (
-          <p className="operations-health">
-            <span className="health-warn">当前故障 {ops.activeFaults.length} 项</span>
-            <span className="health-sep">·</span>
-            <span>{ops.activeFaults.map((fault) => fault.label).join("、")}</span>
-          </p>
-        ) : null}
-        {opsAlerts.length > 0 ? (
-          <div className="ops-alert-history">
-            <h3>最近告警</h3>
-            <ul>
-              {[...opsAlerts].reverse().map((alert, index) => (
-                <li key={`${alert.at ?? "unknown"}-${alert.check}-${index}`}>
-                  <span className="health-warn">
-                    [{alert.kind === "down" ? "异常" : "恢复"}]
-                  </span>{" "}
-                  {formatLocalStamp(alert.at) ?? alert.at ?? ""} {alert.message}
-                  {alert.kind === "down" && alert.nextStep ? (
-                    <span className="health-warn"> 下一步：{alert.nextStep}</span>
+        <section className="panel operations-checks" aria-label="保活检查与告警">
+          <div className="panel-heading">
+            <div>
+              <h2>保活检查</h2>
+              <p>
+                每轮检查心跳、桥接、登录态与应用端口；连续 2 次失败才提醒一次，恢复后自动清零。
+                运营循环自己停掉时，由独立看门狗按心跳发现。
+              </p>
+            </div>
+          </div>
+          {ops && ops.checks.length > 0 ? (
+            <ul className="ops-check-list">
+              {ops.checks.map((check) => (
+                <li className={`ops-check is-${check.state}`} key={check.id}>
+                  <span
+                    className={`health-dot${check.state === "ok" ? " is-up" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <strong>{check.label}</strong>
+                  <span>{check.detail}</span>
+                  {check.state === "fail" && check.nextStep ? (
+                    <span className="health-warn">下一步：{check.nextStep}</span>
                   ) : null}
                 </li>
               ))}
             </ul>
-          </div>
-        ) : null}
-      </section>
-
-      <section className="panel admin-table-panel" aria-label="公众号待发表">
-        <div className="panel-heading">
-          <div>
-            <h2>待发表 {pendingPublish.length} 篇</h2>
-            <p>
-              公众号没有发布接口，文案停在「发表」前由你点。运营循环每份文案每个本地日最多弹一次本机提醒；
-              发表后在对应文案行点「登记已发布」并填链接，这里就会消失。
+          ) : (
+            <p className="operations-health">
+              还没有保活检查结果；运营循环跑完一轮后出现在这里。
             </p>
-          </div>
-        </div>
-        {pendingPublish.length === 0 ? (
-          <p className="form-hint">当前没有待发表的公众号文案。</p>
-        ) : (
-          <ul className="form-hint">
-            {pendingPublish.map((item) => (
-              <li key={item.copyId}>
-                {item.title} · 期「{item.episodeTitle}」· {copyStatusLabel(item.status)}
-              </li>
-            ))}
-          </ul>
-        )}
-        {ops?.pendingPublish && ops.pendingPublish.notifiedToday > 0 ? (
-          <p className="form-hint">
-            今天已弹窗提醒 {ops.pendingPublish.notifiedToday} 篇
-            {ops.pendingPublish.lastNotifiedAt
-              ? `，最近 ${formatLocalStamp(ops.pendingPublish.lastNotifiedAt) ?? ops.pendingPublish.lastNotifiedAt}`
-              : ""}
-            。
-          </p>
-        ) : null}
+          )}
+          {ops && ops.activeFaults.length > 0 ? (
+            <p className="operations-health">
+              <span className="health-warn">当前故障 {ops.activeFaults.length} 项</span>
+              <span className="health-sep">·</span>
+              <span>{ops.activeFaults.map((fault) => fault.label).join("、")}</span>
+            </p>
+          ) : null}
+          {opsAlerts.length > 0 ? (
+            <div className="ops-alert-history">
+              <h3>最近告警</h3>
+              <ul>
+                {[...opsAlerts].reverse().map((alert, index) => (
+                  <li key={`${alert.at ?? "unknown"}-${alert.check}-${index}`}>
+                    <span className="health-warn">
+                      [{alert.kind === "down" ? "异常" : "恢复"}]
+                    </span>{" "}
+                    {formatLocalStamp(alert.at) ?? alert.at ?? ""} {alert.message}
+                    {alert.kind === "down" && alert.nextStep ? (
+                      <span className="health-warn"> 下一步：{alert.nextStep}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
       </section>
 
-      {canWrite ? (
-        <>
-          <MediaSettingsForm settings={overview.settings} autoReview={overview.autoReview} />
-          <MediaCommentSyncPanel
-            enabled={overview.settings.commentsEnabled}
-            latest={commentSync}
-          />
+      <section
+        className="admin-zone admin-anchor"
+        id="media-episodes"
+        aria-label="内容与发布"
+      >
+        <div className="admin-zone-head">
+          <h2>内容与发布</h2>
+          <p>
+            先把停在「发表」前的公众号文案处理掉，再起新一期；各平台文案、排期与发布按钮都跟着这一期走。
+          </p>
+        </div>
+
+        <section className="panel admin-table-panel" aria-label="公众号待发表">
+          <div className="panel-heading">
+            <div>
+              <h2>待发表 {pendingPublish.length} 篇</h2>
+              <p>
+                公众号没有发布接口，文案停在「发表」前由你点。运营循环每份文案每个本地日最多弹一次本机提醒；
+                发表后在对应文案行点「登记已发布」并填链接，这里就会消失。
+              </p>
+            </div>
+          </div>
+          {pendingPublish.length === 0 ? (
+            <p className="form-hint">当前没有待发表的公众号文案。</p>
+          ) : (
+            <ul className="form-hint">
+              {pendingPublish.map((item) => (
+                <li key={item.copyId}>
+                  {item.title} · 期「{item.episodeTitle}」· {copyStatusLabel(item.status)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {ops?.pendingPublish && ops.pendingPublish.notifiedToday > 0 ? (
+            <p className="form-hint">
+              今天已弹窗提醒 {ops.pendingPublish.notifiedToday} 篇
+              {ops.pendingPublish.lastNotifiedAt
+                ? `，最近 ${formatLocalStamp(ops.pendingPublish.lastNotifiedAt) ?? ops.pendingPublish.lastNotifiedAt}`
+                : ""}
+              。
+            </p>
+          ) : null}
+        </section>
+
+        {canWrite ? (
           <MediaEpisodeForm
             packs={sources.packs}
             assets={sources.assets}
             platforms={targetPlatforms}
           />
-        </>
-      ) : (
-        <p>当前账号只能看运营数据，不能改规则或起一期。</p>
-      )}
-
-      <section className="panel admin-table-panel" aria-label="需求自动装配记录">
-        <div className="panel-heading">
-          <div>
-            <h2>需求自动装配</h2>
-            <p>
-              开关在上面的「运营规则」里，默认关闭。打开后每天最多 1 次：只取已通过需求，
-              7 天内同一题目不重复；失败也会记录原因，当天不重试。生成物带「生成内容」标记，
-              不自动发布、不打分、不进内库。
-            </p>
-          </div>
-        </div>
-        {overview.assemblyRuns.length === 0 ? (
-          <p className="form-hint">还没有自动装配记录。关闭开关时不会产生记录。</p>
         ) : (
-          <ul className="form-hint">
-            {overview.assemblyRuns.map((run) => (
-              <li key={run.id}>
-                {formatLocalStamp(run.runAt) ?? run.runAt} ·{" "}
-                {run.status === "done" ? "完成" : "失败"} · {run.topicText}
-                {run.status === "failed" && run.reason ? `：${run.reason}` : ""}
-              </li>
-            ))}
-          </ul>
+          <p>当前账号只能看运营数据，不能起一期。</p>
         )}
-      </section>
 
-      <section className="panel admin-table-panel" aria-label="期列表">
-        <div className="panel-heading">
-          <div>
-            <h2>内容期</h2>
-            <p>
-              共 {overview.episodes.length} 期。起一期时选目标平台并一次生成文案；
-              填了计划时间就是排队，到点按发布设置手动或自动发。
-            </p>
-          </div>
-        </div>
-        {overview.episodes.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-copy">
-              <strong>还没有内容期</strong>
-              <p>在上面选一份生成知识包或外库资产，起第一期。</p>
+        <section className="panel admin-table-panel" aria-label="期列表">
+          <div className="panel-heading">
+            <div>
+              <h2>内容期</h2>
+              <p>
+                共 {overview.episodes.length} 期。起一期时选目标平台并一次生成文案；
+                填了计划时间就是排队，到点按发布设置手动或自动发。
+              </p>
             </div>
           </div>
-        ) : (
-          <div className="media-episodes">
-            {overview.episodes.map((episode) => (
-              <article className="media-episode" key={episode.id}>
-                <header className="media-episode-head">
-                  <div>
-                    <h3>{episode.title}</h3>
-                    <p>
-                      {SOURCE_LABEL[episode.sourceKind]} · {episode.topicText} ·{" "}
-                      {episode.publishAt
-                        ? `计划 ${new Date(episode.publishAt).toLocaleString("zh-CN")}`
-                        : "未排期"}
-                    </p>
-                  </div>
-                  <span className="meta-chip">{episodeStatusLabel(episode.status)}</span>
-                </header>
+          {overview.episodes.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-copy">
+                <strong>还没有内容期</strong>
+                <p>在上面的「起一期」里选一份生成知识包或外库资产，起第一期。</p>
+              </div>
+            </div>
+          ) : (
+            <div className="media-episodes">
+              {overview.episodes.map((episode) => (
+                <article className="media-episode" key={episode.id}>
+                  <header className="media-episode-head">
+                    <div>
+                      <h3>{episode.title}</h3>
+                      <p>
+                        {SOURCE_LABEL[episode.sourceKind]} · {episode.topicText} ·{" "}
+                        {episode.publishAt
+                          ? `计划 ${new Date(episode.publishAt).toLocaleString("zh-CN")}`
+                          : "未排期"}
+                      </p>
+                    </div>
+                    <span className="meta-chip">{episodeStatusLabel(episode.status)}</span>
+                  </header>
 
-                {canWrite ? (
-                  <MediaEpisodeActions
-                    episodeId={episode.id}
-                    copyCount={episode.copies.length}
-                    platforms={targetPlatforms}
-                    copiedPlatforms={episode.copies.map((copy) => copy.platform)}
-                  />
-                ) : null}
+                  {canWrite ? (
+                    <MediaEpisodeActions
+                      episodeId={episode.id}
+                      copyCount={episode.copies.length}
+                      platforms={targetPlatforms}
+                      copiedPlatforms={episode.copies.map((copy) => copy.platform)}
+                    />
+                  ) : null}
 
-                {episode.copies.length === 0 ? (
-                  <p className="form-hint">还没有各平台文案。点「生成文案」。</p>
-                ) : (
-                  <div className="admin-table-scroll">
-                    <table className="admin-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">平台</th>
-                          <th scope="col">标题</th>
-                          <th scope="col">标签</th>
-                          <th scope="col">图片 / 合集</th>
-                          <th scope="col">状态</th>
-                          <th scope="col">链接</th>
-                          <th scope="col">操作</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {episode.copies.map((copy) => (
-                          <tr key={copy.id}>
-                            <td>{MEDIA_PLATFORM_LABEL[copy.platform]}</td>
-                            <td>{copy.title}</td>
-                            <td>{copy.tags.length > 0 ? copy.tags.join(" / ") : "—"}</td>
-                            <td>
-                              {copy.images.length > 0 ? `${copy.images.length} 张` : copy.coverPath ? "1 张" : "—"}
-                              {copy.collectionId
-                                ? ` · ${collections.find((item) => item.id === copy.collectionId)?.name ?? "合集"}`
-                                : ""}
-                            </td>
-                            <td>
-                              {copyStatusLabel(copy.status)}
-                              {copy.error ? (
-                                <span className="form-error"> {copy.error}</span>
-                              ) : null}
-                            </td>
-                            <td>
-                              {copy.externalUrl ? (
-                                <a href={copy.externalUrl} target="_blank" rel="noreferrer">
-                                  打开
-                                </a>
-                              ) : (
-                                "—"
-                              )}
-                            </td>
-                            <td>
-                              {canWrite ? <MediaCopyActions copy={copy} collections={collections} /> : "—"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        )}
+                  {episode.copies.length === 0 ? (
+                    <p className="form-hint">还没有各平台文案。点「生成文案」。</p>
+                  ) : (
+                    <details
+                      className="media-episode-copies"
+                      open={episode.status !== "published"}
+                    >
+                      <summary>平台文案（{episode.copies.length} 条）</summary>
+                      <div className="admin-table-scroll">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th scope="col">平台</th>
+                              <th scope="col">标题</th>
+                              <th scope="col">标签</th>
+                              <th scope="col">图片 / 合集</th>
+                              <th scope="col">状态</th>
+                              <th scope="col">链接</th>
+                              <th scope="col">操作</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {episode.copies.map((copy) => (
+                              <tr key={copy.id}>
+                                <td>{MEDIA_PLATFORM_LABEL[copy.platform]}</td>
+                                <td>{copy.title}</td>
+                                <td>{copy.tags.length > 0 ? copy.tags.join(" / ") : "—"}</td>
+                                <td>
+                                  {copy.images.length > 0 ? `${copy.images.length} 张` : copy.coverPath ? "1 张" : "—"}
+                                  {copy.collectionId
+                                    ? ` · ${collections.find((item) => item.id === copy.collectionId)?.name ?? "合集"}`
+                                    : ""}
+                                </td>
+                                <td>
+                                  {copyStatusLabel(copy.status)}
+                                  {copy.error ? (
+                                    <span className="form-error"> {copy.error}</span>
+                                  ) : null}
+                                </td>
+                                <td>
+                                  {copy.externalUrl ? (
+                                    <a href={copy.externalUrl} target="_blank" rel="noreferrer">
+                                      打开
+                                    </a>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                                <td>
+                                  {canWrite ? <MediaCopyActions copy={copy} collections={collections} /> : "—"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       </section>
 
-      <div id="media-data">
+      <section className="admin-zone admin-anchor" id="media-data" aria-label="作品数据">
+        <div className="admin-zone-head">
+          <h2>作品数据</h2>
+          <p>发布后的阅读、点赞、收藏与评论；手动登记、近 7 天汇总和自动采集记录都在这一区。</p>
+        </div>
         {canWrite ? <MediaMetricForm works={reminder.works} defaultDate={today} /> : null}
         <section className="panel admin-table-panel" aria-label="近 7 天作品数据">
           <div className="panel-heading">
@@ -519,59 +534,111 @@ export default async function MediaPage() {
             </ul>
           )}
         </section>
-      </div>
-
-      {canWrite ? <MediaLeadForm /> : null}
-
-      <section className="panel admin-table-panel" aria-label="线索箱">
-        <div className="panel-heading">
-          <div>
-            <h2>线索箱</h2>
-            <p>
-              待处理 {overview.leadCounts.pending} 条。转成需求后走审核；规则开着且命中，
-              会自动通过并留痕。
-            </p>
-          </div>
-          <Link className="text-button" href="/admin/demand-topics">
-            打开需求主题
-          </Link>
-        </div>
-        {overview.leads.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-copy">
-              <strong>没有待处理线索</strong>
-              <p>发布后有人问问题，就把问题本身记进来；不要记人。</p>
-            </div>
-          </div>
-        ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">来自</th>
-                  <th scope="col">问题</th>
-                  <th scope="col">记录时间</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {overview.leads.map((lead) => (
-                  <tr key={lead.id}>
-                    <td>{MEDIA_LEAD_CHANNEL_LABEL[lead.channel]}</td>
-                    <td>{lead.questionText}</td>
-                    <td>{new Date(lead.collectedAt).toLocaleString("zh-CN")}</td>
-                    <td>
-                      {canWrite ? <MediaLeadActions leadId={lead.id} /> : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </section>
 
-      <section className="panel admin-table-panel" aria-label="平台登记">
+      <section className="admin-zone admin-anchor" id="media-leads" aria-label="线索与需求">
+        <div className="admin-zone-head">
+          <h2>线索与需求</h2>
+          <p>评论里的问题只记题目文字；转入需求主题后走审核，不在这一区记人。</p>
+        </div>
+        {canWrite ? <MediaLeadForm /> : null}
+        <section className="panel admin-table-panel" aria-label="线索箱">
+          <div className="panel-heading">
+            <div>
+              <h2>线索箱</h2>
+              <p>
+                待处理 {overview.leadCounts.pending} 条。转成需求后走审核；规则开着且命中，
+                会自动通过并留痕。
+              </p>
+            </div>
+            <Link className="text-button" href="/admin/demand-topics">
+              打开需求主题
+            </Link>
+          </div>
+          {overview.leads.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-copy">
+                <strong>没有待处理线索</strong>
+                <p>发布后有人问问题，就把问题本身记进来；不要记人。</p>
+              </div>
+            </div>
+          ) : (
+            <div className="admin-table-scroll">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th scope="col">来自</th>
+                    <th scope="col">问题</th>
+                    <th scope="col">记录时间</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {overview.leads.map((lead) => (
+                    <tr key={lead.id}>
+                      <td>{MEDIA_LEAD_CHANNEL_LABEL[lead.channel]}</td>
+                      <td>{lead.questionText}</td>
+                      <td>{new Date(lead.collectedAt).toLocaleString("zh-CN")}</td>
+                      <td>
+                        {canWrite ? <MediaLeadActions leadId={lead.id} /> : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </section>
+
+      <section className="admin-zone admin-anchor" id="media-rules" aria-label="运营规则">
+        <div className="admin-zone-head">
+          <h2>运营规则</h2>
+          <p>发布方式、自动排期、评论读取与自动装配的开关都在这一区；改完对之后写入与到期的内容生效。</p>
+        </div>
+        {canWrite ? (
+          <>
+            <MediaSettingsForm settings={overview.settings} autoReview={overview.autoReview} />
+            <MediaCommentSyncPanel
+              enabled={overview.settings.commentsEnabled}
+              latest={commentSync}
+            />
+          </>
+        ) : (
+          <p>当前账号只能看运营数据，不能改运营规则。</p>
+        )}
+        <section className="panel admin-table-panel" aria-label="需求自动装配记录">
+          <div className="panel-heading">
+            <div>
+              <h2>需求自动装配</h2>
+              <p>
+                开关在上面的「运营规则」里，默认关闭。打开后每天最多 1 次：只取已通过需求，
+                7 天内同一题目不重复；失败也会记录原因，当天不重试。生成物带「生成内容」标记，
+                不自动发布、不打分、不进内库。
+              </p>
+            </div>
+          </div>
+          {overview.assemblyRuns.length === 0 ? (
+            <p className="form-hint">还没有自动装配记录。关闭开关时不会产生记录。</p>
+          ) : (
+            <ul className="form-hint">
+              {overview.assemblyRuns.map((run) => (
+                <li key={run.id}>
+                  {formatLocalStamp(run.runAt) ?? run.runAt} ·{" "}
+                  {run.status === "done" ? "完成" : "失败"} · {run.topicText}
+                  {run.status === "failed" && run.reason ? `：${run.reason}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </section>
+
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="media-platforms"
+        aria-label="平台登记"
+      >
         <div className="panel-heading">
           <div>
             <h2>平台</h2>

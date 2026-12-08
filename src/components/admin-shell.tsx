@@ -5,6 +5,7 @@ import type { Session } from "@/server/ports/session";
 import { resolveAuthMode } from "@/server/roles";
 
 import { AdminDirectory, type TaxonomyCounts } from "./directory";
+import { AdminToc, type AdminTocItem } from "./admin-toc";
 import { Icon } from "./icon";
 import { NavRail } from "./nav-rail";
 
@@ -27,6 +28,7 @@ export function AdminPageShell({
   description,
   actions,
   taxonomyCounts,
+  toc,
   children,
 }: {
   session: Session;
@@ -37,6 +39,8 @@ export function AdminPageShell({
   description?: ReactNode;
   actions?: ReactNode;
   taxonomyCounts?: TaxonomyCounts;
+  /** 页内目录：传了才渲染，没传的页面版式不变。 */
+  toc?: readonly AdminTocItem[];
   children: ReactNode;
 }) {
   return (
@@ -55,7 +59,14 @@ export function AdminPageShell({
               </div>
               {actions ? <div className="header-actions">{actions}</div> : null}
             </header>
-            {children}
+            {toc && toc.length > 0 ? (
+              <div className="admin-page-layout">
+                <AdminToc items={toc} />
+                <div className="admin-page-main">{children}</div>
+              </div>
+            ) : (
+              children
+            )}
           </div>
         </div>
       </main>

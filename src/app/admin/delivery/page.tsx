@@ -1,4 +1,5 @@
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
+import type { AdminTocItem } from "@/components/admin-toc";
 import { DeliveryCostForm } from "@/components/delivery-cost-form";
 import { Icon } from "@/components/icon";
 import { formatFen, localDateKey } from "@/lib/commerce";
@@ -25,6 +26,15 @@ const ATTRIBUTION_STATUS_LABELS = {
   unmatched: "未匹配",
   manual: "手工记账",
 } as const;
+
+const TOC: readonly AdminTocItem[] = [
+  { id: "delivery-overview", label: "本月概览" },
+  { id: "delivery-channels", label: "销售渠道" },
+  { id: "delivery-mediums", label: "交付方式" },
+  { id: "delivery-orders", label: "订单归因" },
+  { id: "delivery-costs", label: "经营开支" },
+  { id: "delivery-daily", label: "本月每日" },
+];
 
 function attributionDetail(item: OrderAttributionItem): string {
   if (item.status === "attributed") return item.listingTitle ?? "已关联 listing";
@@ -86,25 +96,56 @@ export default async function DeliveryPage() {
         categories: vocabulary.categories.filter((item) => item.state === "active").length,
         tags: vocabulary.tags.length,
       }}
+      toc={TOC}
     >
-      <section className="admin-stats" aria-label="本月收支概览">
-        {stats.map((item) => (
-          <div className="admin-stat" key={item.label}>
-            <span className="admin-stat-icon" aria-hidden="true">
-              <Icon name={item.icon} size={18} />
-            </span>
+      <section
+        className="admin-zone admin-anchor"
+        id="delivery-overview"
+        aria-label="本月概览"
+      >
+        <div className="admin-zone-head">
+          <h2>本月概览</h2>
+          <p>先看本月收入、开支与净额；还差几单够本、离月目标还有多远也在这一区。</p>
+        </div>
+
+        <section className="admin-stats" aria-label="本月收支概览">
+          {stats.map((item) => (
+            <div className="admin-stat" key={item.label}>
+              <span className="admin-stat-icon" aria-hidden="true">
+                <Icon name={item.icon} size={18} />
+              </span>
+              <div>
+                <strong>{item.value}</strong>
+                <span>{item.label}</span>
+              </div>
+            </div>
+          ))}
+        </section>
+
+        <section className="panel" aria-label="本月目标">
+          <div className="panel-heading">
             <div>
-              <strong>{item.value}</strong>
-              <span>{item.label}</span>
+              <h2>本月目标</h2>
+              <p>
+                目标 {formatFen(analysis.monthlyTargetFen)}，已做 {formatFen(analysis.revenueFen)}。
+                {analysis.ordersToTarget === null
+                  ? "还没有成交，所以算不出还差几单。"
+                  : `按当前均价 ${formatFen(analysis.avgOrderFen ?? 0)}，还差 ${analysis.ordersToTarget} 单。`}
+                本月还剩 {analysis.daysLeft} 天。
+              </p>
             </div>
           </div>
-        ))}
+        </section>
       </section>
 
-      <section className="panel admin-table-panel" aria-label="渠道登记">
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="delivery-channels"
+        aria-label="销售渠道"
+      >
         <div className="panel-heading">
           <div>
-            <h2>渠道</h2>
+            <h2>销售渠道</h2>
             <p>
               在用 {overview.activeCount} 个，计划中 {overview.plannedCount} 个。加新渠道只改
               <code> logic/channels.ts </code>，不动数据库。
@@ -139,7 +180,11 @@ export default async function DeliveryPage() {
         </div>
       </section>
 
-      <section className="panel admin-table-panel" aria-label="交付方式">
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="delivery-mediums"
+        aria-label="交付方式"
+      >
         <div className="panel-heading">
           <div>
             <h2>交付方式</h2>
@@ -170,22 +215,11 @@ export default async function DeliveryPage() {
         </div>
       </section>
 
-      <section className="panel" aria-label="本月目标">
-        <div className="panel-heading">
-          <div>
-            <h2>本月目标</h2>
-            <p>
-              目标 {formatFen(analysis.monthlyTargetFen)}，已做 {formatFen(analysis.revenueFen)}。
-              {analysis.ordersToTarget === null
-                ? "还没有成交，所以算不出还差几单。"
-                : `按当前均价 ${formatFen(analysis.avgOrderFen ?? 0)}，还差 ${analysis.ordersToTarget} 单。`}
-              本月还剩 {analysis.daysLeft} 天。
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section className="panel admin-table-panel" aria-label="订单归因">
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="delivery-orders"
+        aria-label="订单归因"
+      >
         <div className="panel-heading">
           <div>
             <h2>订单归因</h2>
@@ -218,73 +252,91 @@ export default async function DeliveryPage() {
             </div>
           </div>
         ) : (
+          <details className="admin-inline-details">
+            <summary>最近订单（{Math.min(attribution.items.length, 20)} 笔）</summary>
+            <div className="admin-table-scroll">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th scope="col">日期</th>
+                    <th scope="col">订单号</th>
+                    <th scope="col">商品标题</th>
+                    <th scope="col">金额</th>
+                    <th scope="col">归因状态</th>
+                    <th scope="col">说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {attribution.items.slice(0, 20).map((item) => (
+                    <tr key={item.entryId}>
+                      <td>{item.entryDate}</td>
+                      <td>{item.externalOrderId ?? "—"}</td>
+                      <td>{item.title || "—"}</td>
+                      <td>{formatFen(item.amountFen)}</td>
+                      <td>{ATTRIBUTION_STATUS_LABELS[item.status]}</td>
+                      <td>{attributionDetail(item)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
+      </section>
+
+      <section className="admin-zone admin-anchor" id="delivery-costs" aria-label="经营开支">
+        <div className="admin-zone-head">
+          <h2>经营开支</h2>
+          <p>只记为了卖东西实际花出去的钱；开支写在这里，收入看板口径不变。</p>
+        </div>
+        {canWrite ? (
+          <DeliveryCostForm today={localDateKey(now)} costs={overview.costs} />
+        ) : (
+          <p>当前账号只能看经营数据，不能记开支。</p>
+        )}
+      </section>
+
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="delivery-daily"
+        aria-label="本月每日收支"
+      >
+        <div className="panel-heading">
+          <div>
+            <h2>本月每日收支</h2>
+            <p>
+              按本地日期汇总，没有数就显示「—」。开支按分类记，最多的是
+              {analysis.costByCategory.length > 0
+                ? ` ${COST_CATEGORY_LABELS[analysis.costByCategory[0].category as keyof typeof COST_CATEGORY_LABELS] ?? analysis.costByCategory[0].category}。`
+                : "还没有。"}
+            </p>
+          </div>
+        </div>
+        <details className="admin-inline-details">
+          <summary>每日明细（{analysis.daily.length} 天）</summary>
           <div className="admin-table-scroll">
             <table className="admin-table">
               <thead>
                 <tr>
                   <th scope="col">日期</th>
-                  <th scope="col">订单号</th>
-                  <th scope="col">商品标题</th>
-                  <th scope="col">金额</th>
-                  <th scope="col">归因状态</th>
-                  <th scope="col">说明</th>
+                  <th scope="col">收入</th>
+                  <th scope="col">开支</th>
+                  <th scope="col">净额</th>
                 </tr>
               </thead>
               <tbody>
-                {attribution.items.slice(0, 20).map((item) => (
-                  <tr key={item.entryId}>
-                    <td>{item.entryDate}</td>
-                    <td>{item.externalOrderId ?? "—"}</td>
-                    <td>{item.title || "—"}</td>
-                    <td>{formatFen(item.amountFen)}</td>
-                    <td>{ATTRIBUTION_STATUS_LABELS[item.status]}</td>
-                    <td>{attributionDetail(item)}</td>
+                {[...analysis.daily].reverse().map((day) => (
+                  <tr key={day.date}>
+                    <td>{day.date}</td>
+                    <td>{day.revenueFen > 0 ? formatFen(day.revenueFen) : "—"}</td>
+                    <td>{day.costFen > 0 ? formatFen(day.costFen) : "—"}</td>
+                    <td>{day.revenueFen === 0 && day.costFen === 0 ? "—" : formatFen(day.netFen)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        )}
-      </section>
-
-      {canWrite ? (
-        <DeliveryCostForm today={localDateKey(now)} costs={overview.costs} />
-      ) : (
-        <p>当前账号只能看经营数据，不能记开支。</p>
-      )}
-
-      <section className="panel admin-table-panel" aria-label="本月每日收支">
-        <div className="panel-heading">
-          <div>
-            <h2>本月每日</h2>
-            <p>按本地日期汇总，没有数就显示「—」。开支按分类记，最多的是
-              {analysis.costByCategory.length > 0
-                ? ` ${COST_CATEGORY_LABELS[analysis.costByCategory[0].category as keyof typeof COST_CATEGORY_LABELS] ?? analysis.costByCategory[0].category}。`
-                : "还没有。"}</p>
-          </div>
-        </div>
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">日期</th>
-                <th scope="col">收入</th>
-                <th scope="col">开支</th>
-                <th scope="col">净额</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...analysis.daily].reverse().map((day) => (
-                <tr key={day.date}>
-                  <td>{day.date}</td>
-                  <td>{day.revenueFen > 0 ? formatFen(day.revenueFen) : "—"}</td>
-                  <td>{day.costFen > 0 ? formatFen(day.costFen) : "—"}</td>
-                  <td>{day.revenueFen === 0 && day.costFen === 0 ? "—" : formatFen(day.netFen)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        </details>
       </section>
     </AdminPageShell>
   );

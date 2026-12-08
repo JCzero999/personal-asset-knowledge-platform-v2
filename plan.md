@@ -126,6 +126,7 @@
 - [x] 2026-12-08 选题雷达 v1.1（ADR-086）：迁移 `0033_radar_keywords.sql` 给 `radar_settings` 增加 `keywords`（JSON 数组，默认简历 / 求职 / 转行 / 面试 / 应届，空数组回退 v1 feed）。小红书走公开搜索页、B站走搜索结果页、抖音走公开搜索入口（登录态不可用时 `skipped`）；公众号 / 视频号仍无公开搜索入口。每源每轮只搜 1 个词，成功读到一页后按 `radar:keyword_index:<platform>` 轮换，skipped / failed 不前进；搜索候选 `signals` 写 `信号源=搜索:<词>`，指纹仍按标题去重。限速与跳过不耗额度不变。审核区可编辑关键词；新增 6 条关键词测试与迁移列断言。后续补了落库前条目页 URL 校验（迁移 `0034_radar_filtered.sql` 记 `filtered`），搜索页 UI 噪声不写候选。真实抓取在重启桥接与运营循环后手工跑一轮。证据 `docs/reviews/2026-12-08-radar-v11.md`。
 - [x] 2026-12-08 后台导航与需求页整理：新增「运营」分组（需求主题、生成知识包、交付与经营、自媒体运营；收入看板只移出菜单，页面保留）。`/admin/demand-topics` 收成收集状态 / 自己补一条 / 选题雷达三区，队列筛选改客户端局部刷新并保留 `?status=`；已通过列表与「生成知识包」按钮迁到 `/admin/generated-packs` 顶部。证据 `docs/reviews/2026-12-08-admin-nav-demand.md`。
 - [x] 2026-12-08 生成知识包自动进外库草稿（ADR-087）：生成成功后自动建一条 `work / external / draft` 草稿，可走既有四状态流水线；分类与标签由抽出的 `classifyAndTag` 复用批量导入的分类链，只从现有词表选、不新建。分类模型不可用 / 置信度低时草稿照常创建，分类「未分类」、标签空并写日志。迁移 `0035_pack_object.sql` 记 `generated_packs.object_id`。真实生成草稿 `01M9A58ST8KWFNPRSY0XH05QCM`（分类「知识库」，标签「学习方法 / 批量导入 / 经验分享」）。证据 `docs/reviews/2026-12-08-pack-external.md`。
+- [x] 2026-12-08 交付与经营 / 自媒体运营页加页内目录与分区（ADR-088）：`AdminPageShell` 增加可选 `toc`；桌面右侧常驻、窄屏顶部横向条，支持锚点平滑滚动与当前区块高亮。两页按功能区重排，操作表单跟随对应区块，订单 / 每日明细 / 已发布期文案可折叠。未改数据表、查询、评分、收入口径、权限判断与首页入口。证据 `docs/reviews/2026-12-08-admin-delivery-media.md`。
 
 ### 人怎么用
 
