@@ -1,0 +1,125 @@
+import type {
+  VideoJobStatus,
+  VideoMaterialKind,
+  VideoPlatformId,
+  VideoSourceKind,
+} from "@/lib/video";
+
+/**
+ * 视频工位的数据形状（ADR-099）。
+ *
+ * 这里只描述落库 JSON 与页面读取的类型，不碰数据库、不发请求。
+ */
+
+export interface VideoScriptSegment {
+  index: number;
+  section: string;
+  line: string;
+  /** 从 0 开始的秒数；页面与 SRT 共用同一份时间码。 */
+  startSec: number;
+  endSec: number;
+  start: string;
+  end: string;
+}
+
+export interface VideoSubtitleLine {
+  index: number;
+  text: string;
+  startSec: number;
+  endSec: number;
+  start: string;
+  end: string;
+}
+
+export interface VideoScriptPayload {
+  version: 1;
+  sourceTitle: string;
+  titleCandidates: string[];
+  hook3s: string;
+  segments: VideoScriptSegment[];
+  subtitles: VideoSubtitleLine[];
+  coverText: string;
+  hashtags: string[];
+  estimatedDurationSec: number;
+  structureTemplateIds: string[];
+  model: string;
+  generatedAt: string;
+}
+
+export interface VideoStoryboardShot {
+  shot: number;
+  durationSec: number;
+  visual: string;
+  material: string;
+}
+
+export interface VideoMaterialItem {
+  id: string;
+  kind: VideoMaterialKind;
+  label: string;
+  /** 素材包内的相对路径，当前只是占位，文件未生成。 */
+  path: string;
+  placeholder: true;
+  note: string | null;
+}
+
+export interface VideoStoryboardPayload {
+  version: 1;
+  shots: VideoStoryboardShot[];
+  materials: VideoMaterialItem[];
+}
+
+export type VideoQaStatus = "ok" | "failed" | "pending";
+
+export interface VideoQaPayload {
+  version: 1;
+  status: VideoQaStatus;
+  reason: string | null;
+  model: string | null;
+  checks: string[];
+  warnings: string[];
+  structureTemplateIds: string[];
+  generatedAt: string | null;
+}
+
+export interface VideoJobView {
+  id: string;
+  sourceKind: VideoSourceKind;
+  sourceId: string;
+  platform: VideoPlatformId;
+  structureTemplateIds: string[];
+  title: string;
+  status: VideoJobStatus;
+  /** 从脚本时间码推导的预计时长；没有脚本时为 null。 */
+  durationSec: number | null;
+  script: VideoScriptPayload | null;
+  storyboard: VideoStoryboardPayload | null;
+  qa: VideoQaPayload;
+  exportPath: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VideoSourceOption {
+  id: string;
+  label: string;
+  detail: string;
+}
+
+export interface VideoSourceOptions {
+  packs: VideoSourceOption[];
+  demands: VideoSourceOption[];
+}
+
+export function emptyQaPayload(): VideoQaPayload {
+  return {
+    version: 1,
+    status: "pending",
+    reason: null,
+    model: null,
+    checks: [],
+    warnings: [],
+    structureTemplateIds: [],
+    generatedAt: null,
+  };
+}

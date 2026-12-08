@@ -18,6 +18,7 @@ export const structureManifest = {
     "api/admin/structures/generate/route.ts",
     "api/admin/structures/templates/[id]/route.ts",
     "api/admin/structures/samples/[id]/route.ts",
+    "api/admin/structures/samples/route.ts",
   ],
   tools: [],
   skills: [

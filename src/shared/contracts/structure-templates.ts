@@ -7,8 +7,11 @@
  */
 export {
   buildStructurePromptSection,
+  buildVideoStructurePromptSection,
   getStructurePromptContext,
+  getVideoStructurePromptContext,
   listActiveTemplatesForPlatform,
   listStructureTemplatesByIds,
   type StructurePromptContext,
+  type VideoStructurePromptContext,
 } from "@/modules/structure/logic/templates";

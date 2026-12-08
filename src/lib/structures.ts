@@ -10,6 +10,7 @@ export const STRUCTURE_PLATFORM_IDS = [
   "douyin",
   "wechat_mp",
   "bilibili",
+  "wechat_channels",
 ] as const;
 
 export type StructurePlatformId = (typeof STRUCTURE_PLATFORM_IDS)[number];
@@ -19,7 +20,24 @@ export const STRUCTURE_PLATFORM_LABEL: Record<StructurePlatformId, string> = {
   douyin: "抖音",
   wechat_mp: "公众号",
   bilibili: "B站",
+  wechat_channels: "视频号",
 };
+
+/** 结构属于图文还是视频（ADR-099）。旧数据默认 article。 */
+export const STRUCTURE_KINDS = ["article", "video"] as const;
+export type StructureKind = (typeof STRUCTURE_KINDS)[number];
+
+export const STRUCTURE_KIND_LABEL: Record<StructureKind, string> = {
+  article: "图文",
+  video: "视频",
+};
+
+export function isStructureKind(value: unknown): value is StructureKind {
+  return (
+    typeof value === "string" &&
+    (STRUCTURE_KINDS as readonly string[]).includes(value)
+  );
+}
 
 export const STRUCTURE_SAMPLE_STATUSES = ["pending", "used", "dismissed"] as const;
 export type StructureSampleStatus = (typeof STRUCTURE_SAMPLE_STATUSES)[number];

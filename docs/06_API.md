@@ -3362,3 +3362,123 @@ curl -s -X PUT $BASE/api/settings/import \
 | `feedbackTime` | `HH:mm` | `"06:30"` | 本机时区 |
 
 `GET /api/admin/media/settings` 会一并返回这三个字段。建议列表没有单独接口，随页面读取 `feedback_analysis_runs` / `feedback_insights` 展示。
+
+## 17. 视频工位（ADR-099）
+
+第一期只做生成与审：从知识包或已通过需求生成脚本 / 字幕 / 分镜，人工审后导出文本素材包。没有发布、草稿箱、剪映工程或平台推送接口。读用 `system:read`，写用 `settings:write`。
+
+### 17.1 `GET /api/admin/media/video-jobs`
+
+**成功**：`200`：
+
+```json
+{
+  "items": [
+    {
+      "id": "01J...",
+      "sourceKind": "pack | demand",
+      "sourceId": "01J...",
+      "platform": "douyin | wechat_channels | xiaohongshu | bilibili",
+      "structureTemplateIds": ["tpl-..."],
+      "title": "把零散笔记整理成可复用资料",
+      "status": "draft | reviewed | exported",
+      "durationSec": 45,
+      "script": {
+        "version": 1,
+        "sourceTitle": "...",
+        "titleCandidates": ["...", "...", "..."],
+        "hook3s": "...",
+        "segments": [
+          { "index": 1, "section": "钩子", "line": "...", "startSec": 0, "endSec": 4, "start": "00:00", "end": "00:04" }
+        ],
+        "subtitles": [
+          { "index": 1, "text": "...", "startSec": 0, "endSec": 2, "start": "00:00", "end": "00:02" }
+        ],
+        "coverText": "...",
+        "hashtags": ["..."],
+        "estimatedDurationSec": 45,
+        "structureTemplateIds": ["tpl-..."],
+        "model": "...",
+        "generatedAt": "2026-12-08T00:00:00.000Z"
+      },
+      "storyboard": {
+        "version": 1,
+        "shots": [
+          { "shot": 1, "durationSec": 4, "visual": "...", "material": "..." }
+        ],
+        "materials": [
+          { "id": "m01", "kind": "image | video | tts | bgm | other", "label": "...", "path": "materials/01-video.mp4", "placeholder": true, "note": "..." }
+        ]
+      },
+      "qa": {
+        "version": 1,
+        "status": "ok | failed | pending",
+        "reason": null,
+        "model": "...",
+        "checks": ["..."],
+        "warnings": ["..."],
+        "structureTemplateIds": ["tpl-..."],
+        "generatedAt": "2026-12-08T00:00:00.000Z"
+      },
+      "exportPath": "data/exports/video-01J...",
+      "createdAt": "...",
+      "updatedAt": "..."
+    }
+  ],
+  "sources": {
+    "packs": [{ "id": "01J...", "label": "...", "detail": "..." }],
+    "demands": [{ "id": "01J...", "label": "...", "detail": "已通过 · ..." }]
+  }
+}
+```
+
+`script` / `storyboard` 在生成失败时为 `null`；`qa.status=failed` 且 `qa.reason` 写明原因。
+
+### 17.2 `POST /api/admin/media/video-jobs`
+
+**请求体**：
+
+```json
+{
+  "sourceKind": "pack | demand",
+  "sourceId": "01J...",
+  "platform": "douyin | wechat_channels | xiaohongshu | bilibili",
+  "title": "可选；空时用来源标题"
+}
+```
+
+**成功**：`201`，返回新建的 `VideoJobView`。生成同步执行；模型不可用或缺关键字段时仍返回这一行，`qa.status=failed`。
+
+**失败**：来源不存在 / 需求未审核通过 / 平台或来源类型不合法 → `400`；没有 `settings:write` → `403`。
+
+### 17.3 `PATCH /api/admin/media/video-jobs/{id}`
+
+**请求体**：`{ "status": "reviewed" }`，只接受这一个值。
+
+**成功**：`200`，返回更新后的 `VideoJobView`。没有可用脚本、已导出或状态不允许时 → `409 INVALID_TRANSITION`。
+
+### 17.4 `POST /api/admin/media/video-jobs/{id}/regenerate`
+
+**请求体**：无。
+
+**成功**：`200`，返回更新后的 `VideoJobView`。`draft` / `reviewed` 可重生成；`reviewed` 会退回 `draft`；失败时保留上一版脚本，只把 `qa` 写成 `failed` 并留原因。`exported` → `409`。
+
+### 17.5 `POST /api/admin/media/video-jobs/{id}/export`
+
+**请求体**：无。
+
+**成功**：`200`：
+
+```json
+{
+  "id": "01J...",
+  "exportPath": "data/exports/video-01J...",
+  "files": ["script.md", "subtitles.srt", "storyboard.md", "materials.json"],
+  "status": "exported",
+  "reexported": false
+}
+```
+
+只接受 `reviewed` / `exported`；重复导出只覆盖四个同名文件。`draft` → `409`。`materials.json` 里的 `path` 是素材包内相对占位，当前没有实际素材文件。
+
+**失败**：未登录 `401`；没有 `system:read` / `settings:write` `403`；其余错误沿用第 1.4 节信封。

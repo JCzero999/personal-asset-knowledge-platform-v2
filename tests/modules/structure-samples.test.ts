@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import {
   analyzeStructure,
   buildStructurePromptSection,
+  createVideoStructureSample,
   generateStructureTemplates,
   getStructurePromptContext,
   insertStructureSamples,
@@ -242,5 +243,32 @@ describe("结构样本", () => {
   it("prompt 只取 active，最多 3 条", () => {
     const section = buildStructurePromptSection([]);
     expect(section).toBe("");
+  });
+
+  it("手工视频样本可无链接，按 kind=video 落库并可筛选", () => {
+    const created = createVideoStructureSample(
+      handle.db,
+      actor,
+      {
+        platform: "douyin",
+        title: "三步把旧笔记整理成目录",
+        video: {
+          durationSec: 45,
+          hookType: "问题开场",
+          shotCount: 8,
+          subtitleStyle: "逐行大字",
+          cta: "评论区说说你的做法",
+        },
+        breakdown: { hook: "先给结果", body: ["步骤一", "步骤二"] },
+      },
+      new Date("2026-12-09T00:00:00.000Z"),
+    );
+
+    expect(created.kind).toBe("video");
+    expect(created.url).toBeNull();
+    expect(created.video?.shotCount).toBe(8);
+    expect(created.breakdown).toMatchObject({ hook: "先给结果" });
+    expect(listStructureSamples(handle.db, actor.sub, "all", { kind: "video" })).toHaveLength(1);
+    expect(listStructureSamples(handle.db, actor.sub, "all", { kind: "article" })).toHaveLength(0);
   });
 });

@@ -5,14 +5,21 @@ import { useRouter } from "next/navigation";
 
 import { callJson } from "@/lib/api-fetch";
 import {
+  STRUCTURE_KIND_LABEL,
   STRUCTURE_PLATFORM_LABEL,
   STRUCTURE_SAMPLE_STATUS_LABEL,
   STRUCTURE_SECTION_ROLE_LABEL,
   STRUCTURE_TEMPLATE_ORIGIN_LABEL,
   STRUCTURE_TEMPLATE_STATUS_LABEL,
   STRUCTURE_TEXT_TYPE_LABEL,
+  type StructureKind,
   type StructurePlatformId,
 } from "@/lib/structures";
+import {
+  VIDEO_PLATFORM_IDS,
+  VIDEO_PLATFORM_LABEL,
+  type VideoPlatformId,
+} from "@/lib/video";
 import type {
   StructureCollectReport,
   StructureRunPlatformResult,
@@ -35,13 +42,27 @@ function formatTime(iso: string): string {
 }
 
 function featureSummary(sample: StructureSampleView): string {
+  if (sample.kind === "video") {
+    if (!sample.video) return "视频字段不完整";
+    return `${sample.video.durationSec} 秒 · 钩子 ${sample.video.hookType} · ${sample.video.shotCount} 个分镜 · ${sample.video.subtitleStyle} · CTA ${sample.video.cta}`;
+  }
   const features = sample.structure;
   if (!features) return "结构统计不可用";
   const path = `${STRUCTURE_TEXT_TYPE_LABEL[features.openingType]} → ${STRUCTURE_TEXT_TYPE_LABEL[features.endingType]}`;
   return `${path} · ${features.paragraphCount} 段 / 均 ${features.avgParagraphChars} 字 · ${features.imageCount} 图 · ${features.listItemCount} 个清单项`;
 }
 
+function kindSummary(sample: StructureSampleView): string {
+  if (sample.kind === "video" && sample.video) {
+    return `视频 · ${sample.video.shotCount} 镜`;
+  }
+  return STRUCTURE_KIND_LABEL[sample.kind];
+}
+
 function skeletonSummary(template: StructureTemplateView): string {
+  if (template.kind === "video" && template.video) {
+    return `${template.video.durationSec} 秒 · 钩子 ${template.video.hookType} · ${template.video.shotCount} 镜 · ${template.video.subtitleStyle} · CTA ${template.video.cta}`;
+  }
   const skeleton = template.skeleton;
   if (!skeleton) return "骨架不可用";
   const roles = skeleton.sections
@@ -85,15 +106,32 @@ export function StructureTemplatePanel({
   const [minLikes, setMinLikes] = useState(String(settings.minLikes));
   const [minPlays, setMinPlays] = useState(String(settings.minPlays));
   const [articleUrl, setArticleUrl] = useState("");
+  const [kindFilter, setKindFilter] = useState<"all" | StructureKind>("all");
+  const [videoTitle, setVideoTitle] = useState("");
+  const [videoUrl, setVideoUrl] = useState("");
+  const [videoPlatform, setVideoPlatform] = useState<VideoPlatformId>("douyin");
+  const [videoDuration, setVideoDuration] = useState("45");
+  const [videoHookType, setVideoHookType] = useState("问题开场");
+  const [videoShotCount, setVideoShotCount] = useState("8");
+  const [videoSubtitleStyle, setVideoSubtitleStyle] = useState("逐行大字");
+  const [videoCta, setVideoCta] = useState("评论区说说你的做法");
+  const [videoBreakdown, setVideoBreakdown] = useState(
+    '{\n  "hook": "先给结果",\n  "body": ["步骤一", "步骤二"],\n  "cta": "评论区说说你的做法"\n}',
+  );
   const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const pendingByPlatform = samples.reduce<Record<string, number>>((acc, sample) => {
-    if (sample.status === "pending") acc[sample.platform] = (acc[sample.platform] ?? 0) + 1;
+    if (sample.status === "pending") {
+      const key = `${sample.kind}:${sample.platform}`;
+      acc[key] = (acc[key] ?? 0) + 1;
+    }
     return acc;
   }, {});
+  const visibleSamples =
+    kindFilter === "all" ? samples : samples.filter((sample) => sample.kind === kindFilter);
 
   async function saveSettings() {
     if (!canWrite || busy) return;
@@ -177,9 +215,9 @@ export function StructureTemplatePanel({
     router.refresh();
   }
 
-  async function generate(platform: StructurePlatformId) {
+  async function generate(platform: StructurePlatformId, kind: StructureKind) {
     if (!canWrite || busy) return;
-    setBusy(`generate:${platform}`);
+    setBusy(`generate:${kind}:${platform}`);
     setError(null);
     setMessage(null);
     const call = await callJson<{
@@ -190,7 +228,7 @@ export function StructureTemplatePanel({
     }>("/api/admin/structures/generate", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ platform }),
+      body: JSON.stringify({ platform, kind }),
     });
     setBusy(null);
     if (!call.ok) {
@@ -202,8 +240,48 @@ export function StructureTemplatePanel({
       return;
     }
     setMessage(
-      `已生成 ${call.data.templates.length} 条草稿，使用 ${call.data.usedSamples} 条样本。启用后才会注入文案生成。`,
+      `已生成 ${call.data.templates.length} 条${STRUCTURE_KIND_LABEL[kind]}草稿，使用 ${call.data.usedSamples} 条样本。启用后才会注入生成。`,
     );
+    router.refresh();
+  }
+
+  async function createVideoSample() {
+    if (!canWrite || busy) return;
+    let breakdown: unknown;
+    try {
+      breakdown = JSON.parse(videoBreakdown) as unknown;
+    } catch {
+      setError("结构拆解不是合法 JSON");
+      return;
+    }
+    setBusy("sample:video");
+    setError(null);
+    setMessage(null);
+    const call = await callJson<StructureSampleView>("/api/admin/structures/samples", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        platform: videoPlatform,
+        title: videoTitle,
+        url: videoUrl.trim() || undefined,
+        video: {
+          durationSec: Number(videoDuration),
+          hookType: videoHookType,
+          shotCount: Number(videoShotCount),
+          subtitleStyle: videoSubtitleStyle,
+          cta: videoCta,
+        },
+        breakdown,
+      }),
+    });
+    setBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      return;
+    }
+    setMessage("视频样本已记录，等待归纳。");
+    setVideoTitle("");
+    setVideoUrl("");
     router.refresh();
   }
 
@@ -384,6 +462,130 @@ export function StructureTemplatePanel({
         {message ? <p className="form-hint">{message}</p> : null}
       </section>
 
+      <section className="panel" aria-label="手工记录视频结构样本">
+        <div className="panel-heading">
+          <div>
+            <h2>手工记录视频样本</h2>
+            <p>
+              视频样本只记标题、可选公开链接、时长、钩子类型、分镜数、字幕风格、CTA
+              与结构拆解；不下载视频、不存作者。与图文样本共用审核区，可按类型筛选。
+            </p>
+          </div>
+        </div>
+        <div className="llm-fields">
+          <label className="field">
+            <span className="field-label">平台</span>
+            <select
+              className="text-input"
+              value={videoPlatform}
+              disabled={!canWrite}
+              onChange={(event) => setVideoPlatform(event.target.value as VideoPlatformId)}
+            >
+              {VIDEO_PLATFORM_IDS.map((platform) => (
+                <option key={platform} value={platform}>
+                  {VIDEO_PLATFORM_LABEL[platform]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">样本标题</span>
+            <input
+              className="text-input"
+              maxLength={120}
+              placeholder="这条视频讲什么"
+              value={videoTitle}
+              disabled={!canWrite}
+              onChange={(event) => setVideoTitle(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">公开链接（可空）</span>
+            <input
+              className="text-input"
+              placeholder="https://..."
+              value={videoUrl}
+              disabled={!canWrite}
+              onChange={(event) => setVideoUrl(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">时长（秒）</span>
+            <input
+              className="text-input"
+              type="number"
+              min={1}
+              max={3600}
+              value={videoDuration}
+              disabled={!canWrite}
+              onChange={(event) => setVideoDuration(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">钩子类型</span>
+            <input
+              className="text-input"
+              maxLength={20}
+              value={videoHookType}
+              disabled={!canWrite}
+              onChange={(event) => setVideoHookType(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">分镜数</span>
+            <input
+              className="text-input"
+              type="number"
+              min={1}
+              max={200}
+              value={videoShotCount}
+              disabled={!canWrite}
+              onChange={(event) => setVideoShotCount(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">字幕风格</span>
+            <input
+              className="text-input"
+              maxLength={40}
+              value={videoSubtitleStyle}
+              disabled={!canWrite}
+              onChange={(event) => setVideoSubtitleStyle(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">结尾 CTA</span>
+            <input
+              className="text-input"
+              maxLength={80}
+              value={videoCta}
+              disabled={!canWrite}
+              onChange={(event) => setVideoCta(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">结构拆解（JSON 对象）</span>
+            <textarea
+              className="text-input"
+              rows={5}
+              value={videoBreakdown}
+              disabled={!canWrite}
+              onChange={(event) => setVideoBreakdown(event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="llm-actions">
+          <button
+            className="primary-button"
+            type="button"
+            disabled={!canWrite || busy !== null}
+            onClick={() => void createVideoSample()}
+          >
+            {busy === "sample:video" ? "记录中…" : "记录这条视频样本"}
+          </button>
+        </div>
+      </section>
+
       <section className="panel admin-table-panel" aria-label="最近采集记录">
         <div className="panel-heading">
           <div>
@@ -436,11 +638,28 @@ export function StructureTemplatePanel({
             </p>
           </div>
         </div>
-        {samples.length === 0 ? (
+        <div className="llm-actions structure-kind-filter" aria-label="样本类型筛选">
+          {(["all", "article", "video"] as const).map((kind) => (
+            <button
+              className={kindFilter === kind ? "primary-button" : "text-button"}
+              key={kind}
+              type="button"
+              onClick={() => setKindFilter(kind)}
+            >
+              {kind === "all" ? "全部" : STRUCTURE_KIND_LABEL[kind]}
+              （
+              {kind === "all"
+                ? samples.length
+                : samples.filter((sample) => sample.kind === kind).length}
+              ）
+            </button>
+          ))}
+        </div>
+        {visibleSamples.length === 0 ? (
           <div className="empty-state">
             <div className="empty-copy">
               <strong>还没有样本</strong>
-              <p>先采一轮，或粘贴一篇公开公众号文章。</p>
+              <p>先采一轮，粘贴一篇公开公众号文章，或手工记一条视频样本。</p>
             </div>
           </div>
         ) : (
@@ -448,6 +667,7 @@ export function StructureTemplatePanel({
             <table className="admin-table">
               <thead>
                 <tr>
+                  <th scope="col">类型</th>
                   <th scope="col">平台</th>
                   <th scope="col">标题</th>
                   <th scope="col">结构</th>
@@ -458,13 +678,18 @@ export function StructureTemplatePanel({
                 </tr>
               </thead>
               <tbody>
-                {samples.map((sample) => (
+                {visibleSamples.map((sample) => (
                   <tr key={sample.id}>
+                    <td>{kindSummary(sample)}</td>
                     <td>{STRUCTURE_PLATFORM_LABEL[sample.platform]}</td>
                     <td>
-                      <a href={sample.url} target="_blank" rel="noreferrer">
-                        {sample.title}
-                      </a>
+                      {sample.url ? (
+                        <a href={sample.url} target="_blank" rel="noreferrer">
+                          {sample.title}
+                        </a>
+                      ) : (
+                        sample.title
+                      )}
                     </td>
                     <td>{featureSummary(sample)}</td>
                     <td>
@@ -509,16 +734,36 @@ export function StructureTemplatePanel({
           </div>
         </div>
         <div className="llm-actions structure-generate-row">
-          {(Object.keys(STRUCTURE_PLATFORM_LABEL) as StructurePlatformId[]).map((platform) => (
+          {(["xiaohongshu", "douyin", "wechat_mp", "bilibili"] as const).map((platform) => (
             <button
               className="text-button"
-              key={platform}
+              key={`article:${platform}`}
               type="button"
-              disabled={!canWrite || busy !== null || (pendingByPlatform[platform] ?? 0) === 0}
-              onClick={() => void generate(platform)}
+              disabled={
+                !canWrite || busy !== null || (pendingByPlatform[`article:${platform}`] ?? 0) === 0
+              }
+              onClick={() => void generate(platform, "article")}
             >
-              {busy === `generate:${platform}` ? "归纳中…" : `用待归纳样本生成${STRUCTURE_PLATFORM_LABEL[platform]}模板`}
-              （{pendingByPlatform[platform] ?? 0}）
+              {busy === `generate:article:${platform}`
+                ? "归纳中…"
+                : `用待归纳样本生成${STRUCTURE_PLATFORM_LABEL[platform]}图文模板`}
+              （{pendingByPlatform[`article:${platform}`] ?? 0}）
+            </button>
+          ))}
+          {VIDEO_PLATFORM_IDS.map((platform) => (
+            <button
+              className="text-button"
+              key={`video:${platform}`}
+              type="button"
+              disabled={
+                !canWrite || busy !== null || (pendingByPlatform[`video:${platform}`] ?? 0) === 0
+              }
+              onClick={() => void generate(platform, "video")}
+            >
+              {busy === `generate:video:${platform}`
+                ? "归纳中…"
+                : `用待归纳样本生成${VIDEO_PLATFORM_LABEL[platform]}视频模板`}
+              （{pendingByPlatform[`video:${platform}`] ?? 0}）
             </button>
           ))}
         </div>
@@ -534,6 +779,7 @@ export function StructureTemplatePanel({
             <table className="admin-table">
               <thead>
                 <tr>
+                  <th scope="col">类型</th>
                   <th scope="col">平台</th>
                   <th scope="col">名称</th>
                   <th scope="col">骨架</th>
@@ -546,6 +792,7 @@ export function StructureTemplatePanel({
               <tbody>
                 {templates.map((template) => (
                   <tr key={template.id}>
+                    <td>{STRUCTURE_KIND_LABEL[template.kind]}</td>
                     <td>{STRUCTURE_PLATFORM_LABEL[template.platform]}</td>
                     <td>
                       {canWrite ? (
@@ -568,13 +815,17 @@ export function StructureTemplatePanel({
                     <td>{template.tricks.join("、") || "—"}</td>
                     <td>
                       {template.sourceSummary ? (
-                        <a
-                          href={template.sourceSummary.url}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {template.sourceSummary.sampleTitle || "示例"}
-                        </a>
+                        template.sourceSummary.url ? (
+                          <a
+                            href={template.sourceSummary.url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {template.sourceSummary.sampleTitle || "示例"}
+                          </a>
+                        ) : (
+                          template.sourceSummary.sampleTitle || "示例"
+                        )
                       ) : (
                         STRUCTURE_TEMPLATE_ORIGIN_LABEL[template.origin]
                       )}

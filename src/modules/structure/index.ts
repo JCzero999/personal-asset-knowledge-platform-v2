@@ -1,12 +1,15 @@
 /** 内容结构模板库公开入口。其它模块不引用这里的内部文件。 */
 export {
   buildStructurePromptSection,
+  buildVideoStructurePromptSection,
   DEFAULT_STRUCTURE_SKELETON,
   generateStructureTemplates,
   getStructurePromptContext,
+  getVideoStructurePromptContext,
   listActiveTemplatesForPlatform,
   listStructureTemplates,
   normalizeSkeleton,
+  sampleHasStructure,
   toTemplateView,
   updateStructureTemplate,
   type GenerateTemplatesDeps,
@@ -17,6 +20,7 @@ export {
   type StructureSkeletonSection,
   type StructureTemplateSourceSummary,
   type StructureTemplateView,
+  type VideoStructurePromptContext,
 } from "./logic/templates";
 export {
   analyzeStructure,
@@ -41,6 +45,7 @@ export {
   parseWechatArticleUrl,
 } from "./logic/url-policy";
 export {
+  createVideoStructureSample,
   dismissStructureSample,
   insertStructureSamples,
   listPendingSamplesForPlatform,
@@ -52,6 +57,14 @@ export {
   type StructureBridgeSample,
   type StructureSampleView,
 } from "./logic/samples";
+export {
+  normalizeVideoFields,
+  readVideoBreakdown,
+  readVideoFieldsFromRow,
+  requireVideoBreakdown,
+  requireVideoFields,
+  type StructureVideoFields,
+} from "./logic/video-fields";
 export {
   advanceStructureKeywordIndex,
   pickStructureKeyword,

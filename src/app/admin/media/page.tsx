@@ -15,6 +15,7 @@ import {
 } from "@/components/media-controls";
 import { MediaAssetPublishForm } from "@/components/media-asset-publish-form";
 import { StructureTemplatePanel } from "@/components/structure-controls";
+import { VideoWorkstation } from "@/components/video-workstation";
 import { Icon } from "@/components/icon";
 import {
   MEDIA_CONTENT_KIND_LABEL,
@@ -53,6 +54,7 @@ import {
   listStructureTemplates,
   readStructureSettings,
 } from "@/modules/structure";
+import { listVideoJobs, listVideoSources } from "@/modules/video";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
 import { requireSession } from "@/server/session";
@@ -75,6 +77,7 @@ const TOC: readonly AdminTocItem[] = [
   { id: "media-asset-publish", label: "选资产发布" },
   { id: "media-health", label: "运行状态" },
   { id: "media-episodes", label: "内容与发布" },
+  { id: "media-video", label: "视频工位" },
   { id: "media-structures", label: "结构模板" },
   { id: "media-data", label: "作品数据" },
   { id: "media-feedback", label: "数据反馈" },
@@ -141,6 +144,8 @@ export default async function MediaPage() {
   const structureSamples = listStructureSamples(db, session.sub, "all", { limit: 50 });
   const structureTemplates = listStructureTemplates(db, session.sub);
   const structureRuns = listStructureRuns(db, session.sub, 12);
+  const videoJobs = listVideoJobs(db, session.sub, 50);
+  const videoSources = listVideoSources(db, session.sub);
 
   const stats = [
     {
@@ -546,6 +551,25 @@ export default async function MediaPage() {
             </div>
           )}
         </section>
+      </section>
+
+      <section
+        className="admin-zone admin-anchor"
+        id="media-video"
+        aria-label="视频工位"
+      >
+        <div className="admin-zone-head">
+          <h2>视频工位</h2>
+          <p>
+            从生成知识包或已通过需求出短视频脚本、逐行字幕与分镜，人工审后导出素材包。
+            第一期只到导出，不上传草稿箱、不生成剪映工程、不推送平台。
+          </p>
+        </div>
+        <VideoWorkstation
+          jobs={videoJobs}
+          sources={videoSources}
+          canWrite={canWrite}
+        />
       </section>
 
       <section

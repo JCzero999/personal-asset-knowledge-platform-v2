@@ -7,6 +7,7 @@ import {
   STRUCTURE_SECTION_ROLES,
   STRUCTURE_TEXT_TYPE_LABEL,
   STRUCTURE_TEXT_TYPES,
+  type StructureKind,
   type StructurePlatformId,
   type StructureSectionRole,
   type StructureTemplateStatus,
@@ -28,6 +29,11 @@ import {
   type StructureSampleView,
 } from "./samples";
 import { readStructureSettings } from "./settings";
+import {
+  normalizeVideoFields,
+  readVideoFieldsFromRow,
+  type StructureVideoFields,
+} from "./video-fields";
 
 /**
  * 平台结构模板（ADR-091）。
@@ -71,8 +77,10 @@ export interface StructureTemplateSourceSummary {
 export interface StructureTemplateView {
   id: string;
   platform: StructurePlatformId;
+  kind: StructureKind;
   name: string;
   skeleton: StructureSkeleton | null;
+  video: StructureVideoFields | null;
   tricks: string[];
   sourceSummary: StructureTemplateSourceSummary | null;
   status: StructureTemplateStatus;
@@ -221,8 +229,10 @@ export function toTemplateView(
   return {
     id: row.id,
     platform: row.platform as StructurePlatformId,
+    kind: row.kind as StructureKind,
     name: row.name,
     skeleton,
+    video: readVideoFieldsFromRow(row),
     tricks: parseJson<string[]>(row.tricks, []).filter((item) => typeof item === "string"),
     sourceSummary,
     status: row.status as StructureTemplateStatus,
@@ -236,10 +246,15 @@ export function toTemplateView(
 export function listStructureTemplates(
   db: AppDatabase,
   ownerSub: string,
-  options: { platform?: StructurePlatformId; status?: StructureTemplateStatus | "all" } = {},
+  options: {
+    platform?: StructurePlatformId;
+    status?: StructureTemplateStatus | "all";
+    kind?: StructureKind;
+  } = {},
 ): StructureTemplateView[] {
   const conditions = [eq(structureTemplates.ownerSub, ownerSub)];
   if (options.platform) conditions.push(eq(structureTemplates.platform, options.platform));
+  if (options.kind) conditions.push(eq(structureTemplates.kind, options.kind));
   if (options.status && options.status !== "all") {
     conditions.push(eq(structureTemplates.status, options.status));
   }
@@ -279,10 +294,13 @@ export function listActiveTemplatesForPlatform(
   db: AppDatabase,
   ownerSub: string,
   platform: StructurePlatformId,
+  kind: StructureKind = "article",
 ): StructureTemplateView[] {
   if (!readStructureSettings(db).enabled) return [];
-  return listStructureTemplates(db, ownerSub, { platform, status: "active" })
-    .filter((item) => item.skeleton !== null)
+  return listStructureTemplates(db, ownerSub, { platform, status: "active", kind })
+    .filter((item) =>
+      kind === "video" ? item.video !== null : item.skeleton !== null,
+    )
     .slice(0, MAX_ACTIVE_IN_PROMPT);
 }
 
@@ -340,6 +358,72 @@ export function getStructurePromptContext(
     enabled: enabled && templates.length > 0,
     templates,
     prompt: buildStructurePromptSection(templates),
+  };
+}
+
+/**
+ * 把视频模板转成给模型的「分镜与节奏要求」（ADR-099）。
+ * 只描述结构，不含示例标题或正文；没有视频字段的模板会被跳过。
+ */
+export function buildVideoStructurePromptSection(
+  templates: StructureTemplateView[],
+): string {
+  const usable = templates
+    .filter((item) => item.video !== null)
+    .slice(0, MAX_ACTIVE_IN_PROMPT);
+  if (usable.length === 0) return "";
+
+  const blocks = usable.map((template, index) => {
+    const video = template.video!;
+    const sections = template.skeleton
+      ? template.skeleton.sections
+          .map((section) => {
+            const label = STRUCTURE_SECTION_ROLE_LABEL[section.role];
+            const share = Math.round(section.share * 100);
+            return `${label}${share > 0 ? `（${share}%）` : ""}`;
+          })
+          .join(" → ")
+      : "";
+    const lines = [
+      `视频模板 ${index + 1}「${template.name}」：`,
+      `- 目标时长：约 ${video.durationSec} 秒`,
+      `- 钩子类型：${video.hookType}`,
+      `- 分镜数：约 ${video.shotCount} 个镜头`,
+      `- 字幕风格：${video.subtitleStyle}`,
+      `- 结尾 CTA：${video.cta}`,
+      sections ? `- 段落顺序：${sections}` : "",
+      template.tricks.length > 0 ? `- 技巧：${template.tricks.join("、")}` : "",
+    ].filter(Boolean);
+    return lines.join("\n");
+  });
+
+  return [
+    "视频结构要求（来自同平台公开样本的视频结构，只学组织方式，不照抄示例内容）：",
+    ...blocks,
+    "请按上面的时长、钩子类型、分镜数与段落顺序安排脚本；事实、步骤与数字只来自给定素材。",
+  ]
+    .join("\n\n")
+    .slice(0, 1600);
+}
+
+export interface VideoStructurePromptContext {
+  enabled: boolean;
+  templates: StructureTemplateView[];
+  prompt: string;
+}
+
+export function getVideoStructurePromptContext(
+  db: AppDatabase,
+  ownerSub: string,
+  platform: StructurePlatformId,
+): VideoStructurePromptContext {
+  const enabled = readStructureSettings(db).enabled;
+  if (!enabled) return { enabled: false, templates: [], prompt: "" };
+  const templates = listActiveTemplatesForPlatform(db, ownerSub, platform, "video");
+  return {
+    enabled: enabled && templates.length > 0,
+    templates,
+    prompt: buildVideoStructurePromptSection(templates),
   };
 }
 
@@ -424,6 +508,7 @@ export interface GenerateTemplatesResult {
   status: "ok" | "skipped" | "failed";
   reason: string | null;
   platform: StructurePlatformId;
+  kind: StructureKind;
   templates: StructureTemplateView[];
   usedSamples: number;
 }
@@ -431,12 +516,30 @@ export interface GenerateTemplatesResult {
 export interface GenerateTemplatesDeps {
   fetchImpl?: typeof fetch;
   config?: LlmConfig;
+  /** 默认 article；视频模板只从 kind=video 的样本归纳（ADR-099）。 */
+  kind?: StructureKind;
 }
 
 const GENERATION_TIMEOUT_MS = 120_000;
 const MAX_OUTPUT_TOKENS = 2200;
 
-function generationSystemPrompt(): string {
+function generationSystemPrompt(kind: StructureKind): string {
+  if (kind === "video") {
+    return [
+      "你是中文短视频编导，负责从公开视频样本的结构统计里归纳「怎么拍」的模板。",
+      "你只看到结构统计（时长、钩子类型、分镜数、字幕风格、CTA、段落顺序等），看不到成片内容，也不要去猜具体内容。",
+      "每条模板只描述：目标时长、开头钩子类型、分段角色与顺序、分镜数量、字幕风格、结尾 CTA、标题风格和技巧标签。",
+      "时长与分镜数要落在样本的范围内；技巧标签要具体、可执行，不要写「吸引人」「有价值」这类空话。",
+      "",
+      `可选的开头 / 结尾类型：${STRUCTURE_TEXT_TYPES.join(" / ")}。`,
+      `可选的分段角色：${STRUCTURE_SECTION_ROLES.join(" / ")}。`,
+      "",
+      "只输出一个 JSON 数组，不要代码块，不要解释。数组里 1 到 3 条，每条：",
+      '{"name":"模板名（2-20 字）","skeleton":{"version":1,"hook":{"type":"question","note":"一句话"},"sections":[{"role":"hook","share":0.2,"note":"一句话"}],"pacing":{"paragraphs":8,"avgParagraphChars":80,"shortSentenceRatio":0.3},"ending":{"type":"call","note":"一句话"},"imageRhythm":{"count":2,"positions":["top","middle"]},"titleStyle":"数字 + 结果"},"video":{"durationSec":45,"hookType":"question","shotCount":8,"subtitleStyle":"短句一行","cta":"收藏后照着做"},"tricks":["技巧 1","技巧 2"]}',
+      "sections 至少 1 个、最多 8 个；share 是 0-1 的小数；tricks 1-8 个；video 五个字段都要有。",
+    ].join("\n");
+  }
+
   return [
     "你是中文内容编辑，负责从公开样本的结构统计里归纳「怎么写」的模板。",
     "你只看到结构统计（标题层级、段落数、图片数、开头 / 结尾类型等），看不到正文，也不要去猜具体内容。",
@@ -455,18 +558,24 @@ function generationSystemPrompt(): string {
 function generationUserMessage(
   platform: StructurePlatformId,
   samples: StructureSampleView[],
+  kind: StructureKind,
 ): string {
   const payload = samples.map((sample) => ({
     title: sample.title,
     structure: sample.structure,
+    video: sample.video,
+    breakdown: sample.breakdown,
     signals: sample.signals,
   }));
   return [
     `平台：${platformLabel(platform)}`,
+    `类型：${kind === "video" ? "视频" : "图文"}`,
     `样本数：${samples.length}`,
     "样本结构统计（JSON）：",
     JSON.stringify(payload),
-    "请归纳这个平台的写法模板，最多 3 条。",
+    kind === "video"
+      ? "请归纳这个平台的视频写法模板，最多 3 条，每条都要有 video 字段。"
+      : "请归纳这个平台的写法模板，最多 3 条。",
   ].join("\n");
 }
 
@@ -476,6 +585,7 @@ function platformLabel(platform: StructurePlatformId): string {
     douyin: "抖音",
     wechat_mp: "公众号",
     bilibili: "B站",
+    wechat_channels: "视频号",
   };
   return labels[platform];
 }
@@ -494,6 +604,7 @@ async function callModel(
   config: LlmConfig,
   platform: StructurePlatformId,
   samples: StructureSampleView[],
+  kind: StructureKind,
   fetchImpl: typeof fetch,
 ): Promise<string> {
   const url = `${testBaseUrl(config.provider, config.baseUrl)}/chat/completions`;
@@ -506,8 +617,8 @@ async function callModel(
     body: JSON.stringify({
       model: config.model,
       messages: [
-        { role: "system", content: generationSystemPrompt() },
-        { role: "user", content: generationUserMessage(platform, samples) },
+        { role: "system", content: generationSystemPrompt(kind) },
+        { role: "user", content: generationUserMessage(platform, samples, kind) },
       ],
       temperature: 0.4,
       max_tokens: MAX_OUTPUT_TOKENS,
@@ -539,12 +650,17 @@ export async function generateStructureTemplates(
   deps: GenerateTemplatesDeps = {},
   now: Date = new Date(),
 ): Promise<GenerateTemplatesResult> {
-  const samples = listPendingSamplesForPlatform(db, actor.sub, platform, 10);
+  const kind = deps.kind ?? "article";
+  const samples = listPendingSamplesForPlatform(db, actor.sub, platform, 10, kind);
   if (samples.length === 0) {
     return {
       status: "skipped",
-      reason: "这个平台还没有待归纳的样本，先采集一轮",
+      reason:
+        kind === "video"
+          ? "这个平台还没有待归纳的视频样本，先补一条视频样本"
+          : "这个平台还没有待归纳的样本，先采集一轮",
       platform,
+      kind,
       templates: [],
       usedSamples: 0,
     };
@@ -559,6 +675,7 @@ export async function generateStructureTemplates(
           status: "skipped",
           reason: "还没有配置可用的模型，先到系统设置里配一个",
           platform,
+          kind,
           templates: [],
           usedSamples: 0,
         };
@@ -569,6 +686,7 @@ export async function generateStructureTemplates(
         status: "skipped",
         reason: "读取模型配置失败，稍后再试",
         platform,
+        kind,
         templates: [],
         usedSamples: 0,
       };
@@ -577,13 +695,14 @@ export async function generateStructureTemplates(
 
   let parsed: unknown[];
   try {
-    const raw = await callModel(config, platform, samples, deps.fetchImpl ?? fetch);
+    const raw = await callModel(config, platform, samples, kind, deps.fetchImpl ?? fetch);
     parsed = parseTemplateArray(raw);
   } catch (error) {
     return {
       status: "failed",
       reason: error instanceof Error ? error.message : "模型归纳失败",
       platform,
+      kind,
       templates: [],
       usedSamples: 0,
     };
@@ -604,6 +723,8 @@ export async function generateStructureTemplates(
     } catch {
       continue;
     }
+    const video = kind === "video" ? normalizeVideoFields(entry.video) : null;
+    if (kind === "video" && !video) continue;
     const tricks = Array.isArray(entry.tricks)
       ? entry.tricks
           .filter((item): item is string => typeof item === "string")
@@ -618,6 +739,7 @@ export async function generateStructureTemplates(
       id: ulid(),
       ownerSub: actor.sub,
       platform,
+      kind,
       name,
       skeleton: JSON.stringify(skeleton),
       tricks: JSON.stringify(tricks),
@@ -626,6 +748,11 @@ export async function generateStructureTemplates(
         sampleTitle: samples[0]?.title ?? "",
         url: samples[0]?.url ?? "",
       }),
+      videoDurationSec: video?.durationSec ?? null,
+      videoHookType: video?.hookType ?? null,
+      videoShotCount: video?.shotCount ?? null,
+      videoSubtitleStyle: video?.subtitleStyle ?? null,
+      videoCta: video?.cta ?? null,
       status: "draft",
       origin: "ai_extracted",
       sampleBatchId: batchId,
@@ -637,8 +764,12 @@ export async function generateStructureTemplates(
   if (prepared.length === 0) {
     return {
       status: "failed",
-      reason: "模型输出没有可用的模板（名称、骨架或技巧不合格）",
+      reason:
+        kind === "video"
+          ? "模型输出没有可用的视频模板（名称、骨架、video 字段或技巧不合格）"
+          : "模型输出没有可用的模板（名称、骨架或技巧不合格）",
       platform,
+      kind,
       templates: [],
       usedSamples: 0,
     };
@@ -660,6 +791,7 @@ export async function generateStructureTemplates(
       targetId: batchId,
       detail: {
         platform,
+        kind,
         count: prepared.length,
         usedSamples: samples.length,
         names: prepared.map((row) => row.name),
@@ -672,14 +804,15 @@ export async function generateStructureTemplates(
     status: "ok",
     reason: null,
     platform,
-    templates: listStructureTemplates(db, actor.sub, { platform, status: "draft" })
+    kind,
+    templates: listStructureTemplates(db, actor.sub, { platform, status: "draft", kind })
       .filter((item) => item.sampleBatchId === batchId)
       .map((item) => item),
     usedSamples: samples.length,
   };
 }
 
-/** 页面用：确认样本视图里有结构统计。 */
+/** 页面用：确认样本视图里有可用的结构统计（视频样本看 video 字段）。 */
 export function sampleHasStructure(sample: StructureSampleView): boolean {
-  return sample.structure !== null;
+  return sample.kind === "video" ? sample.video !== null : sample.structure !== null;
 }

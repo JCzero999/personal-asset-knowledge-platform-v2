@@ -2,12 +2,12 @@
 
 从公开样本里拆出「组织方式」，由模型归纳成各平台模板；启用后的模板作为「组织要求」注入文案生成。只学结构，不搬正文、不下图、不存作者，也不读微信后台。见 ADR-091。
 
-平台各一套：`xiaohongshu` / `douyin` / `wechat_mp` / `bilibili`，公众号优先。
+平台各一套：图文 `xiaohongshu` / `douyin` / `wechat_mp` / `bilibili`，视频 `douyin` / `wechat_channels` / `xiaohongshu` / `bilibili`；公众号优先。见 ADR-099（视频 `kind` 与字段）。
 
 ## 入口
 
 - 页面：`/admin/media` 的「结构模板」区，锚点 `media-structures`，已进页内目录；不新增首页入口。
-- 接口：`GET/PATCH /api/admin/structures`、`POST /api/admin/structures/collect`、`POST /api/admin/structures/article`、`POST /api/admin/structures/generate`、`PATCH /api/admin/structures/templates/{id}`、`PATCH /api/admin/structures/samples/{id}`。
+- 接口：`GET/PATCH /api/admin/structures`、`POST /api/admin/structures/collect`、`POST /api/admin/structures/article`、`POST /api/admin/structures/generate`、`PATCH /api/admin/structures/templates/{id}`、`PATCH /api/admin/structures/samples/{id}`、`POST /api/admin/structures/samples`（手工视频样本）。
 - 模块：`src/modules/structure/`；跨模块只通过 `src/shared/contracts/structure-templates.ts` 取生成用 prompt 片段。
 - 桥接：`POST /structures/collect`、`POST /structures/article`（本机 9400，Bearer token）。
 
@@ -15,8 +15,8 @@
 
 | 表 | 内容 |
 |----|------|
-| `structure_templates` | 平台、名称、`skeleton`（JSON：开头 / 分段角色与占比 / 节奏 / 结尾 / 图片节奏 / 标题风格）、`tricks`（JSON 字符串数组）、`source_summary`（平台 + 示例标题 + 公开 URL）、`status`（`draft / active / archived`）、`origin`（`ai_extracted / manual`）、`sample_batch_id` |
-| `structure_samples` | 平台、标题、公开链接、`structure`（JSON 统计）、`signals`（JSON）、`fingerprint`、`source`（`search / paste / manual`）、`batch_id`、`status`（`pending / used / dismissed`）、`collected_at` |
+| `structure_templates` | 平台、`kind`（`article / video`）、名称、`skeleton`（JSON：开头 / 分段角色与占比 / 节奏 / 结尾 / 图片节奏 / 标题风格）、视频字段（时长 / 钩子类型 / 分镜数 / 字幕风格 / CTA）、`tricks`（JSON 字符串数组）、`source_summary`（平台 + 示例标题 + 公开 URL）、`status`（`draft / active / archived`）、`origin`（`ai_extracted / manual`）、`sample_batch_id` |
+| `structure_samples` | 平台、`kind`（`article / video`）、标题、公开链接（视频样本可空）、`structure`（JSON 统计；视频为结构拆解）、视频字段、`signals`（JSON）、`fingerprint`、`source`（`search / paste / manual`）、`batch_id`、`status`（`pending / used / dismissed`）、`collected_at` |
 | `structure_runs` | 每轮采集：状态 `ok / partial / skipped / failed`、`results`（每源读到 / 新增 / 重复 / 过滤 / 限速 / 原因）、`rate_limited` |
 
 设置存在通用 `settings` 表：`structure_templates_enabled`（默认 `true`）、`structure_min_likes`、`structure_min_plays`、`structure:keyword_index:<platform>`。
@@ -41,9 +41,9 @@
 
 ## 模板生成与使用
 
-1. 每个平台取 `pending` 样本（≤10 条），交给现有大模型配置，最多生成 3 条模板，`status=draft`、`origin=ai_extracted`；成功归纳的样本标 `used`。
-2. 主人可在运营页改名、`启用` / `停用`；只有 `active` 模板参与文案生成。
-3. `copy-service` 生成时按平台取 active 模板：公众号 / 抖音把结构骨架作为「组织要求」追加进 prompt；小红书只在有 active 模板时走一次结构化改写，没有模板时保持原路径。
+1. 每个平台按 `kind` 取 `pending` 样本（≤10 条），交给现有大模型配置，最多生成 3 条模板，`status=draft`、`origin=ai_extracted`；成功归纳的样本标 `used`。视频模板必须带齐五个视频字段，否则该条作废。
+2. 主人可在运营页改名、`启用` / `停用`；只有 `active` 模板参与生成。审核区可按「图文 / 视频」筛选，视频样本可手工记录。
+3. `copy-service` 生成时按平台取 active 图文模板：公众号 / 抖音把结构骨架作为「组织要求」追加进 prompt；小红书只在有 active 模板时走一次结构化改写，没有模板时保持原路径。视频工位按平台取 active 视频模板注入脚本生成。
 4. 总开关关闭或没有 active 模板时等于不启用；已有草稿不回溯改写，去 AI 规则、字数与题材限制不变。
 
 ## 边界

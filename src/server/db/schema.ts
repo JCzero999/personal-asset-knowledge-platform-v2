@@ -1941,6 +1941,8 @@ export const structureTemplates = sqliteTable(
     id: text("id").primaryKey(),
     ownerSub: text("owner_sub").notNull(),
     platform: text("platform").notNull(),
+    /** 结构属于图文还是视频；旧数据默认 article（ADR-099）。 */
+    kind: text("kind").notNull().default("article"),
     name: text("name").notNull(),
     /** 结构骨架 JSON；见 `src/modules/structure/logic/features.ts`。 */
     skeleton: text("skeleton").notNull().default("{}"),
@@ -1948,6 +1950,12 @@ export const structureTemplates = sqliteTable(
     tricks: text("tricks").notNull().default("[]"),
     /** 来源摘要 JSON：{ platform, sampleTitle, url }，不存正文。 */
     sourceSummary: text("source_summary").notNull().default("{}"),
+    /** 视频模板的目标时长（秒）；图文模板为空（ADR-099）。 */
+    videoDurationSec: integer("video_duration_sec"),
+    videoHookType: text("video_hook_type"),
+    videoShotCount: integer("video_shot_count"),
+    videoSubtitleStyle: text("video_subtitle_style"),
+    videoCta: text("video_cta"),
     status: text("status").notNull().default("draft"),
     origin: text("origin").notNull().default("ai_extracted"),
     /** 归纳这批模板所用的样本批次。 */
@@ -1958,7 +1966,11 @@ export const structureTemplates = sqliteTable(
   (table) => [
     check(
       "structure_templates_platform_check",
-      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp', 'bilibili')`,
+      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp', 'bilibili', 'wechat_channels')`,
+    ),
+    check(
+      "structure_templates_kind_check",
+      sql`kind in ('article', 'video')`,
     ),
     check(
       "structure_templates_status_check",
@@ -1975,9 +1987,34 @@ export const structureTemplates = sqliteTable(
     check("structure_templates_skeleton_check", sql`length(skeleton) <= 8000`),
     check("structure_templates_tricks_check", sql`length(tricks) <= 2000`),
     check("structure_templates_source_check", sql`length(source_summary) <= 1000`),
+    check(
+      "structure_templates_video_duration_check",
+      sql`video_duration_sec IS NULL OR video_duration_sec between 1 and 3600`,
+    ),
+    check(
+      "structure_templates_video_shot_check",
+      sql`video_shot_count IS NULL OR video_shot_count between 1 and 200`,
+    ),
+    check(
+      "structure_templates_video_hook_check",
+      sql`video_hook_type IS NULL OR (length(video_hook_type) >= 1 AND length(video_hook_type) <= 20)`,
+    ),
+    check(
+      "structure_templates_video_subtitle_check",
+      sql`video_subtitle_style IS NULL OR (length(video_subtitle_style) >= 1 AND length(video_subtitle_style) <= 40)`,
+    ),
+    check(
+      "structure_templates_video_cta_check",
+      sql`video_cta IS NULL OR (length(video_cta) >= 1 AND length(video_cta) <= 80)`,
+    ),
     index("structure_templates_owner_platform_idx").on(
       table.ownerSub,
       table.platform,
+      table.status,
+    ),
+    index("structure_templates_owner_kind_idx").on(
+      table.ownerSub,
+      table.kind,
       table.status,
     ),
   ],
@@ -1998,12 +2035,21 @@ export const structureSamples = sqliteTable(
     id: text("id").primaryKey(),
     ownerSub: text("owner_sub").notNull(),
     platform: text("platform").notNull(),
+    /** 结构属于图文还是视频；旧数据默认 article（ADR-099）。 */
+    kind: text("kind").notNull().default("article"),
     title: text("title").notNull(),
-    url: text("url").notNull(),
+    /** 公开链接；视频样本允许为空（主人手工整理时不一定有来源链接）。 */
+    url: text("url"),
     /** 结构统计 JSON：标题层级、段落数 / 长度、图片数 / 位置、开头结尾类型等。 */
     structure: text("structure").notNull().default("{}"),
     /** 列表页可见信号 JSON：点赞 / 播放 / 热度等。 */
     signals: text("signals").notNull().default("{}"),
+    /** 视频样本的目标时长（秒）、钩子类型、分镜数、字幕风格与 CTA（ADR-099）。 */
+    videoDurationSec: integer("video_duration_sec"),
+    videoHookType: text("video_hook_type"),
+    videoShotCount: integer("video_shot_count"),
+    videoSubtitleStyle: text("video_subtitle_style"),
+    videoCta: text("video_cta"),
     fingerprint: text("fingerprint").notNull(),
     /** 采集方式：search（公开搜索列表）、paste（主人粘贴公众号链接）、manual。 */
     source: text("source").notNull().default("search"),
@@ -2016,8 +2062,9 @@ export const structureSamples = sqliteTable(
   (table) => [
     check(
       "structure_samples_platform_check",
-      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp', 'bilibili')`,
+      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp', 'bilibili', 'wechat_channels')`,
     ),
+    check("structure_samples_kind_check", sql`kind in ('article', 'video')`),
     check(
       "structure_samples_status_check",
       sql`status in ('pending', 'used', 'dismissed')`,
@@ -2032,10 +2079,30 @@ export const structureSamples = sqliteTable(
     ),
     check(
       "structure_samples_url_check",
-      sql`length(url) > 0 AND length(url) <= 500`,
+      sql`url IS NULL OR (length(url) > 0 AND length(url) <= 500)`,
     ),
     check("structure_samples_structure_check", sql`length(structure) <= 8000`),
     check("structure_samples_signals_check", sql`length(signals) <= 1000`),
+    check(
+      "structure_samples_video_duration_check",
+      sql`video_duration_sec IS NULL OR video_duration_sec between 1 and 3600`,
+    ),
+    check(
+      "structure_samples_video_shot_check",
+      sql`video_shot_count IS NULL OR video_shot_count between 1 and 200`,
+    ),
+    check(
+      "structure_samples_video_hook_check",
+      sql`video_hook_type IS NULL OR (length(video_hook_type) >= 1 AND length(video_hook_type) <= 20)`,
+    ),
+    check(
+      "structure_samples_video_subtitle_check",
+      sql`video_subtitle_style IS NULL OR (length(video_subtitle_style) >= 1 AND length(video_subtitle_style) <= 40)`,
+    ),
+    check(
+      "structure_samples_video_cta_check",
+      sql`video_cta IS NULL OR (length(video_cta) >= 1 AND length(video_cta) <= 80)`,
+    ),
     check(
       "structure_samples_fingerprint_check",
       sql`length(fingerprint) >= 1 AND length(fingerprint) <= 200`,
@@ -2048,6 +2115,11 @@ export const structureSamples = sqliteTable(
       table.ownerSub,
       table.status,
       table.collectedAt,
+    ),
+    index("structure_samples_owner_kind_idx").on(
+      table.ownerSub,
+      table.kind,
+      table.status,
     ),
   ],
 );
@@ -2094,3 +2166,71 @@ export const structureRuns = sqliteTable(
 
 export type StructureRunRow = typeof structureRuns.$inferSelect;
 export type NewStructureRunRow = typeof structureRuns.$inferInsert;
+
+/**
+ * 视频工单（ADR-099）。
+ *
+ * 一条工单 = 一个来源（生成知识包或已通过需求）在一个视频平台上的一版脚本。
+ * 只存脚本、分镜与 QA 结果，不保存视频文件、不涉及发布；状态
+ * draft → reviewed → exported，重新生成只回到 draft，不删除旧行。
+ */
+export const videoJobs = sqliteTable(
+  "video_jobs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    sourceKind: text("source_kind").notNull(),
+    sourceId: text("source_id").notNull(),
+    platform: text("platform").notNull(),
+    /** 生成时实际注入的视频结构模板 id，JSON 字符串数组。 */
+    structureTemplateIds: text("structure_template_ids").notNull().default("[]"),
+    title: text("title").notNull(),
+    status: text("status").notNull().default("draft"),
+    /** 标题候选、3 秒钩子、口播、字幕、封面、话题与预计时长。 */
+    scriptJson: text("script_json").notNull().default("{}"),
+    /** 分镜表与素材清单。 */
+    storyboardJson: text("storyboard_json").notNull().default("{}"),
+    /** 生成状态、失败原因、模型、检查项与告警。 */
+    qaJson: text("qa_json").notNull().default("{}"),
+    /** 素材包导出目录（仓库相对路径）；未导出为空。 */
+    exportPath: text("export_path"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("video_jobs_source_kind_check", sql`source_kind in ('pack', 'demand')`),
+    check(
+      "video_jobs_platform_check",
+      sql`platform in ('douyin', 'wechat_channels', 'xiaohongshu', 'bilibili')`,
+    ),
+    check(
+      "video_jobs_status_check",
+      sql`status in ('draft', 'reviewed', 'exported')`,
+    ),
+    check("video_jobs_title_check", sql`length(title) >= 1 AND length(title) <= 120`),
+    check(
+      "video_jobs_source_id_check",
+      sql`length(source_id) >= 1 AND length(source_id) <= 80`,
+    ),
+    check("video_jobs_script_check", sql`length(script_json) <= 60000`),
+    check("video_jobs_storyboard_check", sql`length(storyboard_json) <= 40000`),
+    check("video_jobs_qa_check", sql`length(qa_json) <= 8000`),
+    check(
+      "video_jobs_export_path_check",
+      sql`export_path IS NULL OR length(export_path) <= 500`,
+    ),
+    index("video_jobs_owner_status_idx").on(
+      table.ownerSub,
+      table.status,
+      table.updatedAt,
+    ),
+    index("video_jobs_owner_source_idx").on(
+      table.ownerSub,
+      table.sourceKind,
+      table.sourceId,
+    ),
+  ],
+);
+
+export type VideoJobRow = typeof videoJobs.$inferSelect;
+export type NewVideoJobRow = typeof videoJobs.$inferInsert;

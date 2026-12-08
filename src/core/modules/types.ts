@@ -30,6 +30,7 @@ export interface ModuleManifest {
     | "media"
     | "radar"
     | "structure"
+    | "video"
     | "model-cost";
   title: string;
   summary: string;
