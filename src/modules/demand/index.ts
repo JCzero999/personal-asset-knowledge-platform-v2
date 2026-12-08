@@ -3,6 +3,7 @@ export {
   createLeadDemandTopic,
   createManualDemandTopic,
   createRadarDemandTopic,
+  getDemandTopic,
   listApprovedDemandTopics,
   listDemandCloudSource,
   listDemandTopics,

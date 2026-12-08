@@ -49,6 +49,7 @@ export {
   readAiNewsItem,
   readAiNewsLastAttempt,
   readAiNewsLastRun,
+  aiNewsUrlExists,
   recordAiNewsRun,
   toAiNewsItemView,
   toAiNewsRunView,

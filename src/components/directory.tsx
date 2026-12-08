@@ -304,18 +304,19 @@ export function GraphDirectory({
 }
 
 /**
- * 五个运营页的路径与标签。图标栏的「运营」高亮、第二列目录与
+ * 六个运营页的路径与标签。图标栏的「运营」高亮、第二列目录与
  * 权限拒绝页共用这一份，避免各写一套顺序。
  */
 export const ADMIN_OPERATIONS = [
   { label: "需求主题", href: "/admin/demand-topics" },
   { label: "AI 热点", href: "/admin/ai-news" },
+  { label: "内容抓取", href: "/admin/capture" },
   { label: "生成知识包", href: "/admin/generated-packs" },
   { label: "交付与经营", href: "/admin/delivery" },
   { label: "自媒体运营", href: "/admin/media" },
 ] as const;
 
-/** 当前路径是否属于「运营」五项（含生成知识包详情）。 */
+/** 当前路径是否属于「运营」六项（含生成知识包详情）。 */
 export function isAdminOperationsPath(path: string): boolean {
   return ADMIN_OPERATIONS.some(
     (item) => path === item.href || path.startsWith(`${item.href}/`),
@@ -323,7 +324,7 @@ export function isAdminOperationsPath(path: string): boolean {
 }
 
 /**
- * 第二列「运营」目录：只在五个运营页使用。
+ * 第二列「运营」目录：只在六个运营页使用。
  * 仍是 `.directory` 版式，只有一组，与系统目录的层级感一致。
  */
 export function OperationsDirectory({
@@ -346,7 +347,7 @@ export function OperationsDirectory({
     <aside className="directory" aria-label="运营目录">
       <header className="dir-head">
         <strong>运营</strong>
-        <span>需求 · 热点 · 生成 · 交付 · 自媒体</span>
+        <span>需求 · 热点 · 素材 · 生成 · 交付 · 自媒体</span>
       </header>
       <DirGroup label="日常业务" items={items} />
       <p className="dir-note">这里是日常运营入口；生成物不会自动进知识库，也不参与资产打分。</p>

@@ -18,6 +18,7 @@ import { ensureXianyuTokenFresh, xianyuFetch } from "../src/modules/delivery";
 import { runDemandCollectTick } from "../src/modules/demand";
 import { runKeywordCloudTick, runRadarCollectTick } from "../src/modules/radar";
 import { runAiNewsCollectTick } from "../src/modules/ai-news";
+import { runCaptureCollectTick } from "../src/modules/capture";
 import {
   collectOwnComments,
   createOpsNotifiersFromEnv,
@@ -299,6 +300,33 @@ async function tickOnce(): Promise<void> {
     } catch (error) {
       console.log(stamp(), "关键词词云生成失败：", error);
       keywordCloud = { status: "failed", reason: String(error).slice(0, 200) };
+    }
+
+
+    // 内容抓取（ADR-107）：每天本地 08:20 后用雷达关键词抓一轮 B站，
+    // 公众号固定记一条 skipped 原因。失败只记录，不拖垮后续 tick。
+    let capture: unknown = null;
+    try {
+      const result = await runCaptureCollectTick(handle.db, ownerActor);
+      if (result) {
+        capture = {
+          keyword: result.keyword,
+          bilibili: result.bilibili?.status ?? null,
+          inserted: result.bilibili?.inserted ?? 0,
+          reason: result.reason,
+        };
+        console.log(
+          stamp(),
+          "内容抓取：",
+          result.keyword ?? "无关键词",
+          result.bilibili ? result.bilibili.status : "skipped",
+          "新增",
+          result.bilibili?.inserted ?? 0,
+        );
+      }
+    } catch (error) {
+      console.log(stamp(), "内容抓取失败：", error);
+      capture = { status: "failed", reason: String(error).slice(0, 200) };
     }
 
     let media: unknown = null;
@@ -628,6 +656,7 @@ async function tickOnce(): Promise<void> {
       radar,
       aiNews,
       keywordCloud,
+      capture,
       media,
       assembly,
       comments,

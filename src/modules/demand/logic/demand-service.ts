@@ -500,3 +500,13 @@ export function insertCollectedCandidate(
 }
 
 export type { DemandStatus };
+
+/** 按 id 读一条需求主题；内容抓取转草稿时用它判断是否已经审核过。 */
+export function getDemandTopic(
+  db: AppDatabase,
+  id: string,
+): DemandTopicView {
+  const row = db.select().from(demandTopics).where(eq(demandTopics.id, id)).get();
+  if (!row) throw new NotFoundError("没有这条需求主题");
+  return toView(row);
+}

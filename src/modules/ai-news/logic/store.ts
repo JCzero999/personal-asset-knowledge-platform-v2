@@ -472,3 +472,19 @@ export function listAiNewsCloudSource(
   }
   return out;
 }
+
+/**
+ * 某个公开链接是否已经作为 AIHOT 条目存在（ADR-107）。
+ *
+ * 内容抓取在落库前用它避免把 AI 热点已有的同一条内容再导一次；
+ * 只读、不写，不返回条目内容。
+ */
+export function aiNewsUrlExists(db: AppDatabase, url: string): boolean {
+  const row = db
+    .select({ id: aiNewsItems.id })
+    .from(aiNewsItems)
+    .where(eq(aiNewsItems.url, url))
+    .limit(1)
+    .get();
+  return Boolean(row);
+}

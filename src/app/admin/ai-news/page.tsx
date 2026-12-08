@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import { AiNewsRefreshButton } from "@/components/ai-news-controls";
 import { Icon } from "@/components/icon";
@@ -71,6 +73,9 @@ export default async function AiNewsPage() {
           >
             去 aihot.news
           </a>
+          <Link className="btn btn-secondary" href="/admin/capture">
+            内容抓取
+          </Link>
           {canWrite ? <AiNewsRefreshButton /> : null}
         </div>
       }

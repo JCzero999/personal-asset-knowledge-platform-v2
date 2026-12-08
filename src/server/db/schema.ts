@@ -2838,3 +2838,168 @@ export const costSyncRuns = sqliteTable(
 
 export type CostSyncRunRow = typeof costSyncRuns.$inferSelect;
 export type NewCostSyncRunRow = typeof costSyncRuns.$inferInsert;
+
+/**
+ * 内容抓取到的公开条目（ADR-107）。
+ *
+ * 只存公开页面能看到的字段：平台、规范化链接、标题、公开作者名、发布时间、
+ * 摘要、正文纯文本、平台分类、命中标签与白名单元数据。不存 HTML、Cookie、
+ * 登录态、头像或账号编号。`url_key` 去参数后唯一，同一篇不会被抓两次。
+ */
+export const contentItems = sqliteTable(
+  "content_items",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    url: text("url").notNull(),
+    /** 去跟踪参数 / 短链后的规范链接，只用于去重与展示。 */
+    urlKey: text("url_key").notNull(),
+    title: text("title").notNull(),
+    /** NFKC + 小写 + 去空白标点后的 SHA-256，仅作统计与同题观察，不做拦截。 */
+    titleHash: text("title_hash").notNull(),
+    /** 公开显示名（公众号昵称 / B站 UP 主昵称），不含账号编号或头像。 */
+    author: text("author"),
+    publishedAt: text("published_at"),
+    summary: text("summary").notNull().default(""),
+    /** 公众号正文或 B站简介里的纯文本；不是 HTML。 */
+    bodyText: text("body_text").notNull().default(""),
+    /** 平台自带分类（B站分区名）；公众号没有则为 NULL。 */
+    category: text("category"),
+    /** JSON 字符串数组：命中的关键词或平台标签。 */
+    tags: text("tags").notNull().default("[]"),
+    sourceType: text("source_type").notNull(),
+    status: text("status").notNull().default("candidate"),
+    /** 白名单字段的 JSON，不含整段响应或 HTML。 */
+    rawJson: text("raw_json").notNull().default("{}"),
+    fetchedAt: text("fetched_at").notNull(),
+    failReason: text("fail_reason"),
+    /** 转草稿后回指需求主题、生成知识包与外库草稿，便于追溯。 */
+    demandTopicId: text("demand_topic_id").references(() => demandTopics.id),
+    generatedPackId: text("generated_pack_id").references(() => generatedPacks.id),
+    draftObjectId: text("draft_object_id").references(() => objects.id),
+    convertedAt: text("converted_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "content_items_platform_check",
+      sql`platform in ('wechat_mp', 'bilibili', 'xiaohongshu', 'douyin', 'wechat_channels')`,
+    ),
+    check(
+      "content_items_source_type_check",
+      sql`source_type in ('search', 'url', 'radar')`,
+    ),
+    check(
+      "content_items_status_check",
+      sql`status in ('candidate', 'draft', 'used', 'archived')`,
+    ),
+    check("content_items_url_check", sql`length(url) > 0 AND length(url) <= 1000`),
+    check(
+      "content_items_url_key_check",
+      sql`length(url_key) > 0 AND length(url_key) <= 1000`,
+    ),
+    check(
+      "content_items_title_check",
+      sql`length(title) >= 1 AND length(title) <= 300`,
+    ),
+    check("content_items_title_hash_check", sql`length(title_hash) = 64`),
+    check(
+      "content_items_author_check",
+      sql`author IS NULL OR length(author) <= 100`,
+    ),
+    check("content_items_summary_check", sql`length(summary) <= 1000`),
+    check("content_items_body_check", sql`length(body_text) <= 200000`),
+    check(
+      "content_items_category_check",
+      sql`category IS NULL OR length(category) <= 60`,
+    ),
+    check("content_items_tags_check", sql`length(tags) <= 1000`),
+    check("content_items_raw_check", sql`length(raw_json) <= 20000`),
+    check(
+      "content_items_fail_reason_check",
+      sql`fail_reason IS NULL OR length(fail_reason) <= 300`,
+    ),
+    uniqueIndex("content_items_owner_url_uq").on(table.ownerSub, table.urlKey),
+    index("content_items_owner_platform_time_idx").on(
+      table.ownerSub,
+      table.platform,
+      table.fetchedAt,
+    ),
+    index("content_items_owner_status_time_idx").on(
+      table.ownerSub,
+      table.status,
+      table.fetchedAt,
+    ),
+    index("content_items_owner_title_hash_idx").on(
+      table.ownerSub,
+      table.titleHash,
+    ),
+  ],
+);
+
+export type ContentItemRow = typeof contentItems.$inferSelect;
+export type NewContentItemRow = typeof contentItems.$inferInsert;
+
+/**
+ * 内容抓取的运行记录（ADR-107）。
+ *
+ * 成功、部分成功、跳过、失败都写一条；跳过也留原因（例如公众号没有公开搜索、
+ * 小红书链接需要登录）。条数只统计本次真实处理过的条目，不写假数据。
+ */
+export const contentFetchRuns = sqliteTable(
+  "content_fetch_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    mode: text("mode").notNull(),
+    sourceType: text("source_type").notNull(),
+    keyword: text("keyword"),
+    url: text("url"),
+    status: text("status").notNull(),
+    fetched: integer("fetched").notNull().default(0),
+    inserted: integer("inserted").notNull().default(0),
+    duplicates: integer("duplicates").notNull().default(0),
+    failed: integer("failed").notNull().default(0),
+    reason: text("reason"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+  },
+  (table) => [
+    check(
+      "content_fetch_runs_platform_check",
+      sql`platform in ('wechat_mp', 'bilibili', 'xiaohongshu', 'douyin', 'wechat_channels')`,
+    ),
+    check("content_fetch_runs_mode_check", sql`mode in ('keyword', 'url')`),
+    check(
+      "content_fetch_runs_source_check",
+      sql`source_type in ('search', 'url', 'radar')`,
+    ),
+    check(
+      "content_fetch_runs_status_check",
+      sql`status in ('ok', 'partial', 'skipped', 'failed')`,
+    ),
+    check(
+      "content_fetch_runs_keyword_check",
+      sql`keyword IS NULL OR length(keyword) <= 60`,
+    ),
+    check("content_fetch_runs_url_check", sql`url IS NULL OR length(url) <= 1000`),
+    check(
+      "content_fetch_runs_counts_check",
+      sql`fetched >= 0 AND inserted >= 0 AND duplicates >= 0 AND failed >= 0`,
+    ),
+    check(
+      "content_fetch_runs_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    index("content_fetch_runs_owner_started_idx").on(
+      table.ownerSub,
+      table.startedAt,
+    ),
+  ],
+);
+
+export type ContentFetchRunRow = typeof contentFetchRuns.$inferSelect;
+export type NewContentFetchRunRow = typeof contentFetchRuns.$inferInsert;

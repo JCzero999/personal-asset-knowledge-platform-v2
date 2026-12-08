@@ -5203,3 +5203,47 @@ ADR-093 只在每天 06:00 之后同步一次余额，用量页还依赖本机�
 ### 不做
 
 不做搜索框、拖拽排序、多页词云或全文阅读；不做人工编辑词权重；不做跨账号共享词云；不自动把词变成需求主题或知识包；不自动通过需求、不自动装配、不自动发文；不抓评论正文、私信、作者账号或 Cookie；不新增外部采集链路，也不改动现有雷达采集的限速与跳过规则。
+
+## ADR-107｜内容抓取 v1：公众号单篇受限、B站公开搜索与视频元数据、抓到即进素材池
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 42、ADR-102（AIHOT 热点）、ADR-083 / ADR-086（选题雷达与关键词）、ADR-055（生成知识包）、ADR-087（生成物自动进外库草稿）、`src/modules/capture/`、`src/lib/content-capture.ts`、`src/app/admin/capture/page.tsx`、`src/app/api/admin/capture/*`、`src/components/capture-controls.tsx`、迁移 `0049_content_capture.sql`、`scripts/ops-loop.mts`
+
+### 背景
+
+主人 2026-12-08 要求把「内容抓取」单独做成模块，覆盖公众号、视频号、抖音、小红书、B站的深度文章、热点与好卖的内容；抓到即进草稿，之后由 AI 出包、交付、运营。v1 先做公众号与 B站，其余平台如实降级，不硬闯风控。这是一条新的任务指令；蓝图第 3 节此前「B站没有合规公开入口、这一轮不接」的说法只约束当时那一轮，本 ADR 记录这次明确授权的例外，同时保留「不登录、不用 Cookie、不绕验证码与风控」的底线。
+
+### 调查结论（2026-12-09 实测）
+
+1. **公众号文章页**：直接 HTTP GET 在浏览器 UA 下能拿到完整文章（`og:title`、`js_content`、`var ct`、`nickname`），但本项目使用标明用途的抓取 UA 时，站点返回 18KB 验证页（「环境异常 / 完成验证 / 去验证」）。`mp.weixin.qq.com/robots.txt` 是 `Allow: /$` 加 `Disallow: /`，即不允许抓正文。按「站点 robots/条款禁止就停」与「不绕过验证码」，没有伪装浏览器 UA。v1 保留单篇链接解析代码与失败原因，但真实读取失败；要稳定读公众号需本机 ego 浏览器，本轮未接。
+2. **公众号搜索**：没有公开搜索接口；Bing `site:mp.weixin.qq.com` 实测被忽略（返回通用结果），搜狗微信搜索返回空，DuckDuckGo 不可达。不实现关键词搜索，也不改用网页爬虫。
+3. **B站关键词**：`https://search.bilibili.com/all?keyword=…` 公开结果页可直接读取，含 BV 号与标题；再用 `api.bilibili.com/x/web-interface/view?bvid=` 取公开元数据（标题、简介、时长、播放、点赞、发布时间、UP 主显示名、分区）。robots 未禁止 `/video` 与搜索页。实测「简历」抓到 6 条、入库 6 条。
+4. **B站专栏**：`x/article/viewinfo` 与 `x/article/view` 在匿名请求下返回 `-352`（风控）；专栏 HTML 也只有客户端壳。没有换签名、带 Cookie 或模拟登录，v1 如实失败，页面写明原因。
+5. **小红书 / 抖音 / 视频号**：公开页依赖登录态、签名参数或没有网页入口；v1 只做已知链接的占位判断并返回 `skipped`，不搜索、不抓取。雷达与作品数据链路保持原样。
+6. **合规**：不登录、不用 Cookie、不绑个人账号、不下载视频 / 图片、不绕验证码 / 412 / -352；手动抓取最短间隔 5 分钟；每日只轮换 1 个关键词、每词最多 6 条元数据、条目间 0.7 秒。
+
+### 决策
+
+1. **新增独立模块 `capture`。** 业务自包含，通过 `index.ts` 暴露；页面、接口、调度与测试都在模块内，不跨模块引用内部文件。
+2. **迁移 0049 只增不删。** 新建 `content_items`（平台、URL、规范化 URL、标题、标题哈希、公开作者名、发布时间、摘要、正文纯文本、平台分类、标签、来源类型、状态、白名单 `raw_json`、抓取时间、失败原因、需求主题 / 生成包 / 草稿回指）与 `content_fetch_runs`（平台、方式、来源、关键词 / 链接、状态、条数、失败原因）。`owner_sub + url_key` 唯一，状态 `candidate / draft / used / archived`，来源 `search / url / radar`。不存 HTML、Cookie、密钥、头像或账号编号。
+3. **统一采集接口。** `fetchFromPlatform(platform, mode, keyword|url)` 返回 `ok / partial / skipped / failed` 与归一化条目；所有网络错误收敛成报告，不向页面抛网络异常。公众号关键词固定 `skipped`（robots + 无公开搜索）；B站支持关键词与视频链接，专栏失败只记原因；小红书 / 抖音 / 视频号固定 `skipped`。
+4. **去重。** 链接去跟踪参数后按 owner 唯一；同一批与跨批都按 `url_key` 去重。落库前再查 `ai_news_items.url`，AI 热点已有的链接计重复，不重复导入。
+5. **转草稿复用现有链路。** 不新建平行生成：单条「转为草稿」先用条目标题建需求主题（`channel` 按平台，`source_topic_id = radar:capture:<条目 id>`），用户点选即记通过并写备注；再调用现有 `generateKnowledgePack` → `generated_packs` → 自动建 `work / external / draft` 外库草稿。条目回写需求主题、知识包与草稿 id。生成物仍带「生成内容」标记，不自动打分、不进内库；失败保留条目与需求主题，可重试。
+6. **调度并入运营循环。** `scripts/ops-loop.mts` 每天本地 `08:20` 后调用 `runCaptureCollectTick`；关键词复用 `radar_settings.keywords`，按本机日期轮换一个；雷达总开关关闭时跳过；公众号每天写一条 `skipped` 运行记录说明原因。失败当天不自动重试。
+7. **页面与入口。** 「运营」第二列新增「内容抓取」（六个运营页）；页面含概览、关键词 / 链接抓取表单、素材列表（平台 / 标题 / 来源 / 时间 / 状态 / 转草稿）、最近运行记录与平台能力表。AI 热点页与内容抓取页可互相跳转；不新增首页入口。
+8. **版权。** 只作内部素材与二次创作参考；列表保留原文链接与作者显示名；不整篇搬运发布、不自动发文。
+
+### 后果
+
+- 迁移 `0049` 已按既有 `openDatabase` 路径应用到真实库：应用前自动备份 `data/app.db.bak-2026-12-08T17-26-44-281Z`，`__drizzle_migrations=50`，`content_items` / `content_fetch_runs` 建好；`demand_topics=16`、`objects=988`、`radar_candidates=47`、`ai_news_items=29` 与迁移前一致，`foreign_key_check=0`、`integrity_check=ok`。
+- 真实抓取：
+  - B站关键词「简历」：搜索结果页 + 6 条视频公开元数据，`status=ok`，抓 6 / 新增 6 / 重复 0；其中包含「8分钟学会用Word制作简单的个人简历」（黛H老师）、「最强简历攻略」（取景框看世界）、「月薪2万！电气工程师的求职简历」（工控与或非）、「简历金圆券化」（扎姆）、「手把手带你做简历」（熊大胆来了）等。
+  - B站视频链接 `BV1GJ411x7h7`：`status=ok`，新增 1 条。
+  - B站专栏 `cv1`：`status=failed`，`B站接口 -352：-352`，未绕。
+  - 公众号文章 `https://mp.weixin.qq.com/s/b6C1gWa0X9YFMAkSU_6uCw`：`status=failed`，原因「站点对非浏览器客户端返回验证页；按规则停止，未伪装浏览器 UA」；未写入条目。
+- 测试：新增 `tests/modules/capture.test.ts`（16 条：公众号解析与验证页降级、B站搜索 / 视频 / 专栏归一化、链接规范化、抓取入库与跨批去重、公众号关键词跳过、小红书降级、412 失败、平台不匹配、运行记录、每日调度、转草稿与失败重试）、`tests/server/capture-migration.test.ts`（2 条）与 `tests/server/capture-api.test.ts`（4 条）；迁移计数断言从 49 更新为 50，平台模块清单补 `capture`、技能补 `capture.fetch / capture.convert`。全量 151 文件通过 / 3 跳过，1627 条通过 / 5 跳过；lint 0 error（23 条既有 warning）；`tsc --noEmit`、`npm run build`、主题 / 对比度检查通过。`/admin/capture` 页面返回 200，未登录接口返回 401。
+- 边界：不删除数据、不清 `node_modules`、不 push；不登录、不用 Cookie、不绕验证码 / 412 / -352；不下载视频；不做公众号搜索；不自动发布。
+
+### 不做
+
+不做小红书 / 抖音 / 视频号的搜索或链接抓取；不做公众号关键词搜索或浏览器 UA 伪装；不做 B站专栏的风控绕过；不接 ego 浏览器；不做正文整篇搬运、自动发布、自动打分或自动进内库；不改 AI 热点、需求审核、生成知识包、公众号发布与收入链路。

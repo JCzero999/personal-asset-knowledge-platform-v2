@@ -344,6 +344,13 @@
       "when": 1797735600000,
       "tag": "0048_keyword_cloud",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797822000000,
+      "tag": "0049_content_capture",
+      "breakpoints": true
     }
   ]
 }
