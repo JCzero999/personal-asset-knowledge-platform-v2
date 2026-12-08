@@ -29,6 +29,7 @@ export const mediaManifest = {
     "api/admin/media/comments/route.ts",
     "api/admin/media/comments/collect/route.ts",
     "api/admin/media/settings/route.ts",
+    "api/admin/media/feedback/analyze/route.ts",
   ],
   tools: [],
   skills: [

@@ -1,3 +1,13 @@
+## 2026-12-09（数据反馈与内容迭代 v1：模板归属 + 分桶门槛 + 每周建议）
+
+- 模板归属：`media_copies.structure_template_ids` 记录生成文案时实际注入的结构模板 id；结构关闭或无 active 模板时为 `[]`。见 ADR-096。
+- 归因：新增 `src/modules/media/logic/feedback-service.ts`，读近 90 天已发布作品与 `media_metrics`，按小红书 / 抖音 / 公众号分开，按模板、标题长度、正文长度、话题数、配图数、发布时段分桶；同作品取最新累计快照，不按天相加。
+- 门槛：单桶 ≥3 条且平台观测期 ≥7 天才下结论；不足写「样本不足，不下结论」，不调用模型。达到门槛才让现有模型给 ≤5 条建议，带置信度与依据样本数；模型不可用只出统计表。
+- 落表与调度：迁移 `0039_feedback_loop.sql` 新增 `feedback_analysis_runs` / `feedback_insights`，`media_settings` 新增每周开关、星期与时间（默认周一 06:30）。同一天只保留一份结果；运营循环每周窗口跑一次。
+- 展示：`/admin/media` 新增「数据反馈」区与目录锚点，含统计表、建议、样本提示、上次分析时间与「立即分析」。只给人看，不改模板、评分与发布流程。
+- 真实数据（2026-12-08 库副本）：样本 2 条（小红书 1 / 抖音 1 / 公众号 0），0 个平台达标，状态 `insufficient`，未生成建议、未写假数字。
+- 测试：新增 `tests/modules/media-feedback.test.ts` 10 条；全量 132 文件 / 1470 条（1465 通过 / 5 跳过），typecheck / lint 0 error / build / 主题 / 对比度全过。证据 `docs/reviews/2026-12-09-feedback-loop.md`。
+
 ## 2026-12-09（ego 采集不依赖系统代理：探活 + 本机直连中继）
 
 - 背景：本机代理客户端没开时，ego lite 报 `ERR_PROXY_CONNECTION_FAILED`，作品数据 / 雷达 / 结构样本 / 模型用量整轮落空；自动化不能开关主人的系统代理。

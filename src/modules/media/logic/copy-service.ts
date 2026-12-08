@@ -54,6 +54,8 @@ export interface CopyView {
   tags: string[];
   /** 轮播图，按发布顺序。空数组时退回 coverPath 单图。 */
   images: string[];
+  /** 生成时实际注入的结构模板 id；未注入时为空数组（ADR-096）。 */
+  structureTemplateIds: string[];
   collectionId: string | null;
   coverPath: string | null;
   mediaPath: string | null;
@@ -116,6 +118,7 @@ function toView(row: typeof mediaCopies.$inferSelect): CopyView {
     body: row.body,
     tags: parseTags(row.tags),
     images: parseImages(row.images),
+    structureTemplateIds: parseTags(row.structureTemplateIds),
     collectionId: row.collectionId,
     coverPath: row.coverPath,
     mediaPath: row.mediaPath,
@@ -169,6 +172,7 @@ function buildCopy(
   body: string,
   collectionId: string | null,
   tagsOverride?: string[],
+  structureTemplateIds: string[] = [],
 ): typeof mediaCopies.$inferInsert {
   const title = truncateTitle(episode.title, platform.titleMax);
   const generatedTags = tagsOverride
@@ -197,6 +201,7 @@ function buildCopy(
     body,
     tags: JSON.stringify(tags),
     images: "[]",
+    structureTemplateIds: JSON.stringify(structureTemplateIds),
     collectionId,
     coverPath: null,
     mediaPath: null,
@@ -312,7 +317,7 @@ async function contentForPlatform(
   platform: MediaPlatform,
   structurePrompt: string,
   deps: PrepareDeps | undefined,
-): Promise<{ body: string; tags?: string[] }> {
+): Promise<{ body: string; tags?: string[]; usedStructure: boolean }> {
   const plain = markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
 
   if (platform.id === "douyin") {
@@ -329,6 +334,7 @@ async function contentForPlatform(
     return {
       body: (generated.body.trim() || plain).slice(0, platform.bodyMax),
       tags: generated.tags,
+      usedStructure: structurePrompt.trim() !== "" && generated.source === "llm",
     };
   }
 
@@ -345,11 +351,12 @@ async function contentForPlatform(
       : await generateXiaohongshuCopy(db, input);
     return {
       body: (generated.body.trim() || plain).slice(0, platform.bodyMax),
+      usedStructure: generated.source === "llm",
     };
   }
 
   if (platform.id !== "wechat_mp") {
-    return { body: plain };
+    return { body: plain, usedStructure: false };
   }
 
   const input: WechatArticleInput = {
@@ -360,10 +367,16 @@ async function contentForPlatform(
   };
   if (deps?.wechatArticle) {
     const generated = await deps.wechatArticle(input);
-    return { body: generated.trim() || episode.bodyMarkdown };
+    return {
+      body: generated.trim() || episode.bodyMarkdown,
+      usedStructure: structurePrompt.trim() !== "",
+    };
   }
   const generated = await generateWechatArticle(db, input);
-  return { body: generated.body.trim() || episode.bodyMarkdown };
+  return {
+    body: generated.body.trim() || episode.bodyMarkdown,
+    usedStructure: structurePrompt.trim() !== "" && generated.source === "llm",
+  };
 }
 
 /**
@@ -437,17 +450,22 @@ export async function prepareCopies(
     const existing = existingByPlatform.get(platform.id);
     if (existing && existing.status !== "draft") continue;
     // 每个平台只读一次 active 模板；没有 active 模板时 prompt 为空，
-    // 生成路径与原来完全一致（ADR-091）。
+    // 生成路径与原来完全一致（ADR-091）。实际注入的模板 id 写进文案，
+    // 供后续数据反馈按模板归因（ADR-096）。
     const structure = isStructurePlatformId(platform.id)
       ? getStructurePromptContext(db, actor.sub, platform.id)
-      : { prompt: "" };
+      : null;
     const content = await contentForPlatform(
       db,
       episode,
       platform,
-      structure.prompt,
+      structure?.prompt ?? "",
       options.deps,
     );
+    // 只有最终正文确实由模型按模板生成时才记归属；模型失败退回原文时不记。
+    const structureTemplateIds = content.usedStructure
+      ? structure?.templates.map((template) => template.id) ?? []
+      : [];
     freshByPlatform.set(
       platform.id,
       buildCopy(
@@ -457,6 +475,7 @@ export async function prepareCopies(
         content.body,
         platform.id === "wechat_mp" ? wechatDefaultCollection?.id ?? null : null,
         content.tags,
+        structureTemplateIds,
       ),
     );
   }
@@ -501,6 +520,7 @@ export async function prepareCopies(
             title: fresh.title,
             body: fresh.body,
             tags: fresh.tags,
+            structureTemplateIds: fresh.structureTemplateIds,
             status: queuedStatus,
             updatedAt: nowIso,
             ...(collectionId ? { collectionId } : {}),

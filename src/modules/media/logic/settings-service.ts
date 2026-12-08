@@ -35,11 +35,19 @@ export interface MediaSettingsView {
   autoScheduleTime: string;
   /** 是否允许运营循环每天只读采集自己作品的公开数据；默认开启（ADR-084）。 */
   metricsAutoEnabled: boolean;
+  /** 是否允许运营循环每周固定窗口跑一次数据反馈分析；默认开启（ADR-096）。 */
+  feedbackAutoEnabled: boolean;
+  /** 每周自动分析的本地星期：1=周一 … 7=周日；默认周一。 */
+  feedbackWeekday: number;
+  /** 每周自动分析的本地时间，`HH:mm`；默认 06:30。 */
+  feedbackTime: string;
   updatedAt: string | null;
 }
 
 const DEFAULT_LIMIT = 3;
 export const DEFAULT_AUTO_SCHEDULE_TIME = "20:00";
+export const DEFAULT_FEEDBACK_WEEKDAY = 1;
+export const DEFAULT_FEEDBACK_TIME = "06:30";
 const SCHEDULE_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
@@ -59,6 +67,31 @@ export function readAutoScheduleTime(raw: unknown): string {
   return value;
 }
 
+/** 数据反馈每周自动分析的本地时间；规则与自动排期一致（ADR-096）。 */
+export function readFeedbackTime(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new ValidationError("数据反馈时间要写成 HH:mm", { field: "feedbackTime" });
+  }
+  const value = raw.trim();
+  if (!SCHEDULE_TIME_PATTERN.test(value)) {
+    throw new ValidationError("数据反馈时间要写成 HH:mm（00:00–23:59）", {
+      field: "feedbackTime",
+    });
+  }
+  return value;
+}
+
+/** 每周自动分析日：1=周一 … 7=周日。 */
+export function readFeedbackWeekday(raw: unknown): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 7) {
+    throw new ValidationError("数据反馈星期要在 1（周一）到 7（周日）之间", {
+      field: "feedbackWeekday",
+    });
+  }
+  return value;
+}
+
 export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSettingsView {
   const row = db.select().from(mediaSettings).where(eq(mediaSettings.ownerSub, ownerSub)).get();
   if (!row) {
@@ -72,6 +105,9 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
       autoScheduleEnabled: true,
       autoScheduleTime: DEFAULT_AUTO_SCHEDULE_TIME,
       metricsAutoEnabled: true,
+      feedbackAutoEnabled: true,
+      feedbackWeekday: DEFAULT_FEEDBACK_WEEKDAY,
+      feedbackTime: DEFAULT_FEEDBACK_TIME,
       updatedAt: null,
     };
   }
@@ -85,6 +121,9 @@ export function readMediaSettings(db: AppDatabase, ownerSub: string): MediaSetti
     autoScheduleEnabled: row.autoScheduleEnabled === 1,
     autoScheduleTime: row.autoScheduleTime,
     metricsAutoEnabled: row.metricsAutoEnabled === 1,
+    feedbackAutoEnabled: row.feedbackAutoEnabled === 1,
+    feedbackWeekday: row.feedbackWeekday,
+    feedbackTime: row.feedbackTime,
     updatedAt: row.updatedAt,
   };
 }
@@ -127,6 +166,18 @@ export function saveMediaSettings(
     body.metricsAutoEnabled === undefined
       ? current.metricsAutoEnabled
       : Boolean(body.metricsAutoEnabled);
+  const feedbackAutoEnabled =
+    body.feedbackAutoEnabled === undefined
+      ? current.feedbackAutoEnabled
+      : Boolean(body.feedbackAutoEnabled);
+  const feedbackWeekday =
+    body.feedbackWeekday === undefined
+      ? current.feedbackWeekday
+      : readFeedbackWeekday(body.feedbackWeekday);
+  const feedbackTime =
+    body.feedbackTime === undefined
+      ? current.feedbackTime
+      : readFeedbackTime(body.feedbackTime);
 
   const nowIso = now.toISOString();
   db.transaction((tx) => {
@@ -143,6 +194,9 @@ export function saveMediaSettings(
         autoScheduleEnabled: autoScheduleEnabled ? 1 : 0,
         autoScheduleTime,
         metricsAutoEnabled: metricsAutoEnabled ? 1 : 0,
+        feedbackAutoEnabled: feedbackAutoEnabled ? 1 : 0,
+        feedbackWeekday,
+        feedbackTime,
         updatedAt: nowIso,
       })
       .onConflictDoUpdate({
@@ -156,6 +210,9 @@ export function saveMediaSettings(
           autoScheduleEnabled: autoScheduleEnabled ? 1 : 0,
           autoScheduleTime,
           metricsAutoEnabled: metricsAutoEnabled ? 1 : 0,
+          feedbackAutoEnabled: feedbackAutoEnabled ? 1 : 0,
+          feedbackWeekday,
+          feedbackTime,
           updatedAt: nowIso,
         },
       })
@@ -175,6 +232,9 @@ export function saveMediaSettings(
         autoScheduleEnabled,
         autoScheduleTime,
         metricsAutoEnabled,
+        feedbackAutoEnabled,
+        feedbackWeekday,
+        feedbackTime,
       },
       createdAt: nowIso,
     });

@@ -9,5 +9,6 @@ export {
   buildStructurePromptSection,
   getStructurePromptContext,
   listActiveTemplatesForPlatform,
+  listStructureTemplatesByIds,
   type StructurePromptContext,
 } from "@/modules/structure/logic/templates";

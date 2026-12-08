@@ -35,7 +35,7 @@
 ## 2. 技术栈与运行
 
 - Next.js 16.4.6 App Router、React 19、TypeScript、better-sqlite3 + drizzle ORM。
-- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0038`。
+- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0039`。
 - 登录：Logto（`.env.local` 里 `AUTH_MODE=logto`）；管理员靠 `ADMIN_SUBS` 白名单。
 - 页面：工作台 `/workspace`，系统管理 `/admin`，自媒体 `/admin/media`，需求主题 `/admin/demand-topics`，收入 `/admin/revenue`，生成知识包 `/admin/generated-packs`，交付与经营 `/admin/delivery`。
 - 模块：`content | asset | graph | admin | demand | studio | delivery | media | radar | structure | model-cost`，注册在 `src/core/register.ts`。
@@ -80,6 +80,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-07 本机弹窗与公众号待发表提醒（自闭环 4 收尾）：通知渠道按主人选定启用 Windows 本机弹窗 `LocalToastNotifier`（WinRT toast，失败回退托盘气泡，spawn 失败不影响主流程），默认开启，`OPS_TOAST_DISABLED=1` 关闭；webhook 仍可选。公众号文案停在「等你点发布」时，每份文案每个本机本地日最多弹一次汇总，去重写 `data/ops/pending-publish.json`，`status.json` 与 `/admin/media` 显示「待发表 N 篇」，登记已发布后停止。
 - 模型费用自动归集（2026-12-09，ADR-093）：`model-cost` 模块与迁移 `0037`。余额用现有 DeepSeek Key 调官方接口；逐日用量由本机桥接只读打开 `platform.deepseek.com/usage`。运营循环默认 06:00 后每天一轮，同日 upsert。交付与经营页新增「模型成本」区（余额 / 本月合计 / 最近 7 天 / 最后更新与来源 / 开关与手动采集），**不进收入看板，也不自动写经营开支**。真实余额已在库内；用量页在 ego 浏览器代理不可用或需要登录时记 `skipped`。见 `docs/modules/model-cost.md`。
 - ego 采集不依赖系统代理（2026-12-09，ADR-095）：桥接每次调 ego 前只读 WinINET 代理并 TCP 探活；系统代理是本机回环但没监听时，临时在同一端口起纯转发中继（HTTP CONNECT / 绝对 URI / SOCKS5），跑完关闭，不改系统设置、不重启浏览器。结果新增 `proxy: system | direct | none | unavailable | unknown`；`unavailable` 的只读采集按 `skipped` 保留当天额度。2026-12-09 代理未监听时抖音作品数据真实采集成功（播放 7，其余 0），代理端口可连时行为不变。证据 `docs/reviews/2026-12-09-ego-proxy.md`。
+- 数据反馈与内容迭代 v1（2026-12-09，ADR-096）：`media_copies.structure_template_ids` 记录生成文案时实际注入的结构模板 id；新增 `src/modules/media/logic/feedback-service.ts`，读近 90 天已发布作品与 `media_metrics`，按小红书 / 抖音 / 公众号分开，按模板、标题长度、正文长度、话题数、配图数、发布时段分桶。单桶 ≥3 条作品且平台观测 ≥7 天才下结论，不足写「样本不足，不下结论」且不调用模型；达到门槛才让现有模型给 ≤5 条带置信度与依据样本数的建议，模型不可用只出统计表。迁移 `0039_feedback_loop.sql` 新增 `feedback_analysis_runs` / `feedback_insights`，`media_settings` 新增每周开关、星期与时间（默认周一 06:30）。同一天只保留一份结果；运营循环每周窗口跑一次。`/admin/media` 新增「数据反馈」区与手动「立即分析」，只建议，不自动改模板、不改评分。2026-12-08 真实库副本分析：样本 2 条（小红书 1 / 抖音 1 / 公众号 0），0 个平台达标，未生成建议。证据 `docs/reviews/2026-12-09-feedback-loop.md`。
 - 2026-12-07 每期自动封面与配图（自闭环第 3 项，ADR-077）：`prepareCopies` 与 `publishEpisode` 会用仓库内 `visual-templates.ts` / `visuals.ts` 生成 4 张图（小红书 3:4 封面、公众号 2.35:1 封面、流程图、数据卡或金句卡），落到 `data/ops/media-assets/episodes/<episodeId>/`；内容 hash 未变时跳过重复渲染。自动发布缺封面时停在 `manual` 并写原因，不调用桥接。Chrome 不可用只降级，不崩溃。
 - 2026-12-07 订单归因（自闭环第 5a 项）：订单同步读本机工具返回的 `item_id` / `item_title`，按「平台商品 ID → 标题精确 → 短标题 ≥ 6 字符的包含」匹配本人 `listed` / `delisted` listing，唯一高置信才写 `revenue_entries.listing_id`；命中多条或低置信进待确认，不猜。历史订单用 `npm run delivery:map-orders` 回填，默认 dry-run，`-- --apply` 才写库。`/admin/delivery` 显示已归因 / 待确认 / 未匹配。收入口径不变。
 - 2026-12-07 线索按规则自动转待审核需求（自闭环第 5b 项，ADR-080）：`media_settings.lead_auto_demand` 默认关闭；打开后粘贴导入、评论采集、单条新增写入线索时同步判断，有效字符 ≥ 8 且非纯表情 / 链接的新线索生成 1 条 `pending` 需求。来源记 `channel=lead`、`source_topic_id=lead:<leadId>`，线索回填 `demand_topic_id`；7 天内同指纹去重、每天最多 3 条，重复与超限写 `media_lead_demand_runs.skipped`。只做 pending，不送自动审核、不自动 approved、不新增长轮询。`/admin/media` 的「运营规则」可开可关。
@@ -97,7 +98,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-08 内容结构模板库 v1（ADR-091）：新增 `structure` 模块与迁移 `0036_structure_templates.sql`（`structure_templates` / `structure_samples` / `structure_runs`）。小红书 / 抖音 / B站复用选题雷达的公开搜索页与关键词，按点赞 / 播放阈值每源每轮取 ≤3 条；公众号走粘贴公开文章链接或 Bing `site:mp.weixin.qq.com <词>`。桥接只在页面内收敛结构统计（标题层级、段落数与长度、图片数量与首中尾位置、开头结尾类型），不存正文、不下图、不存作者。每平台把待归纳样本交给现有模型生成 ≤3 条 `draft` 模板；运营页 `/admin/media` 的「结构模板」区可改名、启用 / 停用，只有 `active` 模板作为「组织要求」注入公众号 / 抖音 prompt，小红书只在有模板时结构化改写；没有模板时生成路径不变。真实一轮写入小红书 3 / 公众号 3 / B站 3 条样本并生成 3 条/平台草稿，激活公众号与小红书各 1 条；抖音搜索页未读到公开条目，记 `skipped`。证据 `docs/reviews/2026-12-09-structure-templates.md`。
 - 2026-12-09 第一列「运营」入口（ADR-092）：管理员图标栏在「系统」之后新增「运营」，第二列列出需求主题 / 生成知识包 / 交付与经营 / 自媒体运营；系统目录移除原运营分组，只留概览 / 分类与标签 / 账号 / 运维。四项运营页都配页内目录，需求主题与生成知识包新补锚点与分区；窄屏目录条支持毛玻璃，不支持时回落实底。未改四个页面的接口、数据、权限判断与收入口径，首页入口不变。证据 `docs/reviews/2026-12-09-nav-ops.md`。
 - 2026-12-09 作品数据采集扩到抖音（ADR-094）：小红书维持原规则；抖音取 `platform=douyin` + `status=published`，不要求 `external_url`。桥接 `POST /metrics/collect` 按 `platform` 分支，抖音工单带 `{id,title}`，在 `media-publish` Space 只读 `creator.douyin.com/creator-micro/content/manage` 列表并滚动加载，不点开详情、不点赞 / 评论 / 关注。解析与标题匹配在 `src/modules/media/logic/douyin-metrics.ts`：计数支持千分位与 `万` / `亿` / `w`；列表标题需完全相同或以库内标题开头且边界是标点 / 空白 / 话题符号；0 命中、多条同名、一行对多作品、五项全空都 `skipped`，不猜。抖音数据写同一 `media_metrics`（`source=auto`，`note` 带「抖音创作中心」），迁移 `0038_douyin_metrics.sql` 把运行记录的平台 CHECK 扩到抖音。真实一轮：作品「应届生转行简历初筛通过法」播放 7、点赞 0、评论 0、分享 0、收藏 0，已入库。证据 `docs/reviews/2026-12-09-douyin-metrics.md`。
-- 当前测试：130 个文件（127 通过 / 3 跳过），1441 条（1436 通过 / 5 跳过）；`npm run build`（16.4.6）、`typecheck`、`lint`（0 error，23 条既有 warning，其中 1 条来自未跟踪临时脚本）、`check:theme`、`check:contrast` 均通过。
+- 当前测试：132 个文件（129 通过 / 3 跳过），1470 条（1465 通过 / 5 跳过）；`npm run build`（16.4.6）、`typecheck`、`lint`（0 error，23 条既有 warning）、`check:theme`、`check:contrast` 均通过。
 
 ## 4. 下一步做什么
 

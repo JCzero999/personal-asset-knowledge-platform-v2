@@ -17,6 +17,7 @@ import type {
   CollectionView,
   CommentSyncView,
   CopyView,
+  FeedbackRunView,
   MediaSettingsView,
   PublishedWorkStatus,
 } from "@/modules/media";
@@ -53,6 +54,11 @@ export function MediaSettingsForm({
   const [metricsAutoEnabled, setMetricsAutoEnabled] = useState(
     settings.metricsAutoEnabled,
   );
+  const [feedbackAutoEnabled, setFeedbackAutoEnabled] = useState(
+    settings.feedbackAutoEnabled,
+  );
+  const [feedbackWeekday, setFeedbackWeekday] = useState(String(settings.feedbackWeekday));
+  const [feedbackTime, setFeedbackTime] = useState(settings.feedbackTime);
   const [autoEnabled, setAutoEnabled] = useState(autoReview.enabled);
   const [channels, setChannels] = useState<string[]>(autoReview.channels);
   const [keywordText, setKeywordText] = useState(autoReview.keywords.join("，"));
@@ -87,6 +93,9 @@ export function MediaSettingsForm({
           autoScheduleEnabled,
           autoScheduleTime,
           metricsAutoEnabled,
+          feedbackAutoEnabled,
+          feedbackWeekday: Number(feedbackWeekday),
+          feedbackTime,
         }),
       });
       if (!mediaCall.ok) {
@@ -115,7 +124,7 @@ export function MediaSettingsForm({
         setError(autoCall.message);
         return;
       }
-      setMessage("已保存。自动发布只影响之后到期的期；自动排期与只读评论与自动装配下一轮生效；线索转需求对之后写入的线索生效。");
+      setMessage("已保存。自动发布只影响之后到期的期；自动排期与只读评论与自动装配下一轮生效；线索转需求对之后写入的线索生效。数据反馈按新时间每周跑一次。");
       router.refresh();
     } catch (cause) {
       setError(errorText(cause));
@@ -234,6 +243,42 @@ export function MediaSettingsForm({
             <option value="on">开启，每天只读自己小红书作品的公开数据</option>
             <option value="off">关闭，只用手动登记</option>
           </select>
+        </label>
+        <label className="field">
+          <span className="field-label">数据反馈每周自动分析</span>
+          <select
+            className="text-input"
+            value={feedbackAutoEnabled ? "on" : "off"}
+            onChange={(event) => setFeedbackAutoEnabled(event.target.value === "on")}
+          >
+            <option value="on">开启，每周固定窗口分析一次</option>
+            <option value="off">关闭，只在页面手动分析</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">数据反馈星期</span>
+          <select
+            className="text-input"
+            value={feedbackWeekday}
+            onChange={(event) => setFeedbackWeekday(event.target.value)}
+          >
+            {["周一", "周二", "周三", "周四", "周五", "周六", "周日"].map(
+              (label, index) => (
+                <option key={label} value={index + 1}>
+                  {label}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">数据反馈时间（本机时区）</span>
+          <input
+            className="text-input"
+            type="time"
+            value={feedbackTime}
+            onChange={(event) => setFeedbackTime(event.target.value)}
+          />
         </label>
         <label className="field">
           <span className="field-label">自动排期时间（本机时区）</span>
@@ -1202,6 +1247,57 @@ export function MediaLeadActions({ leadId }: { leadId: string }) {
       <button className="text-button" type="button" disabled={busy} onClick={() => void run("ignore")}>
         忽略
       </button>
+      {message ? <p className="form-hint">{message}</p> : null}
+    </div>
+  );
+}
+
+/** 数据反馈：手动「立即分析」。同日幂等由服务端保证，这里只负责触发与刷新。 */
+export function MediaFeedbackAnalyzeButton({ disabled }: { disabled?: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function run() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const call = await callJson<FeedbackRunView>("/api/admin/media/feedback/analyze", {
+        method: "POST",
+      });
+      if (!call.ok) {
+        setError(call.message);
+        return;
+      }
+      setMessage(
+        call.data.status === "insufficient"
+          ? "分析完成：样本不足，本次不下结论，只保留统计表。"
+          : call.data.llmStatus === "ok"
+            ? "分析完成，建议已更新。"
+            : "分析完成：统计表已更新，模型不可用，本次没有建议。",
+      );
+      router.refresh();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="llm-actions">
+      <button
+        className="primary-button"
+        type="button"
+        disabled={busy || disabled}
+        onClick={() => void run()}
+      >
+        {busy ? "分析中…" : "立即分析"}
+      </button>
+      {error ? <p className="form-error">{error}</p> : null}
       {message ? <p className="form-hint">{message}</p> : null}
     </div>
   );

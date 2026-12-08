@@ -7,6 +7,7 @@ import {
   MediaCopyActions,
   MediaEpisodeActions,
   MediaEpisodeForm,
+  MediaFeedbackAnalyzeButton,
   MediaLeadActions,
   MediaLeadForm,
   MediaMetricForm,
@@ -27,10 +28,15 @@ import {
 import {
   defaultAlertHistoryFile,
   defaultOpsStatusFile,
+  FEEDBACK_CONFIDENCE_LABEL,
+  FEEDBACK_DIMENSION_LABEL,
+  FEEDBACK_PLATFORM_LABEL,
   formatLocalStamp,
   latestCommentSync,
+  latestFeedbackRun,
   listCollections,
   listEpisodeSources,
+  listFeedbackInsights,
   listMetricCollectRuns,
   listMetricsWindow,
   listPendingWechatCopies,
@@ -56,6 +62,13 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const SOURCE_LABEL = { pack: "生成知识包", asset: "外库资产", free: "手写" } as const;
+const WEEKDAY_LABEL = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"] as const;
+const FEEDBACK_RUN_STATUS_LABEL: Record<string, string> = {
+  ok: "已完成",
+  partial: "统计已出，建议失败",
+  insufficient: "样本不足",
+  failed: "失败",
+};
 
 const TOC: readonly AdminTocItem[] = [
   { id: "media-overview", label: "今日概览" },
@@ -64,6 +77,7 @@ const TOC: readonly AdminTocItem[] = [
   { id: "media-episodes", label: "内容与发布" },
   { id: "media-structures", label: "结构模板" },
   { id: "media-data", label: "作品数据" },
+  { id: "media-feedback", label: "数据反馈" },
   { id: "media-leads", label: "线索与需求" },
   { id: "media-rules", label: "运营规则" },
   { id: "media-platforms", label: "平台" },
@@ -100,6 +114,8 @@ export default async function MediaPage() {
   const pendingPublish = listPendingWechatCopies(db, session.sub);
   const metricsWindow = listMetricsWindow(db, session.sub, { today, days: 7 });
   const metricCollectRuns = listMetricCollectRuns(db, session.sub, 12);
+  const feedbackRun = latestFeedbackRun(db, session.sub);
+  const feedbackInsights = feedbackRun ? listFeedbackInsights(db, feedbackRun.id) : [];
   const metricTotals = metricsWindow.reduce(
     (total, row) => ({
       views: total.views + row.views,
@@ -658,6 +674,169 @@ export default async function MediaPage() {
             </ul>
           )}
         </section>
+      </section>
+
+      <section className="admin-zone admin-anchor" id="media-feedback" aria-label="数据反馈">
+        <div className="admin-zone-head">
+          <h2>数据反馈</h2>
+          <p>
+            把近 90 天的作品数据和文案放在一起看：按平台分别统计结构模板、标题长度、正文长度、
+            话题数、配图数与发布时段。每个桶至少 3 条作品、平台观测期至少 7 天才给结论；
+            不够就写「样本不足，不下结论」。建议只给人看，不自动改模板、不改评分、不改发布流程。
+          </p>
+        </div>
+
+        <p className="operations-health" aria-label="数据反馈调度">
+          <span>
+            自动分析：{overview.settings.feedbackAutoEnabled ? "开启" : "关闭"}
+            {overview.settings.feedbackAutoEnabled
+              ? `，每周${
+                  WEEKDAY_LABEL[overview.settings.feedbackWeekday - 1] ??
+                  `第 ${overview.settings.feedbackWeekday} 天`
+                } ${overview.settings.feedbackTime} 跑一次`
+              : "，只能在页面手动分析"}
+          </span>
+          <span className="health-sep">·</span>
+          <span>同一天只保留一份结果；可在「运营规则」里改时间或关闭。</span>
+        </p>
+
+        {canWrite ? <MediaFeedbackAnalyzeButton /> : null}
+
+        {!feedbackRun ? (
+          <div className="empty-state">
+            <div className="empty-copy">
+              <strong>还没有数据反馈分析</strong>
+              <p>
+                先发布作品并记录数据；达到样本门槛后，点「立即分析」或等每周自动分析。
+                样本不足时只会给出统计表和提示，不会编造结论。
+              </p>
+            </div>
+          </div>
+        ) : (
+          <>
+            <section className="panel" aria-label="上次数据反馈分析">
+              <div className="panel-heading">
+                <div>
+                  <h2>上次分析</h2>
+                  <p>
+                    {formatLocalStamp(feedbackRun.finishedAt) ?? feedbackRun.finishedAt} ·{" "}
+                    {FEEDBACK_RUN_STATUS_LABEL[feedbackRun.status] ?? feedbackRun.status} ·
+                    窗口 {feedbackRun.windowDays} 天（{feedbackRun.summary.startDate} 至{" "}
+                    {feedbackRun.summary.endDate}）· 样本 {feedbackRun.sampleCount} 条 ·{" "}
+                    达到门槛的平台 {feedbackRun.sufficientPlatforms} 个
+                  </p>
+                </div>
+                <span className="meta-chip">
+                  {feedbackRun.trigger === "weekly" ? "每周自动" : "手动"}
+                </span>
+              </div>
+              {feedbackRun.reason ? <p className="form-hint">{feedbackRun.reason}</p> : null}
+              {feedbackRun.llmStatus !== "ok" ? (
+                <p className="form-hint">
+                  {feedbackRun.llmStatus === "skipped"
+                    ? "本次没有调用模型，只出统计表。"
+                    : "模型调用失败，本次只出统计表。"}
+                </p>
+              ) : null}
+            </section>
+
+            {feedbackInsights.length > 0 ? (
+              <section className="panel" aria-label="数据反馈建议">
+                <div className="panel-heading">
+                  <div>
+                    <h2>建议（{feedbackInsights.length} 条）</h2>
+                    <p>
+                      来自模型对达到门槛的分桶对比。置信度与依据样本数一并标出；这些只是建议，
+                      不会自动修改任何模板或设置。
+                    </p>
+                  </div>
+                </div>
+                <ul className="form-hint">
+                  {feedbackInsights.map((insight) => (
+                    <li key={insight.id}>
+                      <strong>{FEEDBACK_PLATFORM_LABEL[insight.platform]}</strong>{" "}
+                      {insight.text}
+                      <span className="health-sep"> · </span>
+                      置信度 {FEEDBACK_CONFIDENCE_LABEL[insight.confidence]}
+                      <span className="health-sep"> · </span>
+                      依据 {insight.sampleCount} 条
+                      {insight.basis.length > 0 ? `（${insight.basis.join("、")}）` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : (
+              <p className="form-hint">
+                {feedbackRun.summary.platforms.every((platform) => !platform.sufficient)
+                  ? "本期没有平台达到样本门槛，按约定不下结论，也没有建议。"
+                  : "本期没有可展示的建议；统计表仍保留在下面。"}
+              </p>
+            )}
+
+            {feedbackRun.summary.platforms.map((platform) => (
+              <section
+                className="panel admin-table-panel"
+                key={platform.platform}
+                aria-label={`${platform.label}数据反馈统计`}
+              >
+                <div className="panel-heading">
+                  <div>
+                    <h2>{platform.label}</h2>
+                    <p>
+                      带数据的已发布作品 {platform.works} 条 · 观测期{" "}
+                      {platform.observationDays} 天 ·{" "}
+                      {platform.sufficient ? (
+                        <span>样本达到门槛，可以看分桶对比。</span>
+                      ) : (
+                        <span className="health-warn">样本不足，不下结论。</span>
+                      )}
+                      {platform.reason ? ` ${platform.reason}` : ""}
+                    </p>
+                  </div>
+                </div>
+                {platform.buckets.length === 0 ? (
+                  <p className="form-hint">这个平台在窗口内还没有带数据的已发布作品。</p>
+                ) : (
+                  <div className="admin-table-scroll">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">维度</th>
+                          <th scope="col">分桶</th>
+                          <th scope="col">作品</th>
+                          <th scope="col">均赞</th>
+                          <th scope="col">均藏</th>
+                          <th scope="col">均评</th>
+                          <th scope="col">均享</th>
+                          <th scope="col">均浏览</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {platform.buckets.map((bucket) => (
+                          <tr key={`${bucket.dimension}-${bucket.key}`}>
+                            <td>{FEEDBACK_DIMENSION_LABEL[bucket.dimension]}</td>
+                            <td>
+                              {bucket.label}
+                              {bucket.sufficient ? null : (
+                                <span className="health-warn"> 样本不足</span>
+                              )}
+                            </td>
+                            <td>{bucket.works}</td>
+                            <td>{bucket.likesAvg}</td>
+                            <td>{bucket.collectsAvg}</td>
+                            <td>{bucket.commentsAvg}</td>
+                            <td>{bucket.sharesAvg}</td>
+                            <td>{bucket.viewsAvg === null ? "—" : bucket.viewsAvg}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ))}
+          </>
+        )}
       </section>
 
       <section className="admin-zone admin-anchor" id="media-leads" aria-label="线索与需求">

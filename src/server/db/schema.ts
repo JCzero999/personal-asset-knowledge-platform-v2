@@ -1216,6 +1216,12 @@ export const mediaSettings = sqliteTable(
     autoScheduleTime: text("auto_schedule_time").notNull().default("20:00"),
     /** 1 = 运营循环每天只读采集自己已发布作品的公开数据；默认开启（ADR-084）。 */
     metricsAutoEnabled: integer("metrics_auto_enabled").notNull().default(1),
+    /** 1 = 运营循环每周固定窗口跑一次数据反馈分析；默认开启（ADR-096）。 */
+    feedbackAutoEnabled: integer("feedback_auto_enabled").notNull().default(1),
+    /** 每周自动分析的本地星期：1=周一 … 7=周日；默认周一。 */
+    feedbackWeekday: integer("feedback_weekday").notNull().default(1),
+    /** 每周自动分析的本地时间，`HH:mm`；默认 06:30。 */
+    feedbackTime: text("feedback_time").notNull().default("06:30"),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
@@ -1310,6 +1316,8 @@ export const mediaCopies = sqliteTable(
     tags: text("tags").notNull().default("[]"),
     /** JSON 字符串数组，按发布顺序排列的本地图片路径；空数组时退回 cover_path。 */
     images: text("images").notNull().default("[]"),
+    /** 生成这份文案时实际注入的结构模板 id，JSON 字符串数组；未注入时为空数组（ADR-096）。 */
+    structureTemplateIds: text("structure_template_ids").notNull().default("[]"),
     collectionId: text("collection_id"),
     coverPath: text("cover_path"),
     mediaPath: text("media_path"),
@@ -1570,6 +1578,113 @@ export const mediaLeadDemandRuns = sqliteTable(
 
 export type MediaLeadDemandRunRow = typeof mediaLeadDemandRuns.$inferSelect;
 export type NewMediaLeadDemandRunRow = typeof mediaLeadDemandRuns.$inferInsert;
+
+/**
+ * 数据反馈与内容迭代的一次分析（ADR-096）。
+ *
+ * 只读汇总近 N 天的已发布作品与作品数据，按平台分别分桶；统计表与
+ * 「样本是否足够」写进 summary。一天最多一行，手动与每周任务共用，
+ * 同日重复触发直接返回已有结果。不改评分、收入口径与发布流程。
+ */
+export const feedbackAnalysisRuns = sqliteTable(
+  "feedback_analysis_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    /** 本地日期 `YYYY-MM-DD`，用于同日幂等。 */
+    runDate: text("run_date").notNull(),
+    trigger: text("trigger").notNull(),
+    status: text("status").notNull(),
+    llmStatus: text("llm_status").notNull(),
+    windowDays: integer("window_days").notNull().default(90),
+    sampleCount: integer("sample_count").notNull().default(0),
+    sufficientPlatforms: integer("sufficient_platforms").notNull().default(0),
+    /** JSON：各平台分桶统计与门槛结论。 */
+    summary: text("summary").notNull().default("{}"),
+    reason: text("reason"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check("feedback_analysis_runs_date_check", sql`length(run_date) = 10`),
+    check(
+      "feedback_analysis_runs_trigger_check",
+      sql`trigger in ('manual', 'weekly')`,
+    ),
+    check(
+      "feedback_analysis_runs_status_check",
+      sql`status in ('ok', 'partial', 'insufficient', 'failed')`,
+    ),
+    check(
+      "feedback_analysis_runs_llm_status_check",
+      sql`llm_status in ('ok', 'skipped', 'failed')`,
+    ),
+    check(
+      "feedback_analysis_runs_window_check",
+      sql`window_days between 1 and 365`,
+    ),
+    check("feedback_analysis_runs_reason_check", sql`reason IS NULL OR length(reason) <= 300`),
+    uniqueIndex("feedback_analysis_runs_owner_date_uq").on(table.ownerSub, table.runDate),
+    index("feedback_analysis_runs_owner_finished_idx").on(
+      table.ownerSub,
+      table.finishedAt,
+    ),
+  ],
+);
+
+export type FeedbackAnalysisRunRow = typeof feedbackAnalysisRuns.$inferSelect;
+export type NewFeedbackAnalysisRunRow = typeof feedbackAnalysisRuns.$inferInsert;
+
+/**
+ * 数据反馈的 AI 建议（ADR-096）。
+ *
+ * 每条建议带平台、置信度与依据样本数；只供人看，不自动修改模板、
+ * 不自动调整评分或发布设置。模型不可用时没有建议行，统计表照常保留。
+ */
+export const feedbackInsights = sqliteTable(
+  "feedback_insights",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => feedbackAnalysisRuns.id),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    rank: integer("rank").notNull(),
+    text: text("text").notNull(),
+    confidence: text("confidence").notNull(),
+    sampleCount: integer("sample_count").notNull(),
+    /** JSON 字符串数组：建议引用的分桶键，用于人回查。 */
+    basis: text("basis").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check(
+      "feedback_insights_platform_check",
+      sql`platform in ('xiaohongshu', 'douyin', 'wechat_mp')`,
+    ),
+    check("feedback_insights_rank_check", sql`rank between 1 and 5`),
+    check(
+      "feedback_insights_text_check",
+      sql`length(text) >= 4 AND length(text) <= 300`,
+    ),
+    check(
+      "feedback_insights_confidence_check",
+      sql`confidence in ('low', 'medium', 'high')`,
+    ),
+    check("feedback_insights_sample_check", sql`sample_count >= 0`),
+    index("feedback_insights_run_idx").on(table.runId, table.rank),
+    index("feedback_insights_owner_platform_idx").on(
+      table.ownerSub,
+      table.platform,
+      table.createdAt,
+    ),
+  ],
+);
+
+export type FeedbackInsightRow = typeof feedbackInsights.$inferSelect;
+export type NewFeedbackInsightRow = typeof feedbackInsights.$inferInsert;
 
 /**
  * 只读评论采集的一轮记录（ADR-074）。

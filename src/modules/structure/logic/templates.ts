@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { NotFoundError, ValidationError } from "@/domain/errors";
 import { testBaseUrl } from "@/lib/llm-settings";
@@ -249,6 +249,27 @@ export function listStructureTemplates(
     .where(and(...conditions))
     .orderBy(desc(structureTemplates.updatedAt), desc(structureTemplates.id))
     .limit(100)
+    .all()
+    .map(toTemplateView);
+}
+
+/** 只读指定 id 的模板，含已归档；给数据反馈回查模板名与版本用（ADR-096）。 */
+export function listStructureTemplatesByIds(
+  db: AppDatabase,
+  ownerSub: string,
+  ids: string[],
+): StructureTemplateView[] {
+  const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.trim()))];
+  if (unique.length === 0) return [];
+  return db
+    .select()
+    .from(structureTemplates)
+    .where(
+      and(
+        eq(structureTemplates.ownerSub, ownerSub),
+        inArray(structureTemplates.id, unique.slice(0, 100)),
+      ),
+    )
     .all()
     .map(toTemplateView);
 }

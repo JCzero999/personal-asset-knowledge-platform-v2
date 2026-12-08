@@ -3277,3 +3277,82 @@ curl -s -X PUT $BASE/api/settings/import \
 归属只认会话里的 `sub`。请求体里写别人的 `ownerSub` 不会改查询范围。
 
 没有这些写入工具：评分、实践、复核、上传、同步、图谱写入、图增强问答、原文二进制下载。那些仍走原来的接口。`get_lifecycle_status` 只报告评分队列有没有停住。
+
+---
+
+## 16. 数据反馈（ADR-096）
+
+只读归因 + 可选建议。读取近 N 天（默认 90）已发布作品的 `media_metrics` 与文案属性，按平台分别统计；不改评分、收入口径、发布流程与结构模板。
+
+### 16.1 `POST /api/admin/media/feedback/analyze`
+
+**权限**：`settings:write`。
+
+**请求体**：无。窗口固定默认 90 天，手动触发固定 `trigger=manual`。
+
+**成功**：`200`，返回本次分析结果：
+
+```json
+{
+  "id": "01J...",
+  "runDate": "2026-12-09",
+  "trigger": "manual",
+  "status": "ok | partial | insufficient | failed",
+  "llmStatus": "ok | skipped | failed",
+  "windowDays": 90,
+  "sampleCount": 2,
+  "sufficientPlatforms": 0,
+  "summary": {
+    "windowDays": 90,
+    "startDate": "2026-09-11",
+    "endDate": "2026-12-09",
+    "templates": {},
+    "platforms": [
+      {
+        "platform": "xiaohongshu",
+        "label": "小红书",
+        "works": 1,
+        "observationDays": 3,
+        "sufficient": false,
+        "reason": "样本不足：只有 1 条带数据的已发布作品（至少 3 条）；观测期 3 天（至少 7 天），不下结论",
+        "buckets": [
+          {
+            "dimension": "template | titleLength | bodyLength | tagCount | imageCount | publishHour",
+            "key": "tpl-... | none | 11-20 | 300-599 | 3-5 | 2-3 | 12-17",
+            "label": "小红书清单开场法",
+            "works": 1,
+            "likesAvg": 4,
+            "collectsAvg": 4,
+            "commentsAvg": 1,
+            "sharesAvg": 0,
+            "viewsAvg": null,
+            "sufficient": false
+          }
+        ]
+      }
+    ]
+  },
+  "reason": "没有平台同时满足每桶 ≥3 条作品且观测 ≥7 天，样本不足，不下结论",
+  "startedAt": "2026-12-09T06:30:02.000Z",
+  "finishedAt": "2026-12-09T06:30:03.000Z"
+}
+```
+
+- 同一天已有非 `failed` 结果时，直接返回已有结果，不重复写入。
+- 没有平台达到门槛：`status=insufficient`、`llmStatus=skipped`，`reason` 写明「样本不足，不下结论」，不产生建议。
+- 模型未配置 / 读取失败：`llmStatus=skipped`，统计表照常返回。
+- 模型调用失败或输出不合格：`status=partial`、`llmStatus=failed`，统计表照常返回。
+
+**失败**：未登录 401；没有 `settings:write` 403；其余错误沿用第 1.4 节信封。
+
+### 16.2 相关设置
+
+`PATCH /api/admin/media/settings` 新增三个可选字段：
+
+| 字段 | 取值 | 默认 | 说明 |
+|------|------|------|------|
+| `feedbackAutoEnabled` | 布尔 | `true` | 是否允许运营循环每周自动分析 |
+| `feedbackWeekday` | 1–7 | `1` | 1=周一 … 7=周日 |
+| `feedbackTime` | `HH:mm` | `"06:30"` | 本机时区 |
+
+`GET /api/admin/media/settings` 会一并返回这三个字段。建议列表没有单独接口，随页面读取 `feedback_analysis_runs` / `feedback_insights` 展示。

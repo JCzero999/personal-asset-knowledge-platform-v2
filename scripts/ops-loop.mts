@@ -28,6 +28,7 @@ import {
   runAutoMetricCollectTick,
   runMediaTick,
   runPendingPublishReminder,
+  runWeeklyFeedbackTick,
   safeRunOpsHealthCheck,
 } from "../src/modules/media";
 import type { ActorContext } from "../src/server/authz";
@@ -381,6 +382,32 @@ async function tickOnce(): Promise<void> {
       };
     }
 
+    // 数据反馈（ADR-096）：每周固定窗口跑一次，默认周一 06:30；同一天只保留一份结果。
+    let feedback: unknown = null;
+    try {
+      const result = await runWeeklyFeedbackTick(handle.db, ownerActor);
+      if (result) {
+        feedback = {
+          status: result.status,
+          reason: result.reason,
+          runId: result.run?.id ?? null,
+          sampleCount: result.run?.sampleCount ?? 0,
+          sufficientPlatforms: result.run?.sufficientPlatforms ?? 0,
+          insights: result.run?.llmStatus ?? null,
+        };
+        console.log(
+          stamp(),
+          "数据反馈分析：",
+          result.status,
+          result.run ? `样本 ${result.run.sampleCount} 条` : result.reason,
+        );
+      }
+    } catch (error) {
+      // 分析失败不能拖垮主 tick；页面仍能看到上一次结果。
+      console.log(stamp(), "数据反馈分析失败：", error);
+      feedback = { status: "failed", reason: String(error).slice(0, 200) };
+    }
+
     // 公众号永远停在「发表」前由人点；每份文案每个本地日最多弹一次汇总。
     let pendingPublish: unknown = null;
     try {
@@ -468,6 +495,7 @@ async function tickOnce(): Promise<void> {
       comments,
       metricsCollect,
       modelCost,
+      feedback,
       pendingPublish,
       bridge,
       checks: health.ok ? health.result.checks : [],
