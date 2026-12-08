@@ -108,21 +108,26 @@
 - 文案：`prepareCopies` 为抖音生成短标题、口语化正文和 3–5 个话题。正文走 `douyin-copy.ts` 的模型改写，复用公众号已经验证过的去 AI 味规则（不编造、不对仗、不破折号、不 Markdown、不方框）；模型不可用或输出不合格时退回纯文本正文。话题由模型给，少给时用同一套确定性抽取补齐，仍不够就按实际数量发，不为凑数造无关标签。
 - 发布：自动模式与小红书同规则——到点、桥接可用、有封面和正文图才发；缺图停在 `manual` 并写原因。失败（登录态失效 / 页面改版 / ego 无结果）返回 `manual`，不点发布、不写假 URL；桥接抛错或超时只记 `failed`，页面可见。已经全部停在 `manual` 的期不会被下一轮 tick 自动重发；修好登录 / 桥接后在页面点发布或重新排期，避免每 10 分钟重复开浏览器。
 - 登录：首次需要在本机 ego lite 的 `media-publish` Space 扫码一次（`npm run media:login` 会同时打开小红书、公众号和抖音创作中心）。登录态只留在这个 Space，平台数据库不存账号密码或 Cookie。
-- 边界：只发布本系统生成的文案与图片；不批量、不多账号、不改平台资料；每轮沿用桥接既有节奏，一个工单一次；不做视频、不采集抖音数据。
+- 边界：只发布本系统生成的文案与图片；不批量、不多账号、不改平台资料；每轮沿用桥接既有节奏，一个工单一次；不做视频。作品数据采集是另一条只读路径，见下节。
 - 真实发布验证（2026-12-08）：修掉生成脚本的顶层 `return`、非法 `keep: true`、运行时没有 `absolute()` 三个问题后，用 `publishEpisode(..., { mode: "auto" })` 真实发出 `01M95BNJCGDTFNE03SRH5XDD9G` 的抖音图文（3 张图 + 标题 + 话题）。创作者中心「内容管理 → 作品」列表出现该作品，状态「审核中」；`external_url` 平台列表不暴露公开链接，记 `null`。桥接最初只认「发布成功」toast，会把跳到内容管理页的成功误判成失败，现已改为「跳到 `/content/manage` 且列表出现本标题」也算成功。证据 `docs/reviews/2026-12-08-douyin-u4.md`。
-- 生成脚本约束：桥接写出的 `.mjs` 由 ego lite 用 `await import(fileUrl)` 当 ES module 加载——顶层不能 `return`（要直接调用再 `process.exit`），不能依赖桥接进程里的 `absolute()`（路径在生成时先转绝对路径），`task.finish({ keep })` 只接受数组或 `"all"`，不能写 `true`。stdout 是异步管道，`emit` 后立刻 `process.exit` 会丢结果，必须留一个短暂 flush。六类脚本（小红书 / 抖音 / 公众号页面 / 评论 / 指标 / 雷达）由 `tests/scripts/media-bridge-scripts.test.ts` 用 `--dump-scripts` + `node --check` 守住。
+- 生成脚本约束：桥接写出的 `.mjs` 由 ego lite 用 `await import(fileUrl)` 当 ES module 加载——顶层不能 `return`（要直接调用再 `process.exit`），不能依赖桥接进程里的 `absolute()`（路径在生成时先转绝对路径），`task.finish({ keep })` 只接受数组或 `"all"`，不能写 `true`。stdout 是异步管道，`emit` 后立刻 `process.exit` 会丢结果，必须留一个短暂 flush。十类脚本（小红书 / 抖音 / 公众号页面 / 评论 / 小红书指标 / 抖音指标 / 模型用量 / 雷达 / 公众号结构 / 小红书结构）由 `tests/scripts/media-bridge-scripts.test.ts` 用 `--dump-scripts` + `node --check` 守住。
 
-## 作品数据自动采集（ADR-084）
+## 作品数据自动采集（ADR-084 / ADR-094）
 
-- 范围：只取本人 `media_copies` 里 `platform=xiaohongshu`、状态 `published`、有 `external_url` 的作品；不读他人作品、不读创作后台、不读私信。本轮只做小红书，公众号 / 抖音后续单独立项。
+- 范围：只取本人已发布作品。小红书仍是 `platform=xiaohongshu`、状态 `published`、有 `external_url`；抖音是 `platform=douyin`、状态 `published`，**不要求 `external_url`**。不读他人作品、不读私信；抖音只读自己创作中心的内容管理列表。
 - 开关：`media_settings.metrics_auto_enabled`（页面 `metricsAutoEnabled`，默认开启，主人 2026-12-07 已批）。`/admin/media` 的「运营规则」可关；关闭后不调用桥接、不写业务表，人工登记照常。
-- 调度：沿用每日判定，运营循环在本地时间过了 `05:20`（`METRICS_COLLECT_HOUR` 可改小时）且当天没跑过成功 / 失败轮次时跑一轮；每轮最多 5 个作品，按「最久没读」排序，因此积压作品按天轮转。每个作品当天成功或失败过就不再自动重读；skipped 行不算「今天已尝试」，同一作品 skipped 后至少隔 30 分钟才重试，每天最多尝试 3 次（含 skipped）。整轮 skipped 不占用当天额度，下一轮循环会再试。
+- 调度：沿用每日判定，运营循环在本地时间过了 `05:20`（`METRICS_COLLECT_HOUR` 可改小时）且当天没跑过成功 / 失败轮次时跑一轮；两个平台各自最多 5 个作品，按「最久没读」排序，因此积压作品按天轮转。每个作品当天成功或失败过就不再自动重读；skipped 行不算「今天已尝试」，同一作品 skipped 后至少隔 30 分钟才重试，每天最多尝试 3 次（含 skipped）。整轮全部 skipped 不占用当天额度，下一轮循环会再试；任一平台写入成功则视为当天已跑。
 - 候选排除：当天已有任何数据（人工或自动）的作品、当天已经成功 / 失败试过的作品、跳过不足 30 分钟或今天已试满 3 次的作品。自动采集不会覆盖人工值；人工在同一天后登记会覆盖自动值并把来源改回 `manual`。
-- 桥接：`POST /metrics/collect` 只接受 1–5 条小红书公开笔记链接，用同一个 `media-publish` Space 从自己的主页点开笔记（直接打开链接缺 `xsec_token` 会 404），只滚动与读取，不点赞、不收藏、不评论、不关注。
-- 字段映射：点赞 → `likes`；收藏 → `collects`（迁移 `0032` 新增）；评论 → `comments`。浏览优先读 `.view-count` 或正文「N 浏览」，读不到桥接返回 `null`，平台写 `views=0` 并在 `note` 写「浏览未公开」，不填猜测值；分享与涨粉公开页不提供，记 0。
-- 失败与降级：点赞 / 收藏 / 评论任一读不到，整条记 `failed`，不把 0 当真实值；登录态缺失、桥接没起、页面打不开、页面改版都记 `skipped` / `failed` 并写原因，不报 500、不伪造成功。
-- 可见性：`status.json` 的 `metricsCollect` 记录本轮状态、尝试 / 成功 / 跳过 / 失败与原因；`/admin/media` 的「作品数据自动采集」区列出最近 12 条尝试，作品数据表增加「收藏」与「来源」列。
-- 幂等：仍以 `(copy_id, collected_at)` 为唯一键，同一天同一作品只保留一行；自动与人工共用 `media_metrics` 与同一写入路径。
+- 桥接：`POST /metrics/collect` 接受 `platform=xiaohongshu | douyin`。
+  - 小红书：1–5 条公开笔记链接，用同一个 `media-publish` Space 从自己的主页点开笔记（直接打开链接缺 `xsec_token` 会 404），只滚动与读取，不点赞、不收藏、不评论、不关注。
+  - 抖音：1–5 条作品 `{id,title}`，在同一个 Space 打开 `https://creator.douyin.com/creator-micro/content/manage`，按 ADR-085 接管空闲空间，只读内容管理列表并滚动加载；不点开作品详情、不点赞 / 评论 / 关注、不改设置。
+- 字段映射：
+  - 小红书：点赞 → `likes`；收藏 → `collects`（迁移 `0032` 新增）；评论 → `comments`。浏览优先读 `.view-count` 或正文「N 浏览」，读不到桥接返回 `null`，平台写 `views=0` 并在 `note` 写「浏览未公开」，不填猜测值；分享与涨粉公开页不提供，记 0。
+  - 抖音：列表里的播放 / 点赞 / 评论 / 分享 / 收藏分别写 `views` / `likes` / `comments` / `shares` / `collects`；`note` 固定带「抖音创作中心」，列表未显示的字段写 0 并逐项写「列表未显示：…」。计数支持千分位与 `万` / `亿` / `w`。
+- 标题匹配（抖音）：列表标题常是「标题 + 正文首行 + 话题」。先做 NFKC、首尾去空白、连续空白压缩；完全相同，或以库内标题开头且后一个字符是空白 / 标点 / 话题符号，才算命中（避免「简历」误吃「简历修改」）。0 条命中、多条同名、同一条列表行对上多个作品都记 `skipped` 并写原因；命中但五项计数全空也记 `skipped`（可能改版），不写全 0 假数据。解析与匹配在 `logic/douyin-metrics.ts`，单测覆盖。
+- 失败与降级：小红书点赞 / 收藏 / 评论任一读不到，整条记 `failed`；抖音只要读到任意一个计数就写库，五项全空记 `failed`。登录态缺失、桥接没起、页面打不开、页面改版、代理 / 断网都记 `skipped` / `failed` 并写原因，不报 500、不伪造成功；一个平台不可用不拖垮另一个平台。
+- 可见性：`status.json` 的 `metricsCollect` 记录本轮状态、尝试 / 成功 / 跳过 / 失败与原因；`/admin/media` 的「作品数据自动采集」区列出最近 12 条尝试并标明平台，作品数据表有「平台」「收藏」与「来源」列。
+- 幂等：仍以 `(copy_id, collected_at)` 为唯一键，同一天同一作品只保留一行；自动与人工共用 `media_metrics` 与同一写入路径。运行记录表的平台约束由迁移 `0038_douyin_metrics.sql` 扩到 `('xiaohongshu','douyin')`。
 
 ## 边界
 
@@ -133,7 +138,7 @@
 - 抖音图文（ADR-082）用同一个 `media-publish` Space：打开创作中心「发布图文」，上传本系统生成的 3:4 封面与正文图，填短标题、口语正文和 3–5 个话题，再点发布。登录态失效、找不到图片入口 / 标题 / 正文编辑框、找不到可点的发布按钮，都返回 `manual` 并说明原因，不点发布、不写假 URL；ego lite 没返回结果也按「等你点发布」降级，不伪造成功。只做图文，不做视频、不多账号、不批量；一个工单一次。
 - 视频号在注册表里标 `planned`，本轮不发布。抖音的「视频」形态也不做。
 - 阅读与互动只进 `media_metrics`，不写收入看板。
-- 作品数据来自人工登记与只读自动采集（ADR-084 / ADR-085）：自动采集只读自己已发布的小红书作品公开页，每次最多 5 个、每个作品每天最多尝试 3 次，默认开启、可一键关；skipped 不占当天额度，30 分钟后可重试；不采集他人作品、不绕过验证码、不写假数据。只读评论是另一条窄例外，见下一条。
+- 作品数据来自人工登记与只读自动采集（ADR-084 / ADR-085 / ADR-094）：自动采集只读自己已发布的小红书公开页和抖音创作中心内容管理列表，两个平台每次各最多 5 个、每个作品每天最多尝试 3 次，默认开启、可一键关；skipped 不占当天额度，30 分钟后可重试；不采集他人作品、不打开作品详情、不点赞 / 评论 / 关注、不绕过验证码、不写假数据。只读评论是另一条窄例外，见下一条。
 - 只读评论是「采集侧不绑个人账号」的窄例外（ADR-074 / ADR-085）：默认关闭；只读自己已发布作品；不回复、不点赞、不关注、不发私信；只接受小红书笔记链接；每次 5 条作品 / 50 条评论，作品间至少 2.5 秒，失败或跳过退避 30 分钟后可重试；桥接或登录不可用、笔记打不开都记 `skipped`，不报 500，也不把 0 条当成读取成功。
 - 线索自动转需求默认关闭（ADR-080）：只在新线索写入时同步判断，不新增长轮询；只创建 `pending`，不自动审核通过、不自动装配或发布；不存评论者身份。关闭时线索仍只在箱里等人工转。
 - 线索不保存评论者名字、账号、头像；不直接进知识库。只读采集的一轮记录也只存计数与原因，不存评论原文或桥接原始响应。
@@ -141,10 +146,10 @@
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql` 与 `drizzle/0032_metrics_auto.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql`、`drizzle/0032_metrics_auto.sql` 与 `drizzle/0038_douyin_metrics.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082、ADR-084、ADR-085。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082、ADR-084、ADR-085、ADR-094。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。

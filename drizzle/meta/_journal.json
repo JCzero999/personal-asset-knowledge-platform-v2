@@ -267,6 +267,13 @@
       "when": 1796785200000,
       "tag": "0037_model_cost",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796871600000,
+      "tag": "0038_douyin_metrics",
+      "breakpoints": true
     }
   ]
 }

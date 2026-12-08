@@ -32,7 +32,7 @@ function generateScripts(): Record<string, string> {
 }
 
 describe("media-bridge 生成脚本语法", () => {
-  it("九类脚本都是合法 ES module，且 finish 的 keep 值合法", () => {
+  it("十类脚本都是合法 ES module，且 finish 的 keep 值合法", () => {
     const scripts = generateScripts();
     const names = [
       "xiaohongshu",
@@ -40,6 +40,7 @@ describe("media-bridge 生成脚本语法", () => {
       "wechat_mp_page",
       "xhs_comments",
       "metrics",
+      "metrics_douyin",
       "model_cost_usage",
       "radar",
       "structure_wechat",

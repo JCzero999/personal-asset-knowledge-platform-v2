@@ -14,6 +14,7 @@ import {
   saveMediaSettings,
   runAutoMetricCollectTick,
   METRICS_SKIP_RETRY_MS,
+  MetricsBridgeUnavailableError,
   type MediaMetricsBridge,
   type MetricsCollectItem,
   type MetricsCollectRequest,
@@ -40,10 +41,14 @@ class FakeMetricsBridge implements MediaMetricsBridge {
   calls: MetricsCollectRequest[] = [];
   result: MetricsCollectResult = { ok: true, results: [] };
   error: Error | null = null;
+  /** 只让某个平台的调用抛错，用来验证一个平台失败不拖垮另一个。 */
+  errorPlatform: MetricsCollectRequest["platform"] | null = null;
 
   async collect(request: MetricsCollectRequest): Promise<MetricsCollectResult> {
     this.calls.push(request);
-    if (this.error) throw this.error;
+    if (this.error && (!this.errorPlatform || this.errorPlatform === request.platform)) {
+      throw this.error;
+    }
     return this.result;
   }
 }
@@ -51,7 +56,10 @@ class FakeMetricsBridge implements MediaMetricsBridge {
 async function seedPublished(
   handle: DatabaseHandle,
   title: string,
-  options: { platform?: "xiaohongshu" | "wechat_mp"; published?: boolean } = {},
+  options: {
+    platform?: "xiaohongshu" | "wechat_mp" | "douyin";
+    published?: boolean;
+  } = {},
 ): Promise<string> {
   const platform = options.platform ?? "xiaohongshu";
   const episode = await createEpisode(handle.db, actor, {
@@ -67,11 +75,35 @@ async function seedPublished(
     result.copies.find((item) => item.platform === platform) ??
     listCopies(handle.db, episode.id)[0]!;
   if (options.published !== false) {
-    markCopyPublished(handle.db, actor, copy.id, {
-      externalUrl: `https://www.xiaohongshu.com/explore/${title}`,
-    });
+    markCopyPublished(
+      handle.db,
+      actor,
+      copy.id,
+      platform === "xiaohongshu"
+        ? { externalUrl: `https://www.xiaohongshu.com/explore/${title}` }
+        : {},
+    );
   }
   return copy.id;
+}
+
+/** 抖音候选：返回库里的真实标题，用来验证服务端按标题把工单交给桥接。 */
+async function seedDouyinPublished(
+  handle: DatabaseHandle,
+  title: string,
+): Promise<{ id: string; title: string }> {
+  const episode = await createEpisode(handle.db, actor, {
+    sourceKind: "free",
+    title,
+    topicText: `${title} 主题`,
+    bodyMarkdown: `# ${title}\n\n先改最近一段经历。`,
+  });
+  const result = await prepareCopies(handle.db, actor, episode.id, {
+    platforms: ["douyin"],
+  });
+  const copy = result.copies.find((item) => item.platform === "douyin")!;
+  markCopyPublished(handle.db, actor, copy.id, {});
+  return { id: copy.id, title: copy.title };
 }
 
 function okItem(
@@ -126,6 +158,153 @@ describe("作品数据自动采集（ADR-084）", () => {
     expect(bridge.calls).toHaveLength(1);
     expect(bridge.calls[0]?.works.map((work) => work.id)).toEqual([published]);
     expect(bridge.calls[0]?.works[0]?.url).toContain("xiaohongshu.com");
+  });
+
+  it("抖音已发布作品不要求 external_url，按标题交给桥接", async () => {
+    const douyin = await seedDouyinPublished(handle, "抖音作品");
+    const bridge = new FakeMetricsBridge();
+    bridge.result = {
+      ok: true,
+      results: [
+        {
+          id: douyin.id,
+          status: "ok",
+          views: 7,
+          likes: 0,
+          comments: 0,
+          shares: 0,
+          collects: 0,
+          publishedAt: "2026-12-08",
+        },
+      ],
+    };
+
+    const outcome = await collectAutoMetrics(handle.db, actor, { bridge, now });
+
+    expect(bridge.calls).toHaveLength(1);
+    expect(bridge.calls[0]).toMatchObject({ platform: "douyin" });
+    expect(bridge.calls[0]?.works[0]).toEqual({ id: douyin.id, title: douyin.title });
+    expect(bridge.calls[0]?.works[0]?.url).toBeUndefined();
+    expect(outcome.status).toBe("ok");
+    expect(outcome.collected).toBe(1);
+    const rows = listMetricsWindow(handle.db, actor.sub, { today: "2026-12-07" });
+    expect(rows[0]).toMatchObject({
+      copyId: douyin.id,
+      platform: "douyin",
+      views: 7,
+      likes: 0,
+      comments: 0,
+      shares: 0,
+      collects: 0,
+      source: "auto",
+    });
+    expect(rows[0]?.note).toContain("抖音创作中心");
+  });
+
+  it("抖音列表缺字段时按实际写，0 不冒充：备注列出未显示字段", async () => {
+    const douyin = await seedDouyinPublished(handle, "缺字段作品");
+    const bridge = new FakeMetricsBridge();
+    bridge.result = {
+      ok: true,
+      results: [
+        {
+          id: douyin.id,
+          status: "ok",
+          views: 12000,
+          likes: 34,
+          comments: 5,
+          shares: null,
+          collects: null,
+          publishedAt: "2026-12-08",
+        },
+      ],
+    };
+
+    await collectAutoMetrics(handle.db, actor, { bridge, now });
+
+    const rows = listMetricsWindow(handle.db, actor.sub, { today: "2026-12-07" });
+    expect(rows[0]).toMatchObject({ views: 12000, likes: 34, comments: 5, shares: 0, collects: 0 });
+    expect(rows[0]?.note).toContain("抖音创作中心");
+    expect(rows[0]?.note).toContain("分享");
+    expect(rows[0]?.note).toContain("收藏");
+  });
+
+  it("小红书与抖音各发一批桥接工单，每平台最多 5 条", async () => {
+    const xhsIds: string[] = [];
+    const douyinIds: string[] = [];
+    for (let index = 0; index < 6; index += 1) {
+      xhsIds.push(await seedPublished(handle, `小红书作品${index}`));
+      douyinIds.push((await seedDouyinPublished(handle, `抖音作品${index}`)).id);
+    }
+    const bridge = new FakeMetricsBridge();
+    bridge.result = { ok: true, results: [] };
+
+    await collectAutoMetrics(handle.db, actor, { bridge, now });
+
+    expect(bridge.calls).toHaveLength(2);
+    const xhsCall = bridge.calls.find((call) => call.platform === "xiaohongshu");
+    const douyinCall = bridge.calls.find((call) => call.platform === "douyin");
+    expect(xhsCall?.works).toHaveLength(5);
+    expect(douyinCall?.works).toHaveLength(5);
+    expect(douyinCall?.works.every((work) => typeof work.title === "string")).toBe(true);
+  });
+
+  it("抖音平台桥接不可用时只记该平台 skipped，小红书照常写库", async () => {
+    const xhs = await seedPublished(handle, "小红书正常");
+    const douyin = await seedDouyinPublished(handle, "抖音连不上");
+    const bridge = new FakeMetricsBridge();
+    bridge.error = new MetricsBridgeUnavailableError("连不上本机桥接");
+    bridge.errorPlatform = "douyin";
+    bridge.result = { ok: true, results: [okItem(xhs)] };
+
+    const outcome = await collectAutoMetrics(handle.db, actor, { bridge, now });
+
+    expect(outcome.status).toBe("ok");
+    expect(outcome.collected).toBe(1);
+    expect(outcome.skipped).toBe(1);
+    expect(listMetricsWindow(handle.db, actor.sub, { today: "2026-12-07" })).toHaveLength(1);
+    const runs = listMetricCollectRuns(handle.db, actor.sub);
+    expect(runs.find((run) => run.copyId === douyin.id)).toMatchObject({
+      platform: "douyin",
+      status: "skipped",
+    });
+    expect(runs.find((run) => run.copyId === xhs)?.platform).toBe("xiaohongshu");
+  });
+
+  it("抖音整轮 skipped 不占当天额度：放开 last_run 后可重试", async () => {
+    const douyin = await seedDouyinPublished(handle, "抖音额度释放");
+    const bridge = new FakeMetricsBridge();
+    bridge.result = { ok: false, skipped: true, message: "抖音创作中心登录态失效了" };
+
+    const first = await runAutoMetricCollectTick(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 6, 0, 0),
+      hour: 5,
+    });
+    expect(first?.status).toBe("skipped");
+    expect(readMetricsLastRun(handle.db)).toBeNull();
+
+    bridge.result = {
+      ok: true,
+      results: [
+        {
+          id: douyin.id,
+          status: "ok",
+          views: 1,
+          likes: 2,
+          comments: 3,
+          shares: 4,
+          collects: 5,
+        },
+      ],
+    };
+    const second = await runAutoMetricCollectTick(handle.db, actor, {
+      bridge,
+      now: new Date(2026, 11, 7, 6, 31, 0),
+      hour: 5,
+    });
+    expect(second?.status).toBe("ok");
+    expect(readMetricsLastRun(handle.db)).toBe("2026-12-07");
   });
 
   it("字段映射：点赞 / 收藏 / 评论写进同一张表；浏览拿不到就不填", async () => {

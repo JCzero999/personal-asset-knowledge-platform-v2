@@ -580,7 +580,7 @@ export default async function MediaPage() {
               <div className="empty-copy">
                 <strong>近 7 天还没有数据</strong>
                 <p>
-                  发布后可以自动采集小红书公开页数据，也可以手动登记其他平台或补录。
+                  发布后可以自动采集小红书公开页数据和抖音创作中心列表，也可以手动登记其他平台或补录。
                   自动采集默认开启，每天固定窗口跑一轮。
                 </p>
               </div>
@@ -629,21 +629,23 @@ export default async function MediaPage() {
             <div>
               <h2>作品数据自动采集</h2>
               <p>
-                每天固定窗口只读自己已发布的小红书作品公开页，每次最多 5 个，每个作品
-                每天最多读一次；当天已人工登记的不覆盖。失败和跳过也会留记录，不写假数据。
+                每天固定窗口只读自己已发布的小红书作品公开页和抖音创作中心内容管理列表，
+                两个平台每次各最多 5 个作品，每个作品每天最多读一次；当天已人工登记的不覆盖。
+                失败和跳过也会留记录，不写假数据。
               </p>
             </div>
           </div>
           {metricCollectRuns.length === 0 ? (
             <p className="form-hint">
-              还没有自动采集记录。开关在「运营规则」里，默认开启；桥接不可用或没有已发布
-              小红书作品时不会产生数据。
+              还没有自动采集记录。开关在「运营规则」里，默认开启；桥接不可用、没有已发布
+              小红书 / 抖音作品或创作中心登录失效时不会产生数据。
             </p>
           ) : (
             <ul className="form-hint">
               {metricCollectRuns.map((run) => (
                 <li key={run.id}>
-                  {formatLocalStamp(run.startedAt) ?? run.startedAt} · {run.title} ·{" "}
+                  {formatLocalStamp(run.startedAt) ?? run.startedAt} ·{" "}
+                  {MEDIA_PLATFORM_LABEL[run.platform]} · {run.title} ·{" "}
                   {run.status === "ok"
                     ? `已采：赞 ${run.likes ?? "—"} / 藏 ${run.collects ?? "—"} / 评 ${
                         run.comments ?? "—"

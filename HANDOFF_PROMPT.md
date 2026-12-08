@@ -35,7 +35,7 @@
 ## 2. 技术栈与运行
 
 - Next.js 16.4.6 App Router、React 19、TypeScript、better-sqlite3 + drizzle ORM。
-- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0037`。
+- 数据库：`data/app.db`（本地 SQLite，已在 `.gitignore`）；迁移在 `drizzle/`，当前到 `0038`。
 - 登录：Logto（`.env.local` 里 `AUTH_MODE=logto`）；管理员靠 `ADMIN_SUBS` 白名单。
 - 页面：工作台 `/workspace`，系统管理 `/admin`，自媒体 `/admin/media`，需求主题 `/admin/demand-topics`，收入 `/admin/revenue`，生成知识包 `/admin/generated-packs`，交付与经营 `/admin/delivery`。
 - 模块：`content | asset | graph | admin | demand | studio | delivery | media | radar | structure | model-cost`，注册在 `src/core/register.ts`。
@@ -95,7 +95,8 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-08 选资产直接发布（ADR-089）：`/admin/media` 顶部「今日概览」后新增「选资产发布」（锚点 `media-asset-publish`，进页内目录）：可按关键字 / 内外库筛选并勾选多条资产，选小红书 / 公众号 / 抖音图文，选择立即发或排期。新增 `logic/asset-publish.ts` 适配层，每条资产用现有 `createEpisode({ sourceKind: "asset" })` 建一期，再走 `prepareCopies`；立即发走 `publishEpisode`（沿用 auto / manual、每日上限、缺图与失败降级），排期只写现有 `publishAt` 并转 `queued` / `scheduled`，到点仍由既有调度处理。多选 = 多条各发一篇，不合并；单条失败不影响其它资产；公众号仍停在发表前。新增 `GET/POST /api/admin/media/asset-publish`（无新表、新迁移、新发布器或调度器）；「最近提交」直接读 `media_copies`。证据 `docs/reviews/2026-12-08-asset-publish.md`。
 - 2026-12-08 内容结构模板库 v1（ADR-091）：新增 `structure` 模块与迁移 `0036_structure_templates.sql`（`structure_templates` / `structure_samples` / `structure_runs`）。小红书 / 抖音 / B站复用选题雷达的公开搜索页与关键词，按点赞 / 播放阈值每源每轮取 ≤3 条；公众号走粘贴公开文章链接或 Bing `site:mp.weixin.qq.com <词>`。桥接只在页面内收敛结构统计（标题层级、段落数与长度、图片数量与首中尾位置、开头结尾类型），不存正文、不下图、不存作者。每平台把待归纳样本交给现有模型生成 ≤3 条 `draft` 模板；运营页 `/admin/media` 的「结构模板」区可改名、启用 / 停用，只有 `active` 模板作为「组织要求」注入公众号 / 抖音 prompt，小红书只在有模板时结构化改写；没有模板时生成路径不变。真实一轮写入小红书 3 / 公众号 3 / B站 3 条样本并生成 3 条/平台草稿，激活公众号与小红书各 1 条；抖音搜索页未读到公开条目，记 `skipped`。证据 `docs/reviews/2026-12-09-structure-templates.md`。
 - 2026-12-09 第一列「运营」入口（ADR-092）：管理员图标栏在「系统」之后新增「运营」，第二列列出需求主题 / 生成知识包 / 交付与经营 / 自媒体运营；系统目录移除原运营分组，只留概览 / 分类与标签 / 账号 / 运维。四项运营页都配页内目录，需求主题与生成知识包新补锚点与分区；窄屏目录条支持毛玻璃，不支持时回落实底。未改四个页面的接口、数据、权限判断与收入口径，首页入口不变。证据 `docs/reviews/2026-12-09-nav-ops.md`。
-- 当前测试：127 个文件（124 通过 / 3 跳过），1411 条（1406 通过 / 5 跳过）；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，22 条既有 warning）、`check:theme`、`check:contrast` 均通过。
+- 2026-12-09 作品数据采集扩到抖音（ADR-094）：小红书维持原规则；抖音取 `platform=douyin` + `status=published`，不要求 `external_url`。桥接 `POST /metrics/collect` 按 `platform` 分支，抖音工单带 `{id,title}`，在 `media-publish` Space 只读 `creator.douyin.com/creator-micro/content/manage` 列表并滚动加载，不点开详情、不点赞 / 评论 / 关注。解析与标题匹配在 `src/modules/media/logic/douyin-metrics.ts`：计数支持千分位与 `万` / `亿` / `w`；列表标题需完全相同或以库内标题开头且边界是标点 / 空白 / 话题符号；0 命中、多条同名、一行对多作品、五项全空都 `skipped`，不猜。抖音数据写同一 `media_metrics`（`source=auto`，`note` 带「抖音创作中心」），迁移 `0038_douyin_metrics.sql` 把运行记录的平台 CHECK 扩到抖音。真实一轮：作品「应届生转行简历初筛通过法」播放 7、点赞 0、评论 0、分享 0、收藏 0，已入库。证据 `docs/reviews/2026-12-09-douyin-metrics.md`。
+- 当前测试：130 个文件（127 通过 / 3 跳过），1441 条（1436 通过 / 5 跳过）；`npm run build`（16.4.6）、`typecheck`、`lint`（0 error，23 条既有 warning，其中 1 条来自未跟踪临时脚本）、`check:theme`、`check:contrast` 均通过。
 
 ## 4. 下一步做什么
 
@@ -103,7 +104,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 
 - **P0-1 公众号图文发布**：页面填写已落地（ADR-070 / ADR-072 / ADR-073）。缺官方凭据时，桥接在已登录的 `mp.weixin.qq.com` 编辑器里填好标题 / 正文 / 封面，停在「发表」前；公众号正文按真人文风改写，最多 2 个小标题，列表与自查项不画方框，剪贴板纯文本不放 Markdown。真实发表由使用者完成，再在 `/admin/media` 点「登记已发布」回填 URL。待使用者点发表并回填 URL 后，这一项才算完成。官方 API 分支仍未实测。
 - **P0-2 统一分发**：已完成（ADR-071）。起一期时勾选目标平台（小红书 / 公众号），提交后一次生成文案；有排期进 `queued` / `scheduled`，手动和 auto 都能走。
-- **P0-3 作品数据采集 v1**：手动登记与查看已完成；小红书已发布作品的公开数据也已支持自动采集（ADR-084，默认开启，每天固定窗口、每次最多 5 个、每作品每天一次，写进同一张 `media_metrics`）。人工补录保留为兜底。公众号 / 抖音数据后续单独立项。
+- **P0-3 作品数据采集 v1**：手动登记与查看已完成；小红书已发布作品的公开数据已支持自动采集（ADR-084），抖音创作中心列表采集也已接入（ADR-094，默认开启，两个平台每轮各最多 5 个、每作品每天一次，写进同一张 `media_metrics`）。人工补录保留为兜底。公众号 / 视频号数据仍不采集。
 - **P0-4 评论收件箱 v1**：先做粘贴导入 → 线索 → 需求主题；是否允许读取自己作品下的评论，等使用者拍板。
 - **P0-5 掉线主动提醒**：已完成（ADR-078）。检查、状态机、去重、页面与看门狗已落地；本机弹窗已按主人选定默认启用，`OPS_TOAST_DISABLED=1` 可关；webhook 仍需主人填 `OPS_ALERT_WEBHOOK_URL`，仓库不含 URL 或密钥。公众号待发表提醒也已在同一运营循环里。
 - P1 / P2 见 `docs/22_TODO.md`：抖音图文已完成（ADR-082），抖音视频、视频号、公众号留言、失败重试、自动回复草稿、评论聚类、视频素材、跨平台复盘仍在待办。
@@ -145,12 +146,13 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 运营循环的 pid 文件是 `data/ops/loop.pid`；判活要用进程号，不要只看文件存在。
 - ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
 - 抖音创作中心的视频和图文是两个入口：桥接先找图片输入框，找不到才点「发布图文」，再找不到就按页面改版返回 `manual`，不要点视频上传。抖音真实发布前先 `npm run media:login` 扫码，登录态只留在 `media-publish` Space。
-- 桥接生成的是 ES module：顶层不许 `return`，路径要在生成时转成绝对路径（ego lite 运行时没有桥接侧的 `absolute()`），`task.finish({ keep })` 只收数组或 `"all"`；抖音点发布后会跳到内容管理列表，成功判定不能只看一闪而过的「发布成功」toast。六类脚本用 `--dump-scripts` + `node --check` 做语法回归，见 `tests/scripts/media-bridge-scripts.test.ts`。
+- 桥接生成的是 ES module：顶层不许 `return`，路径要在生成时转成绝对路径（ego lite 运行时没有桥接侧的 `absolute()`），`task.finish({ keep })` 只收数组或 `"all"`；抖音点发布后会跳到内容管理列表，成功判定不能只看一闪而过的「发布成功」toast。十类脚本用 `--dump-scripts` + `node --check` 做语法回归，见 `tests/scripts/media-bridge-scripts.test.ts`。
 - 自动配图依赖本机 Chrome，默认找 `C:\Program Files\Google\Chrome\Application\chrome.exe` 等常见路径；换机器或便携版用 `CHROME_PATH`。公众号封面在编辑器图片库里按文件名查找，所以文件名带内容 hash，别改回固定名；正文图片是本地路径上传，不走图片库。
 - 公众号封面弹窗别硬等「确认」（ADR-090）：图片库未选中图片时「下一步」是 `disabled`，选图后要等 `selected` 和按钮可用再点；裁剪页的「确认」要等裁剪图加载后才可见。图片库项 / 按钮 / 上传 input 只在当前可见的「选择图片」弹窗里找，不要全局 `nth=-1`。封面任一步失败只关掉弹窗继续填正文和合集，最终返回 `manual` 并写明封面未设置，不要让整篇 `failed`。判定函数在 `src/modules/media/logic/wechat-page-selectors.ts`，用 `wechatPageHelperSource()` 注入脚本，别在桥接里另写一份。
 - 选题雷达的选择器只在 `src/modules/radar/logic/adapters.ts` 里改，不要在桥接脚本里另写一套。公众号与视频号没有公开发现页，固定 `skipped`，不要为了「抓满」去读登录后台或接第三方搜索。小红书 / 抖音读到登录 / 验证提示时只记 `skipped`；不要循环重试、不要绕过验证。
 - 雷达关键词（ADR-086）存在 `radar_settings.keywords`，空数组表示回退 feed；轮换索引在通用 `settings` 表的 `radar:keyword_index:<platform>`。只有 `ok` 轮才前进，skipped / failed 留在同一个词上，否则登录失效时会空转掉全部关键词。搜索 URL 模板的 `{keyword}` 由 `resolveRadarTarget` 编码替换，别在桥接里手拼 URL。
 - 小红书作品数据采集与评论读取一样：直接打开笔记链接缺 `xsec_token` 会 404，必须先打开自己的主页再点开笔记。公开页通常不显示浏览数，桥接返回 `null`，库里记 0 并写备注；不要为了「填满」去猜或用创作后台的数字冒充公开数据。点赞 / 收藏 / 评论选择器失效时整条记 `failed`，不要把 0 写成真实值。
+- 抖音作品数据采集（ADR-094）只读创作中心内容管理列表。列表标题按钮的文本是「标题 + 正文首行 + 话题」，所以匹配允许「以库内标题开头」，但后一个字符必须是空白 / 标点 / 话题符号；不能改成无条件包含，否则「简历」会吃掉「简历修改」。列表卡片选择器是 `article[class*="creator-work-card"]` 与 `[class*="creator-work-card__title"]`；计数按「标签后紧跟数字」解析，操作行里的「分享」不能串成指标。真实抓取时本机系统代理 `127.0.0.1:36600` 可能没监听，ego 会报 `ERR_PROXY_CONNECTION_FAILED`；这种环境不可用记 `skipped`，恢复网络 / 代理后再跑，不要改成直接读接口或伪造数字。
 - ego lite 的 Space `ownership === "user"` 是**空闲**，不是主人正在用。`task.finish()` 后它自然会回到 user；下一次要干活必须 `claimTaskSpace`。桥接六处分支共用 `src/modules/media/logic/space-ownership.ts`，不要只改其中一处。只有未知 ownership 才跳过。
 - 自动采集 / 雷达 / 评论的 skipped 行是历史原因记录，不再拿来判定「今天已尝试 / 已消耗额度」。作品数据同一作品 skipped 后 30 分钟内不重试、每天最多 3 次；雷达每日 3 轮只数 ok / failed；评论 failed / skipped 统一退避 30 分钟。改这些计数时不要把 skipped 又算回额度里。
 

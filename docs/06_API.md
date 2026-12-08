@@ -2246,7 +2246,7 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 - **需求自动装配（ADR-079）**：`demandDailyAssembly` 默认关闭。打开后运营循环每天最多 1 次，只取 `approved`；7 天内同一题目指纹去重；生成知识包（`generatedBy=auto-assembly`）并起一期、生成平台文案；不自动发布、不打分、不进内库。装配完成后按自动排期规则补 `publishAt`（ADR-081）；自动排期关闭时不设。失败写 `demand_assembly_runs` 的 `failed` 与原因，当天不重试；`/admin/media` 只读显示最近记录。
 - **线索自动转需求（ADR-080）**：`leadAutoDemand` 默认关闭。打开后，粘贴导入、评论采集或单条新增线索写入时同步判断：有效字符 ≥ 8、非纯表情 / 链接的新线索生成 1 条 `pending` 需求，来源 `channel=lead`、`source_topic_id=lead:<leadId>`，线索行回填 `demand_topic_id`。7 天内同指纹（NFKC、小写、去空白与标点）已有需求主题就跳过；每天最多 3 条。重复与超限写 `media_lead_demand_runs.skipped`，审计 `media.lead.auto_demand`；不送自动审核、不自动 approved、不新增长轮询。
 - **内容自动排期（ADR-081）**：`autoScheduleEnabled` 默认开启、`autoScheduleTime` 默认 `20:00`（本机时区）。运营循环每轮先把 `publishAt` 为空且状态 `draft` / `ready` 的期排到下一个可用本地发布日的该时间；当天时间已过排次日；每天最多 1 期，已有 `publishAt` 不覆盖，已有排期的本地日期占位并顺延。排期后 `draft` 文案转 `queued`、期转 `scheduled`，审计 `media.episode.auto_schedule`；不直接调桥接，到期仍走既有发布。关闭时不读候选、不写业务表。
-- **作品数据自动采集（ADR-084）**：`metricsAutoEnabled` 默认开启。运营循环每天固定窗口（默认本地 `05:20` 后，`METRICS_COLLECT_HOUR` 可改）跑一轮，只取本人已发布、有公开链接的小红书作品，每次最多 5 个，每个作品每天最多一次；桥接 `POST /metrics/collect` 只读公开页的点赞 / 收藏 / 评论数。写进同一张 `media_metrics`，来源 `auto`；当天已有人工登记时不覆盖，人工后记会覆盖自动值。失败 / 跳过写 `media_metric_collect_runs` 与 `status.json`，不写假数据、不报 500。点赞 / 收藏 / 评论任一读不到整条记 `failed`；浏览读不到时 `views=0` 且 `note` 注明「浏览未公开」。
+- **作品数据自动采集（ADR-084 / ADR-094）**：`metricsAutoEnabled` 默认开启。运营循环每天固定窗口（默认本地 `05:20` 后，`METRICS_COLLECT_HOUR` 可改）跑一轮。小红书取本人已发布、有公开链接的作品；抖音取本人已发布作品（不要求 `external_url`），按标题对回创作中心列表。两个平台每轮各最多 5 个，每个作品每天最多一次；桥接 `POST /metrics/collect` 的 `platform` 取 `xiaohongshu`（公开页点赞 / 收藏 / 评论）或 `douyin`（创作中心列表播放 / 点赞 / 评论 / 分享 / 收藏）。数据写进同一张 `media_metrics`，来源 `auto`；当天已有人工登记时不覆盖，人工后记会覆盖自动值。失败 / 跳过写 `media_metric_collect_runs` 与 `status.json`，不写假数据、不报 500。小红书点赞 / 收藏 / 评论任一读不到整条记 `failed`；抖音五项全空记 `failed`，缺的字段写 0 并在 `note` 注明「列表未显示」；抖音标题 0 命中 / 多条同名 / 一行对多作品都记 `skipped`。
 - **数据与收入分开**：阅读、点赞、收藏、评论、涨粉只进 `media_metrics` 与「今日运营」，不写收入看板；收入看板口径不变。
 
 2026-12-06：新增 12 个 `route.ts`、19 条方法（ADR-068 / ADR-069）；随后新增轮播图与合集，补 2 个 `route.ts`、4 条方法。仓库当前 108 条能力、85 个 JSON 文件、87 个 `route.ts`。
@@ -2258,6 +2258,7 @@ ADR-023 把「作品形态」改名为「分类」，接口路径一并从 `/api
 2026-12-07：抖音从 `planned` 改为可发布的图文平台，`platforms` 允许 `douyin`，发布走本机桥接的图文页面；不新增 HTTP 路径，接口路径与字段不变（ADR-082）。
 2026-12-07：作品数据自动采集：`/api/admin/media/settings` 增加 `metricsAutoEnabled`，`POST /api/admin/media/metrics` 接受 `collects`，指标响应增加 `collects` / `source`；桥接新增 `POST /metrics/collect`；运营循环每天固定窗口跑一轮，不新增平台侧 HTTP 路径（ADR-084）。
 2026-12-08：新增选资产发布 1 个 `route.ts`、2 条方法（`GET` / `POST /api/admin/media/asset-publish`）；资产→一期走既有 `createEpisode` / `prepareCopies` / `publishEpisode` / `publishAt`，不新增发布器或调度器（ADR-089）。
+2026-12-08：作品数据自动采集扩到抖音：桥接 `POST /metrics/collect` 的 `platform` 增加 `douyin`，工单 `works` 用 `{id,title}`；平台侧 HTTP 路径与字段不变，不新增 route（ADR-094）。
 
 ### 7.14 选题雷达（ADR-083）
 

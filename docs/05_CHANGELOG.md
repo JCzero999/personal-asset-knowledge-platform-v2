@@ -1,3 +1,13 @@
+## 2026-12-09（作品数据采集扩到抖音：只读创作中心内容管理列表）
+
+- 采集范围：小红书维持原规则；新增抖音 `platform=douyin` + `status=published`，**不要求 `external_url`**。两个平台每轮各最多 5 条，每作品每天一次、跳过 30 分钟后可重试、每天 3 次、同日单行 upsert 的规则不变。见 ADR-094。
+- 桥接：`POST /metrics/collect` 按 `platform` 分支。抖音工单带 `{id,title}`，在 `media-publish` Space 打开 `https://creator.douyin.com/creator-micro/content/manage`，按 ADR-085 接管空闲空间，只读列表并滚动加载；不点开详情、不点赞 / 评论 / 关注、不改设置。
+- 解析与匹配：新增 `src/modules/media/logic/douyin-metrics.ts`。计数支持千分位与 `万` / `亿` / `w`；列表标题按「完全相同或以库内标题开头且边界是标点 / 空白 / 话题符号」匹配；0 命中、多条同名、一行对多作品、五项全空都 `skipped` 并写原因，不猜、不写全 0 假数据。
+- 写库：抖音数据写同一 `media_metrics`，`source=auto`，`note` 带「抖音创作中心」；列表未显示的字段写 0 并注明。迁移 `0038_douyin_metrics.sql` 重建 `media_metric_collect_runs`，平台 CHECK 扩到 `('xiaohongshu','douyin')`，旧记录原样保留。
+- 展示：`/admin/media` 作品数据表沿用平台列；自动采集记录逐条加平台名，说明文字覆盖抖音。
+- 真实一轮（2026-12-08 本机）：库内已发布抖音作品「应届生转行简历初筛通过法」匹配成功，播放 7、点赞 0、评论 0、分享 0、收藏 0，发布日期 2026-12-08，已写入 `media_metrics`。抓取期间系统代理未监听，临时关闭代理，结束后已恢复。截图 `docs/reviews/assets/2026-12-09-douyin-metrics/creator-manage.png`。
+- 测试：新增 `tests/modules/douyin-metrics.test.ts` 与 `tests/server/douyin-metrics-migration.test.ts`，扩展 `media-metrics-auto` 与桥接脚本用例；全量 130 文件 / 1441 条（1436 通过 / 5 跳过），typecheck / lint 0 error / build / 主题 / 对比度全过。证据 `docs/reviews/2026-12-09-douyin-metrics.md`。
+
 ## 2026-12-09（DeepSeek 模型费用自动归集：余额 + 每日用量）
 
 - 新增 `model-cost` 模块与迁移 `0037_model_cost.sql`：`model_cost_snapshots`（每个本地日期一行，owner + provider + date 唯一）、`model_cost_sync_runs`（每次采集的余额 / 用量状态与原因）、`model_cost_settings`（默认开启、06:00）。同日重复采集 upsert，新值为 null 时保留旧值，来源合并为 `api+page`。见 ADR-093。

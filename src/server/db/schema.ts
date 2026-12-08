@@ -1446,7 +1446,10 @@ export const mediaMetricCollectRuns = sqliteTable(
     finishedAt: text("finished_at").notNull(),
   },
   (table) => [
-    check("media_metric_collect_runs_platform_check", sql`platform in ('xiaohongshu')`),
+    check(
+      "media_metric_collect_runs_platform_check",
+      sql`platform in ('xiaohongshu', 'douyin')`,
+    ),
     check(
       "media_metric_collect_runs_status_check",
       sql`status in ('ok', 'skipped', 'failed')`,

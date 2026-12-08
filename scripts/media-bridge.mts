@@ -8,8 +8,9 @@
  * - 视频号：视频后置，先返回未接入；
  * - 只读评论：用同一个 Space 打开使用者自己已发布的小红书作品，读取可见评论文字。
  *   不回复、不点赞、不关注、不发私信，只滚动和读取。
- * - 只读作品数据（ADR-084）：用同一个 Space 打开自己已发布的小红书笔记公开页，
- *   读取点赞 / 收藏 / 评论数；不点赞、不收藏、不评论，读不到就返回 null / skipped。
+ * - 只读作品数据（ADR-084 / ADR-094）：小红书读自己已发布笔记公开页的点赞 /
+ *   收藏 / 评论数；抖音读创作中心「内容管理」列表的播放 / 点赞 / 评论 /
+ *   分享 / 收藏。两者都不点赞、不评论、不关注，读不到就返回 null / skipped。
  *
  * 边界：
  * - 不存平台密码，不使用 Cookie 文件；登录态留在 ego lite 自己的 Space/配置里；
@@ -33,6 +34,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
+import {
+  DOUYIN_MANAGE_URL,
+  matchDouyinWorks,
+  parseDouyinManageRows,
+  type DouyinManageRawRow,
+} from "../src/modules/media/logic/douyin-metrics";
 import { DEEPSEEK_USAGE_PAGE } from "../src/modules/model-cost/logic/usage-page";
 import {
   markdownToWechatHtml,
@@ -102,10 +109,10 @@ interface CommentCollectResult {
   message?: string;
 }
 
-/** 只读作品数据采集工单（ADR-084）：只带自己已发布作品的公开链接。 */
+/** 只读作品数据采集工单（ADR-084 / ADR-094）：只带自己已发布作品的定位信息。 */
 interface MetricCollectJob {
-  platform: "xiaohongshu";
-  works: { id: string; url: string }[];
+  platform: "xiaohongshu" | "douyin";
+  works: { id: string; url?: string; title?: string }[];
   minGapMs: number;
 }
 
@@ -117,6 +124,7 @@ interface MetricCollectItem {
   comments?: number | null;
   collects?: number | null;
   shares?: number | null;
+  publishedAt?: string | null;
   reason?: string | null;
 }
 
@@ -1898,7 +1906,10 @@ ${spaceOwnershipSource({
 }
 `;
 
-async function collectXiaohongshuMetrics(job: MetricCollectJob): Promise<MetricCollectResult> {
+async function collectXiaohongshuMetrics(job: {
+  works: { id: string; url: string }[];
+  minGapMs: number;
+}): Promise<MetricCollectResult> {
   const scriptPath = writeNamedScript(
     `metrics-${Date.now()}`,
     METRICS_SCRIPT(job.works, job.minGapMs),
@@ -1912,6 +1923,181 @@ async function collectXiaohongshuMetrics(job: MetricCollectJob): Promise<MetricC
       `ego lite 没有返回作品数据结果（exit ${result.code}）：` +
       `${result.stderr || result.stdout}`.slice(0, 240),
   };
+}
+
+/* ---------------- 抖音创作中心作品数据采集（ADR-094） ---------------- */
+
+/**
+ * 只读抖音创作中心「内容管理」列表：标题、发布日期、播放 / 点赞 / 评论 /
+ * 分享 / 收藏。只打开列表页并滚动加载，不点开作品详情、不点赞、不评论、
+ * 不关注、不改设置；读不到的字段交回 null，由服务端按实际能读到的写。
+ */
+const DOUYIN_METRICS_SCRIPT = () => `
+const cfg = ${JSON.stringify({ url: DOUYIN_MANAGE_URL })};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "读抖音作品数据",
+  skipKind: "skipped",
+  declareTask: false,
+})}
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  await page.goto(cfg.url, { timeout: 60000 }).catch(() => {});
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(2500);
+
+  const loggedOut = await page.evaluate(() => {
+    if (/\\/login|passport|sso/i.test(location.href)) return true;
+    return /扫码登录|登录后发布|手机号登录|验证码登录/.test(document.body.innerText || "");
+  });
+  if (loggedOut) {
+    emit({ ok: false, skipped: true, message: "抖音创作中心登录态失效了，先运行 npm run media:login 扫码" });
+    try {
+      if (task) await task.finish({ keep: "all" });
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    process.exit(0);
+  }
+
+  const ready = await page
+    .waitForSelector('article[class*="creator-work-card"]', { state: "visible", timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+
+  const extract = () =>
+    page.evaluate(() => {
+      const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+      const out = [];
+      for (const card of document.querySelectorAll('article[class*="creator-work-card"]')) {
+        const titleEl = card.querySelector('[class*="creator-work-card__title"]');
+        if (!titleEl) continue;
+        const titleText = clean(titleEl.innerText || titleEl.textContent || "");
+        if (!titleText) continue;
+        const text = (card.innerText || card.textContent || "").replace(/\\r/g, "");
+        const date =
+          text.match(/20\\d{2}年\\d{1,2}月\\d{1,2}日\\s*\\d{1,2}:\\d{2}/) ||
+          text.match(/20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2}/);
+        out.push({ titleText, text, dateText: date ? date[0] : null });
+      }
+      return out;
+    });
+
+  const rows = [];
+  const keys = new Set();
+  const pushRows = (list) => {
+    for (const row of list) {
+      const key = row.titleText + "|" + row.text.length;
+      if (keys.has(key)) continue;
+      keys.add(key);
+      rows.push(row);
+    }
+  };
+
+  pushRows(await extract());
+  // 列表可能分批渲染：只滚到列表底部，让更多卡片出现，最多 4 轮。
+  for (let round = 0; round < 4; round += 1) {
+    const moved = await page.evaluate(() => {
+      const card = document.querySelector('article[class*="creator-work-card"]');
+      let el = card ? card.parentElement : null;
+      while (el && el !== document.body) {
+        if (el.scrollHeight > el.clientHeight + 100) break;
+        el = el.parentElement;
+      }
+      const target = el || document.scrollingElement;
+      if (!target) return false;
+      const before = target.scrollTop;
+      target.scrollTop = target.scrollHeight;
+      return target.scrollTop !== before;
+    });
+    if (!moved) break;
+    await page.waitForTimeout(900);
+    pushRows(await extract());
+  }
+
+  await task.finish({ keep: "all" });
+  if (!ready || rows.length === 0) {
+    emit({
+      ok: false,
+      skipped: true,
+      message: "创作中心内容管理列表没有读到作品卡片（可能改版或还没加载）",
+    });
+  } else {
+    emit({ ok: true, rows });
+  }
+} catch (error) {
+  if (task) await task.handOff().catch(() => {});
+  const detail = String(error);
+  // 代理 / 断网属于环境不可用，记 skipped 不耗当天额度；页面改版等才记 failed。
+  const unavailable = /ERR_PROXY_CONNECTION_FAILED|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_|net::/i.test(detail);
+  emit({
+    ok: false,
+    skipped: unavailable,
+    message:
+      (unavailable ? "本机网络或代理不可用，先恢复网络再读抖音作品数据：" : "读取抖音作品数据失败：") +
+      detail.slice(0, 220),
+  });
+  process.exit(0);
+}
+`;
+
+interface DouyinMetricsRawResult {
+  ok: boolean;
+  skipped?: boolean;
+  message?: string;
+  rows?: DouyinManageRawRow[];
+}
+
+async function collectDouyinMetrics(job: {
+  works: { id: string; title?: string }[];
+  minGapMs: number;
+}): Promise<MetricCollectResult> {
+  const works = job.works
+    .filter(
+      (item): item is { id: string; title: string } =>
+        typeof item.id === "string" &&
+        typeof item.title === "string" &&
+        item.title.trim().length > 0,
+    )
+    .map((item) => ({ id: item.id.slice(0, 80), title: item.title.slice(0, 120) }));
+  if (works.length === 0) {
+    return { ok: false, skipped: true, message: "没有带标题的抖音作品可到创作中心匹配" };
+  }
+
+  const scriptPath = writeNamedScript(
+    `metrics-douyin-${Date.now()}`,
+    DOUYIN_METRICS_SCRIPT(),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<DouyinMetricsRawResult>(result.stdout, result.stderr);
+  if (!parsed) {
+    return {
+      ok: false,
+      message:
+        `ego lite 没有返回抖音作品数据结果（exit ${result.code}）：` +
+        `${result.stderr || result.stdout}`.slice(0, 240),
+    };
+  }
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      skipped: Boolean(parsed.skipped),
+      message: parsed.message ?? "读取抖音创作中心失败",
+    };
+  }
+
+  const rows = parseDouyinManageRows(Array.isArray(parsed.rows) ? parsed.rows : []);
+  if (rows.length === 0) {
+    return {
+      ok: false,
+      skipped: true,
+      message: "创作中心内容管理列表没有读到可解析的作品行（可能改版）",
+    };
+  }
+  return { ok: true, results: matchDouyinWorks(works, rows) };
 }
 
 /* ---------------- 模型用量页只读采集（ADR-093） ---------------- */
@@ -2706,6 +2892,7 @@ async function main(): Promise<void> {
           commentsMaxComments: 50,
           metricsReadOnly: true,
           metricsMaxWorks: 5,
+          metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
           modelCostSource: DEEPSEEK_USAGE_PAGE.url,
           radarReadOnly: true,
@@ -2755,6 +2942,7 @@ async function main(): Promise<void> {
         wechat_mp_page: WECHAT_PAGE_SCRIPT(fixture),
         xhs_comments: XHS_COMMENT_SCRIPT(works, 5, 2500),
         metrics: METRICS_SCRIPT(works, 2500),
+        metrics_douyin: DOUYIN_METRICS_SCRIPT(),
         model_cost_usage: MODEL_COST_USAGE_SCRIPT(DEEPSEEK_USAGE_PAGE),
         radar: RADAR_SCRIPT(radar),
         structure_wechat: STRUCTURE_SCRIPT(
@@ -2836,6 +3024,7 @@ await task.handOff();
           radarReadOnly: true,
           metricsReadOnly: true,
           metricsMaxWorks: 5,
+          metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
           modelCostSource: DEEPSEEK_USAGE_PAGE.url,
           radarSources: RADAR_SOURCES.map((source) => ({
@@ -2925,13 +3114,50 @@ await task.handOff();
       if (req.method === "POST" && req.url === "/metrics/collect") {
         if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
         const body = (await readBody(req)) as Partial<MetricCollectJob>;
-        if (body.platform !== "xiaohongshu") {
-          return sendJson(res, 400, { ok: false, message: "作品数据采集目前只支持小红书" });
+        if (body.platform !== "xiaohongshu" && body.platform !== "douyin") {
+          return sendJson(res, 400, { ok: false, message: "作品数据采集支持小红书和抖音" });
         }
         const incoming = Array.isArray(body.works) ? body.works : [];
         if (incoming.length === 0 || incoming.length > 5) {
           return sendJson(res, 400, { ok: false, message: "一次只能读 1 到 5 条作品" });
         }
+        const minGapMs = Number.isInteger(body.minGapMs)
+          ? Math.min(10_000, Math.max(1_000, Number(body.minGapMs)))
+          : 2500;
+
+        if (body.platform === "douyin") {
+          const works: { id: string; title: string }[] = [];
+          let invalid = 0;
+          for (const item of incoming) {
+            if (
+              !item ||
+              typeof item.id !== "string" ||
+              typeof item.title !== "string" ||
+              !item.title.trim()
+            ) {
+              invalid += 1;
+              continue;
+            }
+            works.push({ id: item.id.slice(0, 80), title: item.title.slice(0, 120) });
+          }
+          if (works.length === 0) {
+            return sendJson(res, 200, {
+              ok: false,
+              skipped: true,
+              message: "没有带标题的抖音作品可到创作中心匹配",
+            });
+          }
+          log("收到抖音作品数据采集", works.length, "条作品", invalid > 0 ? `跳过 ${invalid} 条` : "");
+          const result = await collectDouyinMetrics({ works, minGapMs });
+          log(
+            "抖音作品数据采集结果",
+            result.ok,
+            result.skipped ?? false,
+            result.results?.filter((item) => item.status === "ok").length ?? 0,
+          );
+          return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
+        }
+
         const works: { id: string; url: string }[] = [];
         let invalid = 0;
         for (const item of incoming) {
@@ -2953,12 +3179,8 @@ await task.handOff();
             message: "没有可读的小红书公开笔记链接",
           });
         }
-        const minGapMs = Number.isInteger(body.minGapMs)
-          ? Math.min(10_000, Math.max(1_000, Number(body.minGapMs)))
-          : 2500;
         log("收到作品数据采集", works.length, "条作品", invalid > 0 ? `跳过 ${invalid} 条` : "");
         const result = await collectXiaohongshuMetrics({
-          platform: "xiaohongshu",
           works,
           minGapMs,
         });
