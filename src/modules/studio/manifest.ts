@@ -1,7 +1,7 @@
 import type { ModuleManifest } from "@/core/modules/types";
 
 /**
- * 生成知识包。没有首页导航：入口在「系统 → 生成知识包」。
+ * 生成知识包。没有首页导航：入口在「运营 → 生成知识包」。
  * 产物与个人资产隔离，不写 objects，不参与现有打分。
  */
 export const studioManifest = {

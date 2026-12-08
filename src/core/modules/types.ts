@@ -3,9 +3,9 @@
  */
 
 export interface ModuleNavItem {
-  key: "workspace" | "search" | "graph" | "admin";
+  key: "workspace" | "search" | "graph" | "admin" | "operations";
   label: string;
-  icon: "grid" | "search" | "graph" | "settings";
+  icon: "grid" | "search" | "graph" | "settings" | "operations";
   href: string;
   /** 仅管理员可见。过滤仍由壳做，模块只声明。 */
   adminOnly?: boolean;

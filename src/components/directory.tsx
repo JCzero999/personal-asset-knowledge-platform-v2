@@ -303,6 +303,56 @@ export function GraphDirectory({
   );
 }
 
+/**
+ * 四个运营页的路径与标签。图标栏的「运营」高亮、第二列目录与
+ * 权限拒绝页共用这一份，避免各写一套顺序。
+ */
+export const ADMIN_OPERATIONS = [
+  { label: "需求主题", href: "/admin/demand-topics" },
+  { label: "生成知识包", href: "/admin/generated-packs" },
+  { label: "交付与经营", href: "/admin/delivery" },
+  { label: "自媒体运营", href: "/admin/media" },
+] as const;
+
+/** 当前路径是否属于「运营」四项（含生成知识包详情）。 */
+export function isAdminOperationsPath(path: string): boolean {
+  return ADMIN_OPERATIONS.some(
+    (item) => path === item.href || path.startsWith(`${item.href}/`),
+  );
+}
+
+/**
+ * 第二列「运营」目录：只在四个运营页使用。
+ * 仍是 `.directory` 版式，只有一组，与系统目录的层级感一致。
+ */
+export function OperationsDirectory({
+  session,
+  active = "",
+}: {
+  session: Session;
+  /** 当前页面的路径，用于高亮。 */
+  active?: string;
+}) {
+  if (!hasPermission(session, "system:read")) return null;
+
+  const items: DirItem[] = ADMIN_OPERATIONS.map((item) => ({
+    label: item.label,
+    href: item.href,
+    active: active === item.href || active.startsWith(`${item.href}/`),
+  }));
+
+  return (
+    <aside className="directory" aria-label="运营目录">
+      <header className="dir-head">
+        <strong>运营</strong>
+        <span>需求 · 生成 · 交付 · 自媒体</span>
+      </header>
+      <DirGroup label="日常业务" items={items} />
+      <p className="dir-note">这里是日常运营入口；生成物不会自动进知识库，也不参与资产打分。</p>
+    </aside>
+  );
+}
+
 export function AdminDirectory({
   session,
   active = "/admin",
@@ -330,37 +380,14 @@ export function AdminDirectory({
     system.push({ label: "审计日志", href: "/admin/audit", active: active === "/admin/audit" });
   }
 
-  // 运营是日常业务入口。收入看板只从菜单移除，页面与接口保留：
-  // 直接访问 /admin/revenue 仍可用。
-  const operations: DirItem[] = [];
-  if (hasPermission(session, "system:read")) {
-    operations.push({
-      label: "需求主题",
-      href: "/admin/demand-topics",
-      active: active === "/admin/demand-topics",
-    });
-    operations.push({
-      label: "生成知识包",
-      href: "/admin/generated-packs",
-      active: active === "/admin/generated-packs" || active.startsWith("/admin/generated-packs/"),
-    });
-    operations.push({
-      label: "交付与经营",
-      href: "/admin/delivery",
-      active: active === "/admin/delivery",
-    });
-    operations.push({
-      label: "自媒体运营",
-      href: "/admin/media",
-      active: active === "/admin/media",
-    });
-  }
+  // 运营四项已移到第一列「运营」入口，系统目录不再重复。
+  // 收入看板只从菜单移除，页面与接口保留：直接访问 /admin/revenue 仍可用。
 
   return (
     <aside className="directory" aria-label="系统目录">
       <header className="dir-head">
         <strong>系统</strong>
-        <span>运营与账号</span>
+        <span>账号与运维</span>
       </header>
       <DirGroup label="概览" items={overview} />
       <VocabularyGroup
@@ -375,9 +402,8 @@ export function AdminDirectory({
         }
       />
       <AccountGroup session={session} active={active} />
-      {operations.length > 0 ? <DirGroup label="运营" items={operations} /> : null}
       {system.length > 0 ? <DirGroup label="运维" items={system} /> : null}
-      <p className="dir-note">改内容仍回工作台。需求、生成、交付与自媒体在「运营」里，生成物不会自动进知识库。</p>
+      <p className="dir-note">改内容仍回工作台。需求、生成、交付与自媒体在左侧「运营」里，生成物不会自动进知识库。</p>
     </aside>
   );
 }

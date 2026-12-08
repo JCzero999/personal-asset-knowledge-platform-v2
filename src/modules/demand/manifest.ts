@@ -1,7 +1,7 @@
 import type { ModuleManifest } from "@/core/modules/types";
 
 /**
- * 需求主题。没有首页导航：入口在「系统」目录里，不替换首页左侧四项和右侧三张卡。
+ * 需求主题。没有首页导航：入口在「运营」目录里，不替换首页左侧四项和右侧三张卡。
  */
 export const demandManifest = {
   id: "demand",

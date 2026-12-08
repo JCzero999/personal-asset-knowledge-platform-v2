@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { GalaxyHome } from "@/components/galaxy-home";
 import { buildCategoryLabelMap } from "@/lib/category-labels";
-import { navItemsFor } from "@/lib/nav-items";
+import { homeNavItemsFor } from "@/lib/nav-items";
 import { getDb } from "@/server/db/client";
 import { listVocabulary } from "@/server/services/vocabulary-service";
 import { getSession, resolveAuthMode } from "@/server/session";
@@ -37,7 +37,7 @@ export default async function Home() {
 
   return (
     <GalaxyHome
-      navItems={session ? navItemsFor(session.isAdmin) : []}
+      navItems={session ? homeNavItemsFor(session.isAdmin) : []}
       signedIn={Boolean(session)}
       signInHref={authMode === "logto" ? "/api/logto/sign-in" : null}
       signOutHref={authMode === "logto" ? "/api/logto/sign-out" : null}

@@ -1,3 +1,11 @@
+## 2026-12-09（第一列新增「运营」入口，四项运营页配齐页内目录）
+
+- 一级图标栏在「系统」之后新增管理员入口「运营」（`NavKey = operations`，喇叭图标）；首页左侧仍只显示工作台 / 检索 / 图谱 / 系统四项，通过新增的 `homeNavItemsFor` 过滤。
+- 四个运营页共用 `OperationsDirectory` 作第二列：需求主题、生成知识包、交付与经营、自媒体运营；`AdminDirectory` 移除原「运营」分组，只留概览 / 分类与标签 / 账号 / 运维。系统 / 运营的路径判定收敛为 `ADMIN_OPERATIONS` 与 `isAdminOperationsPath`，权限拒绝页也按同一路径显示。
+- `/admin/demand-topics` 补页内目录「收集状态 / 自己补一条（只读账号不显示）/ 选题雷达 / 需求队列」；`/admin/generated-packs` 补「已通过题目 / 怎么用 / 生成物列表」。锚点、平滑滚动与当前区块高亮沿用 ADR-088；窄屏目录条在支持时使用毛玻璃，不支持回落实底；页面滚到底时高亮最后一个区块，末项不再永远点不亮。
+- 不改四个页面的数据表、查询、权限判断、发布 / 采集 / 审核逻辑与收入口径；收入看板仍只从菜单移除。见 ADR-092。
+- mock 身份 + 临时库实跑：图标栏顺序为工作台 / 检索 / 图谱 / 系统 / 运营，四页第三列目录可见，锚点可跳转；截图 `docs/reviews/assets/2026-12-09-nav-ops/`。四项闸门全过。
+
 ## 2026-12-08（内容结构模板库 v1：公开样本拆结构，按平台注入文案生成）
 
 - 新增 `structure` 模块与迁移 `0036_structure_templates.sql`：`structure_templates` / `structure_samples` / `structure_runs`，平台与状态用 CHECK，指纹 `(owner_sub, fingerprint)` 唯一；真实库升级前自动备份，旧数据不动。见 ADR-091。

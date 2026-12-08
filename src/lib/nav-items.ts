@@ -5,4 +5,4 @@
  * 按模块清单组装，这里不再抄一份。
  */
 export type { NavItem, NavKey } from "@/core/layout/nav";
-export { NAV_ITEMS, navItemsFor } from "@/core/layout/nav";
+export { NAV_ITEMS, homeNavItemsFor, navItemsFor } from "@/core/layout/nav";

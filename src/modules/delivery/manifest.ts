@@ -1,7 +1,7 @@
 import type { ModuleManifest } from "@/core/modules/types";
 
 /**
- * 交付与经营。没有首页导航：入口在「系统 → 交付与经营」。
+ * 交付与经营。没有首页导航：入口在「运营 → 交付与经营」。
  * 只登记渠道与算账，不发请求、不改收入看板口径。
  */
 export const deliveryManifest = {

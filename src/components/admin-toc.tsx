@@ -38,6 +38,15 @@ export function AdminToc({ items }: { items: readonly AdminTocItem[] }) {
       for (const target of targets) {
         if (target.getBoundingClientRect().top <= line) current = target.id;
       }
+      // 页面能滚动但已到底时，最后一个区块可能永远到不了命中线；
+      // 此时按「当前在最后一区」处理，否则末尾目录项永远不会高亮。
+      const canScroll = root
+        ? root.scrollHeight > root.clientHeight + 2
+        : document.documentElement.scrollHeight > window.innerHeight + 2;
+      const atBottom = canScroll && (root
+        ? root.scrollTop + root.clientHeight >= root.scrollHeight - 2
+        : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2);
+      if (atBottom) current = targets[targets.length - 1].id;
       setActiveId(current);
     }
     function onScroll() {

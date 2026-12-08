@@ -1,7 +1,7 @@
 import type { ModuleManifest } from "@/core/modules/types";
 
 /**
- * 选题雷达。没有独立首页入口：审核区嵌在「系统 → 需求主题」页里。
+ * 选题雷达。没有独立首页入口：审核区嵌在「运营 → 需求主题」页里。
  *
  * 只读抓公开列表 / 热点页，把候选写进 `radar_candidates`；
  * 通过后生成一条 pending 需求主题，再走既有审核与装配链路。

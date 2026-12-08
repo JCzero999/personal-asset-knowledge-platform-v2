@@ -55,7 +55,7 @@ function attributionDetail(item: OrderAttributionItem): string {
 export default async function DeliveryPage() {
   const session = await requireSession();
   if (!hasPermission(session, "system:read")) {
-    return <AdminForbidden session={session} area="交付与经营" permission="system:read" />;
+    return <AdminForbidden session={session} area="交付与经营" permission="system:read" active="/admin/delivery" />;
   }
 
   const db = getDb();

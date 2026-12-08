@@ -15,5 +15,5 @@
 - `logic/auto-schedule.ts`：内容自动排期（默认开启，ADR-081）。把没有 `publishAt` 的 `draft` / `ready` 期排到下一个可用本地发布日的 `HH:mm`；每天最多 1 期，已有排期不覆盖；只写时间与 `queued` / `scheduled` 状态，不直接发布。
 - `logic/ops-status.ts`：只读本机循环心跳（`data/ops/status.json`）与告警历史（`alerts.jsonl`），页面显示桥接在线 / 离线、保活 checks 与最近告警。
 - `logic/ops-health.ts`：保活检查、连续失败状态机与通知适配器（默认只写本机；webhook 由 `OPS_ALERT_WEBHOOK_URL` 开启）。独立看门狗入口 `scripts/ops-watchdog.mts`。
-- 入口：`/admin/media`，在「系统」目录里；工作台另有一张只读「今日运营」卡。
+- 入口：`/admin/media`，在「运营」目录里；工作台另有一张只读「今日运营」卡。
 - 约定见 `policy.md`，决策见 ADR-068 / ADR-069 / ADR-074 / ADR-079，桥接见 `scripts/media-bridge.mts`。

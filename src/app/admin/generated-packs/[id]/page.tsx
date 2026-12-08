@@ -32,7 +32,7 @@ export default async function GeneratedPackDetailPage({
 }) {
   const session = await requireSession();
   if (!hasPermission(session, "system:read")) {
-    return <AdminForbidden session={session} area="生成知识包" permission="system:read" />;
+    return <AdminForbidden session={session} area="生成知识包" permission="system:read" active="/admin/generated-packs" />;
   }
 
   const { id } = await params;

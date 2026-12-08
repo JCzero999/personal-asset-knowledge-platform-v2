@@ -80,7 +80,7 @@ function copyStatusLabel(status: string): string {
 export default async function MediaPage() {
   const session = await requireSession();
   if (!hasPermission(session, "system:read")) {
-    return <AdminForbidden session={session} area="自媒体运营" permission="system:read" />;
+    return <AdminForbidden session={session} area="自媒体运营" permission="system:read" active="/admin/media" />;
   }
 
   const db = getDb();

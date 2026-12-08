@@ -9032,6 +9032,17 @@ a.object-main:hover small {
   }
 }
 
+/* 窄屏目录条压住内容滚动：能模糊时用半透明毛玻璃，不能模糊时保留上面的实底。 */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  @media (max-width: 1399px) {
+    .admin-toc {
+      -webkit-backdrop-filter: blur(12px) saturate(130%);
+      backdrop-filter: blur(12px) saturate(130%);
+      background: color-mix(in srgb, var(--paper) 78%, transparent);
+    }
+  }
+}
+
 @media (min-width: 1400px) {
   .admin-page-layout {
     align-items: start;

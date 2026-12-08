@@ -65,7 +65,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 
 已通过需求自动装配（ADR-079）默认关闭，在 `/admin/media` 的「运营规则」里打开「已通过需求自动装配」。打开后运营循环每轮检查一次：每天最多执行 1 次，只取 `approved`，7 天内同一题目指纹不重复；生成知识包（`generated_by=auto-assembly`）并起一期、按平台生成文案；装配后按自动排期规则补发布时间，自动排期默认开启（ADR-081），关闭时回到不设时间。失败写 `demand_assembly_runs.status=failed` 与原因，当天不重试，页面下方能看到最近记录。关掉后行为与以前完全一致。
 
-## 3. 当前状态（2026-12-08）
+## 3. 当前状态（2026-12-09）
 
 已完成并验证：
 
@@ -93,7 +93,8 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 2026-12-08 交付与经营 / 自媒体运营页加页内目录与分区（ADR-088）：`AdminPageShell` 增加可选 `toc`，新增 `src/components/admin-toc.tsx`，只做锚点、平滑滚动与当前区块高亮；桌面 ≥1400px 右侧常驻，窄屏收成顶部 sticky 横向条。`/admin/delivery` 重排为概览 / 渠道 / 交付方式 / 订单归因 / 经营开支 / 本月每日；`/admin/media` 重排为概览 / 运行状态 / 内容与发布 / 作品数据 / 线索与需求 / 运营规则 / 平台。订单、每日明细与已发布期文案表可折叠；未改数据表、查询、评分、收入口径、权限与首页入口。证据 `docs/reviews/2026-12-08-admin-delivery-media.md`。
 - 2026-12-08 选资产直接发布（ADR-089）：`/admin/media` 顶部「今日概览」后新增「选资产发布」（锚点 `media-asset-publish`，进页内目录）：可按关键字 / 内外库筛选并勾选多条资产，选小红书 / 公众号 / 抖音图文，选择立即发或排期。新增 `logic/asset-publish.ts` 适配层，每条资产用现有 `createEpisode({ sourceKind: "asset" })` 建一期，再走 `prepareCopies`；立即发走 `publishEpisode`（沿用 auto / manual、每日上限、缺图与失败降级），排期只写现有 `publishAt` 并转 `queued` / `scheduled`，到点仍由既有调度处理。多选 = 多条各发一篇，不合并；单条失败不影响其它资产；公众号仍停在发表前。新增 `GET/POST /api/admin/media/asset-publish`（无新表、新迁移、新发布器或调度器）；「最近提交」直接读 `media_copies`。证据 `docs/reviews/2026-12-08-asset-publish.md`。
 - 2026-12-08 内容结构模板库 v1（ADR-091）：新增 `structure` 模块与迁移 `0036_structure_templates.sql`（`structure_templates` / `structure_samples` / `structure_runs`）。小红书 / 抖音 / B站复用选题雷达的公开搜索页与关键词，按点赞 / 播放阈值每源每轮取 ≤3 条；公众号走粘贴公开文章链接或 Bing `site:mp.weixin.qq.com <词>`。桥接只在页面内收敛结构统计（标题层级、段落数与长度、图片数量与首中尾位置、开头结尾类型），不存正文、不下图、不存作者。每平台把待归纳样本交给现有模型生成 ≤3 条 `draft` 模板；运营页 `/admin/media` 的「结构模板」区可改名、启用 / 停用，只有 `active` 模板作为「组织要求」注入公众号 / 抖音 prompt，小红书只在有模板时结构化改写；没有模板时生成路径不变。真实一轮写入小红书 3 / 公众号 3 / B站 3 条样本并生成 3 条/平台草稿，激活公众号与小红书各 1 条；抖音搜索页未读到公开条目，记 `skipped`。证据 `docs/reviews/2026-12-09-structure-templates.md`。
-- 当前测试：127 个文件（124 通过 / 3 跳过），1410 条（1405 通过 / 5 跳过）；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，22 条既有 warning）、`check:theme`、`check:contrast` 均通过。
+- 2026-12-09 第一列「运营」入口（ADR-092）：管理员图标栏在「系统」之后新增「运营」，第二列列出需求主题 / 生成知识包 / 交付与经营 / 自媒体运营；系统目录移除原运营分组，只留概览 / 分类与标签 / 账号 / 运维。四项运营页都配页内目录，需求主题与生成知识包新补锚点与分区；窄屏目录条支持毛玻璃，不支持时回落实底。未改四个页面的接口、数据、权限判断与收入口径，首页入口不变。证据 `docs/reviews/2026-12-09-nav-ops.md`。
+- 当前测试：127 个文件（124 通过 / 3 跳过），1411 条（1406 通过 / 5 跳过）；`npm run build`（16.4.6 起首次运行即通过）、`typecheck`、`lint`（0 error，22 条既有 warning）、`check:theme`、`check:contrast` 均通过。
 
 ## 4. 下一步做什么
 
@@ -124,6 +125,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 每个模块有自己的 `README.md` 与 `policy.md`；页面入口在模块的 `manifest.ts` 里登记。
 - 服务端只读聚合放模块 `logic/`，页面只拿渲染需要的字段。
 - 外部依赖（RAGFlow / LightRAG / Logto / 桥接 / 闲鱼工具）不可用时必须有明确降级：记 `skipped` / `failed`，不报 500，不伪造成功。
+- 一级导航在 `src/core/layout/nav.ts`：工作台 / 检索 / 图谱 / 系统 / 运营。运营仅管理员可见，第二列由 `OperationsDirectory` 给出四项；新增运营页必须登记进 `src/components/directory.tsx` 的 `ADMIN_OPERATIONS`，否则会落回系统目录。首页用 `homeNavItemsFor`，不要给首页加运营入口。
 
 ## 7. 每做一件活的标准
 

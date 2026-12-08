@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
+import type { AdminTocItem } from "@/components/admin-toc";
 import { GeneratePackButton } from "@/components/generated-pack-actions";
 import { formatFen } from "@/lib/commerce";
 import { formatDateTime } from "@/lib/content-format";
@@ -15,10 +16,16 @@ import { listVocabulary } from "@/server/services/vocabulary-service";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const TOC: readonly AdminTocItem[] = [
+  { id: "pack-approved", label: "已通过题目" },
+  { id: "pack-howto", label: "怎么用" },
+  { id: "pack-list", label: "生成物列表" },
+];
+
 export default async function GeneratedPacksPage() {
   const session = await requireSession();
   if (!hasPermission(session, "system:read")) {
-    return <AdminForbidden session={session} area="生成知识包" permission="system:read" />;
+    return <AdminForbidden session={session} area="生成知识包" permission="system:read" active="/admin/generated-packs" />;
   }
 
   const db = getDb();
@@ -41,9 +48,14 @@ export default async function GeneratedPacksPage() {
         categories: vocabulary.categories.filter((item) => item.state === "active").length,
         tags: vocabulary.tags.length,
       }}
+      toc={TOC}
     >
       <div className="admin-section-stack">
-        <section className="panel admin-table-panel" aria-label="已通过的需求主题">
+        <section
+          className="panel admin-table-panel admin-anchor"
+          id="pack-approved"
+          aria-label="已通过的需求主题"
+        >
           <div className="panel-heading">
             <div>
               <h2>已通过的需求主题（{approved.counts.approved}）</h2>
@@ -98,7 +110,7 @@ export default async function GeneratedPacksPage() {
           )}
         </section>
 
-        <section className="panel">
+        <section className="panel admin-anchor" id="pack-howto">
           <div className="panel-heading">
             <div>
               <h2>怎么用</h2>
@@ -113,7 +125,11 @@ export default async function GeneratedPacksPage() {
           </p>
         </section>
 
-        <section className="panel admin-table-panel" aria-label="生成知识包列表">
+        <section
+          className="panel admin-table-panel admin-anchor"
+          id="pack-list"
+          aria-label="生成知识包列表"
+        >
           {packs.length === 0 ? (
             <div className="empty-state">
               <div className="empty-copy">

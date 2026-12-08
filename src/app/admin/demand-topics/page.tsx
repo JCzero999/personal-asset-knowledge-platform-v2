@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
+import type { AdminTocItem } from "@/components/admin-toc";
 import { DemandQueue } from "@/components/demand-queue";
 import {
   DemandCollectButton,
@@ -52,7 +53,7 @@ export default async function DemandTopicsPage({
 }) {
   const session = await requireSession();
   if (!hasPermission(session, "system:read")) {
-    return <AdminForbidden session={session} area="需求主题" permission="system:read" />;
+    return <AdminForbidden session={session} area="需求主题" permission="system:read" active="/admin/demand-topics" />;
   }
 
   const params = await searchParams;
@@ -87,6 +88,14 @@ export default async function DemandTopicsPage({
   const radarRuns = listRadarRuns(db, session.sub, 6);
   const radarLastRun = readRadarLastRun(db);
 
+  // 页内目录（ADR-088 同款）：只跳区块，不改页面行为。
+  const toc: AdminTocItem[] = [
+    { id: "demand-collect", label: "收集状态" },
+    ...(canWrite ? [{ id: "demand-form", label: "自己补一条" }] : []),
+    { id: "demand-radar", label: "选题雷达" },
+    { id: "demand-queue", label: "需求队列" },
+  ];
+
   return (
     <AdminPageShell
       session={session}
@@ -98,9 +107,10 @@ export default async function DemandTopicsPage({
         categories: vocabulary.categories.filter((item) => item.state === "active").length,
         tags: vocabulary.tags.length,
       }}
+      toc={toc}
     >
       <div className="admin-section-stack">
-        <section className="panel" aria-labelledby="demand-collect-heading">
+        <section className="panel admin-anchor" id="demand-collect" aria-labelledby="demand-collect-heading">
           <div className="panel-heading">
             <div>
               <h2 id="demand-collect-heading">收集状态</h2>
@@ -127,9 +137,13 @@ export default async function DemandTopicsPage({
           {canWrite ? <DemandCollectButton /> : <p className="admin-details-note">当前账号只能看，不能收集或审核。</p>}
         </section>
 
-        {canWrite ? <DemandTopicForm /> : null}
+        {canWrite ? (
+          <div className="admin-anchor" id="demand-form">
+            <DemandTopicForm />
+          </div>
+        ) : null}
 
-        <section className="panel" aria-labelledby="radar-heading">
+        <section className="panel admin-anchor" id="demand-radar" aria-labelledby="radar-heading">
           <div className="panel-heading">
             <div>
               <h2 id="radar-heading">选题雷达</h2>
@@ -240,7 +254,9 @@ export default async function DemandTopicsPage({
           ) : null}
         </section>
 
-        <DemandQueue initial={queue} initialFilter={filter} canWrite={canWrite} />
+        <section className="admin-anchor" id="demand-queue">
+          <DemandQueue initial={queue} initialFilter={filter} canWrite={canWrite} />
+        </section>
       </div>
     </AdminPageShell>
   );

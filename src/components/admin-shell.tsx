@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { Session } from "@/server/ports/session";
 import { resolveAuthMode } from "@/server/roles";
 
-import { AdminDirectory, type TaxonomyCounts } from "./directory";
+import { AdminDirectory, OperationsDirectory, isAdminOperationsPath, type TaxonomyCounts } from "./directory";
 import { AdminToc, type AdminTocItem } from "./admin-toc";
 import { Icon } from "./icon";
 import { NavRail } from "./nav-rail";
@@ -45,8 +45,16 @@ export function AdminPageShell({
 }) {
   return (
     <div className="app-frame">
-      <NavRail session={session} active="admin" signOutHref={railSignOutHref()} />
-      <AdminDirectory session={session} active={active} taxonomyCounts={taxonomyCounts} />
+      <NavRail
+        session={session}
+        active={isAdminOperationsPath(active) ? "operations" : "admin"}
+        signOutHref={railSignOutHref()}
+      />
+      {isAdminOperationsPath(active) ? (
+        <OperationsDirectory session={session} active={active} />
+      ) : (
+        <AdminDirectory session={session} active={active} taxonomyCounts={taxonomyCounts} />
+      )}
 
       <main className="record-detail">
         <div className="detail-scroll">
@@ -82,15 +90,28 @@ export function AdminForbidden({
   session,
   area,
   permission,
+  active = "",
 }: {
   session: Session;
   area: string;
   permission?: string;
+  /** 当前路径，决定图标栏高亮与第二列目录；不传时按系统页处理。 */
+  active?: string;
 }) {
+  const operations = isAdminOperationsPath(active);
+
   return (
     <div className="app-frame">
-      <NavRail session={session} active="admin" signOutHref={railSignOutHref()} />
-      <AdminDirectory session={session} active="" />
+      <NavRail
+        session={session}
+        active={operations ? "operations" : "admin"}
+        signOutHref={railSignOutHref()}
+      />
+      {operations ? (
+        <OperationsDirectory session={session} active={active} />
+      ) : (
+        <AdminDirectory session={session} active="" />
+      )}
 
       <main className="record-detail">
         <div className="detail-scroll">
