@@ -1506,6 +1506,6 @@
 - **页面**：`/admin/media` 新增「视频工位」区并进页内目录：新建、列表、详情、重生成、标记已审、导出素材包。结构模板区加「图文 / 视频」筛选、手工视频样本与按类型分组的生成按钮。
 - **导出**：`data/exports/video-<id>/` 写 `script.md`、`subtitles.srt`、`storyboard.md`、`materials.json`；素材路径只是占位，重复导出只覆盖同名文件。
 - **接口**：`GET/POST /api/admin/media/video-jobs`、`PATCH /{id}`、`POST /{id}/regenerate`、`POST /{id}/export`；读 `system:read`，写 `settings:write`。
-- **真实库**：只读检查 `__drizzle_migrations=41`、生成知识包 9 份、已通过需求 7 条 / 待审核 9 条、结构模板 9 条、样本 14 条。迁移 `0041` 未手动应用，下次启动按现有路径自动执行并先备份。
+- **真实库**：已按既有 `openDatabase` 路径应用迁移 `0041`，应用前 `VACUUM INTO` 备份为 `data/app.db.bak-2026-12-08T14-34-43-294Z`。迁移后 `__drizzle_migrations=42`、`video_jobs` 存在且 0 行、模板 9 行与样本 14 行数量未变且旧行均为 `kind=article`、`foreign_key_check=0`、`integrity_check=ok`。未登录接口返回 401，页面返回 200；只读 `listVideoJobs` 返回空列表。
 - **验证**：新增 3 个单测文件覆盖生成降级、状态流转、导出文件结构与重复导出；结构 / 平台相关既有测试同步通过；`tsc --noEmit` 通过。
 - **未做**：没有发布任何视频，没有上传草稿箱，没有生成剪映工程，没有合成视频或做 TTS；未接未审核题目；未改公众号流程、图文发布、反馈与收入逻辑；未存密钥；未删除数据或文件。
