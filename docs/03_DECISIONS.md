@@ -5705,3 +5705,39 @@ ADR-116 让词云随盘旋转、远侧降透明并避开黑洞，但词云本身
 ### 不做
 
 不 push 远程仓库；不改列表视图、导航、首页入口、雷达、面包屑、ESC 与抽屉；不改星系 / 地月 / 星体视觉；不引入 OrbitControls 或其他新依赖；不做自由平移（只绕盘心旋转）、惯性甩动或飞行动画；高倍缩放下边缘节点被画布裁掉是取景结果，不强行把六个节点都塞回视野；偏好只存本机浏览器，不做服务端同步；不开始阶段 6。
+
+## ADR-123｜发布桥接自愈：复用已开页面、元素自找、失败不硬卡
+
+- 状态：已采纳（2026-12-10）
+- 关联：条目 61；ADR-068（media 模块与本机桥接）、ADR-082（抖音图文）、ADR-109（登录状态检测）、ADR-119（发布页与按渠道重发）。相关文件：`src/modules/media/logic/publish-agent.ts`、`scripts/media-bridge.mts`、`src/modules/media/logic/publish-service.ts`、`src/modules/media/logic/asset-publish.ts`、`tests/modules/media-publish-agent.test.ts`、`tests/modules/media-publish.test.ts`
+
+### 背景
+
+发布桥接原先依赖固定 nth 选择器与单次检查，真实页面一改版就断：小红书 `.creator-tab` 有 3 个同名节点，按 nth 会点错；抖音图片上传入口在不同账号 / 版本下落在「发布图文」、页内上传按钮或隐藏 file input 三处；登录检测打开页面时会触发定位权限弹窗，弹窗把 task space 交给用户，整条发布卡死；抖音点发布后 6 秒内没读到成功文案就误判失败；桥接异常时单个渠道会拖住队列，人工只能重来。
+
+主人 2026-12-10 要求：A. 登录检测打开过的页面要登记并在同平台发布时优先复用，页面被关再新开并重新确认登录；权限弹窗自动拒绝，处理失败只记录不阻塞。B. 找元素要能按「文案 → 角色 / aria → CSS 候选 → 兜底扫描」依次尝试，每次失败重新观察页面后换策略，最多 3 轮，页面改版不能直接报错；并点名修好小红书 `上传图文`、抖音图片上传入口、抖音 / 小红书成功信号与权限弹窗四处。C. 单步 ≤60 秒、单渠道约 5 分钟，失败写清步骤、策略与页面快照，只标记该渠道失败，其他渠道继续。
+
+约束：不删数据、不改真实库结构、不做迁移；不改发布页 UI、运营河系与费用模块；不绕验证码、不改账号、不伪造平台成功；不把 Cookie / 会话 / token 写进仓库、文档、测试或日志；验证不得对主人资产点最终「发布」，最终提交后的确认留给主人第一次真实发布。
+
+### 决策
+
+1. **复用实时页面，登记表只作观测。** 新增 `paGetPlatformPage(task, host)`：先按 host 匹配 `task.pages()` 里已管理的页面；没有再遍历 `task.tabs()`（`finish({keep:"all"})` 后被保留的标签页只出现在 tabs 里），按 URL 命中后用 `task.page(label)` / `task.adopt` 接管；再次找空白 managed 页；最后才 `task.newPage()`。页面被关就落回新开，随后照常做登录判定。登录检测把实际用到的页面写入 `pages`，发布结束也追加；桥接合并到 `data/ops/media-pages.json`（`updatedAt / source / pages[{platform,url,page,reused}]`）。登记表用于排查「这次复用了哪一页」，不作为复用的唯一依据，避免文件过期后指到错误页面。
+2. **权限在浏览器层直接拒绝，DOM 弹层再补一次。** 打开平台页后先由 `page.cdp("Browser.setPermission", {permission:{name}, setting:"denied"})` 对 `geolocation / notifications / camera / microphone` 设拒绝，并对当前 origin 再覆盖一次（已打开的旧页面可能还带着授权）。页面内的「允许访问位置」「不允许 / 拒绝 / 禁止 / 以后再说 / 暂不」类弹层由 `paDismissOverlays` 只按拒绝文案点击；原生 dialog 用 `page.dismissDialog()`。`task.cdp` 不支持 Browser 域方法，所以这里必须走 `page.cdp`。拒绝失败只写日志与步骤记录，继续下一步，不 `handOff` 把任务空间交给用户。
+3. **四段式找元素，失败就重新观察。** `browserFindSource` 在页面里依次执行：①文案匹配（归一化去空白 / 标点 / 大小写，完全相等 1 分、包含次之，默认阈值 0.6，填写类 0.55）；②role + accessible name（只认名字命中的，不再盲目选第一个 textbox）；③CSS 候选列表；④兜底扫描可交互元素，按文案相似度打分（默认 0.3）。可点击列表按叶子优先排序，避免点到包住整块的外层容器；填写用原生 value setter 并派发 `input / change`，contenteditable 走 `execCommand("insertText")`。`paStep` 最多 3 轮：每轮先关 dialog / 弹层、按 Escape、滚动并等待渲染（0.7–1.4 秒），再换下一策略；每次操作后用 `inputContains / editableMinLen / textIncludes / selector / imageCountMin` 等条件轮询确认页面确实变化，没变化也算该轮失败。单步预算默认 60 秒，渠道总预算 290 秒，超时返回结构化 attempts（轮次 / 策略 / 原因 / 命中文字），由调用方落库与截图。
+4. **四处真实故障按页面事实修。** ①小红书切「上传图文」改为按文案定位，`.creator-tab` 只作 CSS 候选；页面有多个同名 tab 时按分数选第一个 1.0 命中。②小红书初始是视频 tab，`videoOnly` 的 file input 不再被当成图片入口；扫描只取 accept 含图片的 input，切 tab 后等待「图片编辑」出现再传图。③抖音上传按多入口依次尝试：「发布图文」tab → 页内「上传图文 / 上传图片 / 添加图片 / 点击上传」→ 隐藏 file input；全失败时截图 + 页面文字摘要一起写进错误。④成功判定改为多信号：成功 toast / 文案，URL 进入内容管理（小红书含 `/publish/success`），作品列表出现归一化同标题条目；失败文案优先级最高，避免把「发布失败」页上的历史成功按钮文案当成成功。点发布后每 2.5 秒轮询、最多 60 秒；没有任何信号时既不算成功也不算失败。
+5. **「结果未知」用现有状态表达，不新增状态。** 桥接返回 `publishState:"unknown"` 与固定前缀 `结果未知（待确认）`；服务层把该渠道记为 `manual`，把前缀 + 说明写进 `media_copies.error`，并写审计 `media.publish.unknown`。不新增 `media_copies.status`（当前 CHECK 只允许 draft/queued/publishing/published/manual/failed/paused），不改迁移、不改发布页 UI，避免为一个过渡态牵动界面与库结构。按渠道重发时，`asset-publish` 从 `copy.error` 识别该前缀，给桥接 `precheckExisting:true`；桥接先到小红书笔记管理 / 抖音内容管理查同标题作品，已存在就按已发布登记、不再上传，避免重复发。
+6. **渠道隔离，桥接与调度都不被单点拖死。** 每个步骤 60 秒、单个渠道 290 秒，HTTP 桥接客户端超时 330 秒；每个渠道独立 `try/catch`，失败只写该渠道的 `failed`（含步骤、尝试策略、快照路径），其他渠道照常。桥接 `/publish` 外层捕获异常并返回可读错误；`dispatchDueEpisodes` 对每一期再包一层，异常写 `media.publish.dispatch_error` 审计后继续下一个；桥接进程不因单个工单退出，队列继续消费。
+7. **运行产物只放本机数据目录。** 失败截图在 `data/ops/media-publish-errors/`，页面登记在 `data/ops/media-pages.json`，两者都不入库、不入文档；日志只记 URL、标题与步骤，不写 Cookie / session / token。
+8. **健康检查暴露能力开关。** 桥接 `--check` 与 `/health` 增加 `publishSelfHealing / publishPageReuse / publishUnknownState`、`publishStepTimeoutMs: 60000`、`publishChannelBudgetMs: 290000`、`elementStrategies: ["text","role","css","fallback"]`，便于运营页与看门狗判断当前桥接是不是新版本。
+
+### 后果
+
+- 真实页面只读验证（均未点最终「发布」）：小红书第二次独立 ego 进程返回 `REUSE_SECOND reused:true`，说明跨进程复用了登录检测留下的页面；定位权限状态为 `denied`，`getCurrentPosition` 直接返回错误码 1，页面没有弹窗；`上传图文` 以 `strategy:"text", score:0.9` 命中并完成切 tab / 传图，视频专用 input 被跳过；标题、正文均填写成功并落截图。抖音从「发布图文」进入后取到图片 input（index 1），标题、正文填写成功；在内容管理对已发布作品「应届生转行简历初筛通过法」检测到 `verdict:"published"`（`urlMoved:true, listed:true`），对不存在的同标题返回未命中。权限弹层演示自动点到「不允许」（`denied:true`）；故意找不存在的按钮时走满 3 轮并生成失败快照与页面摘要。
+- 「最终提交后确认」仍需主人在第一次真实发布时验证：成功 toast / 跳转 / 列表信号是在已发布作品页与上传页上验证的检测逻辑，不代表平台在真正提交瞬间一定会给出这些信号；若主人首次发布时落到「结果未知」，按固定前缀在最近发布记录里人工确认，再用按渠道重发（会先查重）。
+- 单元测试覆盖纯逻辑与状态流转：文案归一化 / 相似度 / 多 tab 选对 / 阈值不硬猜、成功信号的成功 / 待定 / 无 / 失败优先级、未知前缀识别、失败说明包含步骤与策略、未知 → `manual` + 3 条审计 → 重发带 `precheckExisting` 并转 published。
+- 全量测试 160 文件：157 通过、3 跳过；1730 条：1725 通过、5 跳过。`lint` 0 error（24 条既有 warning）、`tsc --noEmit`、`next build`、主题 8 块 130 个名称（32 几何 + 98 主题）、对比度 41/41 通过。
+- 降级行为：桥接不可用时该渠道仍按既有规则失败或待人工，其他渠道不受影响；登录检测预算不足 15 秒时把剩余平台记「下轮再查」而不是假装已登录；页面登记文件损坏 / 过期只影响观测，不影响实时页面复用。
+
+### 不做
+
+不新增数据库状态或迁移；不改发布页 UI、运营河系（`src/lib/operations-*`、`src/lib/galaxy-*`、`src/components/operations-*`）与费用模块；不绕验证码、不改账号、不伪造平台成功；不把 Cookie / 会话 / token 写进仓库、文档、测试或日志；验证阶段不对主人资产点最终「发布」；不做自动重试到无限、不在失败时把 task space 交给用户硬等；不 push 远程仓库；不开始阶段 6。

@@ -24,6 +24,10 @@ import {
 } from "./login-status";
 import type { OpsNotifier } from "./ops-health";
 import { platformById } from "./platforms";
+import {
+  isPublishUnknownNote,
+  PUBLISH_UNKNOWN_PREFIX,
+} from "./publish-agent";
 import { publishedToday, readMediaSettings } from "./settings-service";
 import {
   runEpisodeVisuals,
@@ -71,6 +75,8 @@ export interface PublishJob {
   collectionDescription: string | null;
   /** true = 由桥接点最后一下；false = 只填写，等人点。 */
   autoClick: boolean;
+  /** true = 上一次结果未知；桥接发布前先查平台上是否已有同标题内容。 */
+  precheckExisting?: boolean;
 }
 
 export interface PublishResult {
@@ -79,6 +85,10 @@ export interface PublishResult {
   /** true 表示桥接已填好，但停在发布按钮前等人。 */
   manual?: boolean;
   message?: string;
+  /** published = 有成功信号；unknown = 已提交但没信号，发布记录记「结果未知」。 */
+  publishState?: "published" | "unknown";
+  /** 找元素失败时的页面快照路径，写进错误记录。 */
+  snapshotPath?: string | null;
 }
 
 export interface MediaBridge {
@@ -90,7 +100,8 @@ export class HttpMediaBridge implements MediaBridge {
   constructor(
     private readonly baseUrl: string,
     private readonly token: string,
-    private readonly timeoutMs = 180_000,
+    // 单渠道浏览器预算约 5 分钟；HTTP 超时要比桥接内部预算长一点。
+    private readonly timeoutMs = 330_000,
   ) {}
 
   async publish(job: PublishJob): Promise<PublishResult> {
@@ -419,6 +430,9 @@ export async function publishEpisode(
       }
     }
 
+    // 上一次停在「结果未知」的记录，重发前先让桥接查平台上是否已有同标题内容。
+    const precheckExisting = isPublishUnknownNote(copy.error);
+
     setCopyStatus(db, copy.id, {
       status: "publishing",
       error: null,
@@ -450,9 +464,34 @@ export async function publishEpisode(
         collectionName: collection?.name ?? null,
         collectionDescription: collection?.description ?? null,
         autoClick: true,
+        precheckExisting,
       });
 
-      if (result.manual) {
+      if (result.publishState === "unknown") {
+        // 已提交但平台没给可判定信号：记「结果未知」，不冒充成功或失败。
+        const unknownMessage = result.message ?? "已提交发布，但没有看到平台确认信号";
+        setCopyStatus(db, copy.id, {
+          status: "manual",
+          externalUrl: result.externalUrl ?? copy.externalUrl,
+          error: isPublishUnknownNote(unknownMessage)
+            ? unknownMessage
+            : `${PUBLISH_UNKNOWN_PREFIX}：${unknownMessage}`,
+          updatedAt: nowIso,
+        });
+        manual += 1;
+        writeAudit(db, {
+          actor,
+          action: "media.publish.unknown",
+          targetType: "media_copy",
+          targetId: copy.id,
+          detail: {
+            platform: copy.platform,
+            message: unknownMessage.slice(0, 300),
+            snapshotPath: result.snapshotPath ?? null,
+          },
+          createdAt: nowIso,
+        });
+      } else if (result.manual) {
         setCopyStatus(db, copy.id, {
           status: "manual",
           externalUrl: result.externalUrl ?? copy.externalUrl,
@@ -471,12 +510,22 @@ export async function publishEpisode(
         published += 1;
       }
     } catch (error) {
+      const message = safeError(error);
       setCopyStatus(db, copy.id, {
         status: "failed",
-        error: safeError(error),
+        error: message,
         updatedAt: nowIso,
       });
       failed += 1;
+      // 单渠道异常留审计；循环继续处理其他渠道，不让一个平台拖住整期。
+      writeAudit(db, {
+        actor,
+        action: "media.publish.channel_error",
+        targetType: "media_copy",
+        targetId: copy.id,
+        detail: { platform: copy.platform, error: message },
+        createdAt: nowIso,
+      });
     }
   }
 
@@ -568,15 +617,27 @@ export async function dispatchDueEpisodes(
     ) {
       continue;
     }
-    outcomes.push(
-      await publishEpisode(db, actor, row.id, {
-        bridge: options.bridge,
-        mode: "auto",
-        now,
-        loginGuard,
-        notifiers: options.notifiers,
-      }),
-    );
+    try {
+      outcomes.push(
+        await publishEpisode(db, actor, row.id, {
+          bridge: options.bridge,
+          mode: "auto",
+          now,
+          loginGuard,
+          notifiers: options.notifiers,
+        }),
+      );
+    } catch (error) {
+      // 单期异常记审计后继续处理队列里的下一期，不让一个平台挂死整轮。
+      writeAudit(db, {
+        actor,
+        action: "media.publish.dispatch_error",
+        targetType: "media_episode",
+        targetId: row.id,
+        detail: { error: safeError(error) },
+        createdAt: nowIso,
+      });
+    }
   }
   return { dispatched: outcomes.length, outcomes };
 }

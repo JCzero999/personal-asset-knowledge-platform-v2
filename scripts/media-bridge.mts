@@ -59,6 +59,10 @@ import {
   type RadarSourceConfig,
 } from "../src/modules/radar/logic/adapters";
 import { structureExtractSource } from "../src/modules/structure/logic/features";
+import {
+  publishAgentSource,
+  PUBLISH_UNKNOWN_PREFIX,
+} from "../src/modules/media/logic/publish-agent";
 
 try {
   process.loadEnvFile(".env.local");
@@ -77,6 +81,13 @@ const XIANYU_BASE = (process.env.XIANYU_BRIDGE_BASE_URL || "http://127.0.0.1:900
   "",
 );
 const XIANYU_TOKEN_FILE = join(ROOT, "data", "xianyu-auth.json");
+/** 找元素失败时的截图目录（ADR-123）；只存失败现场，不存登录态。 */
+const PUBLISH_ERROR_DIR = join(ROOT, "data", "ops", "media-publish-errors");
+/** 登录检测打开过的页面登记表（ADR-123），发布时优先复用同平台标签页。 */
+const PAGE_REGISTRY = join(ROOT, "data", "ops", "media-pages.json");
+const XHS_PUBLISH_URL = "https://creator.xiaohongshu.com/publish/publish?source=official";
+const XHS_MANAGE_URL = "https://creator.xiaohongshu.com/new/note-manager";
+const XHS_MANAGE_PATTERN = "\\/new\\/note-manager|\\/publish\\/success";
 
 interface PublishJob {
   jobId: string;
@@ -92,6 +103,8 @@ interface PublishJob {
   collectionName: string | null;
   collectionDescription: string | null;
   autoClick: boolean;
+  /** true = 上一次结果未知，重发前先查平台上是否已有同标题作品（ADR-123）。 */
+  precheckExisting?: boolean;
 }
 
 interface PublishResult {
@@ -99,6 +112,10 @@ interface PublishResult {
   externalUrl?: string | null;
   manual?: boolean;
   message?: string;
+  /** published = 有成功信号；unknown = 已提交但没信号，平台侧记「结果未知」。 */
+  publishState?: "published" | "unknown";
+  /** 找元素失败时落下的页面快照，写进错误记录便于下次修。 */
+  snapshotPath?: string | null;
   /** 这次 ego 调用实际走的网络：system / direct / none / unavailable / unknown。 */
   proxy?: ProxyMode;
 }
@@ -295,6 +312,56 @@ function parseEgoResult(stdout: string, stderr = ""): PublishResult | null {
   return parseEgoPayload<PublishResult>(stdout, stderr);
 }
 
+interface EgoPageRecord {
+  platform?: string;
+  url?: string;
+  page?: string;
+  reused?: boolean;
+}
+
+/** 生成脚本用 `MEDIA_PAGES:` 行登记这次真正用了哪些页面 / 标签页。 */
+function parseEgoPages(stdout: string): EgoPageRecord[] {
+  const pages: EgoPageRecord[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith("MEDIA_PAGES:")) continue;
+    try {
+      const parsed = JSON.parse(line.slice("MEDIA_PAGES:".length)) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === "object") pages.push(item as EgoPageRecord);
+        }
+      }
+    } catch {
+      // 页面登记失败不影响发布主流程。
+    }
+  }
+  return pages;
+}
+
+/**
+ * 把登录检测 / 发布实际用到的页面写进登记表（ADR-123）。
+ * 只记录平台、URL、标签页 label 与是否复用；不记录页面正文或登录态。
+ */
+function recordEgoPages(pages: EgoPageRecord[], source: string): void {
+  if (pages.length === 0) return;
+  try {
+    mkdirSync(dirname(PAGE_REGISTRY), { recursive: true });
+    const payload = {
+      updatedAt: new Date().toISOString(),
+      source,
+      pages: pages.map((item) => ({
+        platform: item.platform ?? null,
+        url: typeof item.url === "string" ? item.url.slice(0, 300) : null,
+        page: item.page ?? null,
+        reused: item.reused === true,
+      })),
+    };
+    writeFileSync(PAGE_REGISTRY, JSON.stringify(payload, null, 2), "utf8");
+  } catch (error) {
+    log("页面登记写入失败：", String(error).slice(0, 160));
+  }
+}
+
 function writeNamedScript(name: string, script: string): string {
   mkdirSync(JOB_DIR, { recursive: true });
   const path = join(JOB_DIR, `${name.replace(/[^A-Za-z0-9_-]/g, "_")}.mjs`);
@@ -318,13 +385,23 @@ const job = ${JSON.stringify({
 })};
 job.images = images.length > 0 ? images : job.coverPath ? [job.coverPath] : [];
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
-
+let task;
+const finish = async (payload) => {
+  emit(payload);
+  try {
+    if (task) await task.finish({ keep: "all" });
+  } catch (error) {}
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+};
 ${spaceOwnershipSource({
   space: SPACE,
   emit: "emit",
   actionLabel: "发小红书",
   skipKind: "manual",
+  declareTask: false,
 })}
+${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
 
 if (entry && entry.ownership === "agentDelegatedToUser") {
   const tabs = await task.tabs();
@@ -346,99 +423,206 @@ if (entry && entry.ownership === "agentDelegatedToUser") {
   }
 }
 
-const page = (await task.pages())[0] ?? (await task.newPage());
-await page.goto("https://creator.xiaohongshu.com/publish/publish?source=official", {
-  timeout: 60000,
-});
-await page.waitForLoadState("load").catch(() => {});
+let page;
+try {
+  const target = await paGetPlatformPage(task, "creator.xiaohongshu.com");
+  page = target.page;
+  await paDenyPermissions(page);
+  await paPageLog("xiaohongshu", page, target.reused);
 
-if (job.images.length === 0) {
-  console.log("MEDIA_RESULT:" + JSON.stringify({
-    ok: false,
-    message: "小红书图文至少需要一张图，先给这一期填 images 或 coverPath",
-  }));
-  process.exit(0);
-}
+  if (job.images.length === 0) {
+    await finish({
+      ok: false,
+      manual: true,
+      message: "小红书图文至少需要一张图，先给这一期填 images 或 coverPath",
+    });
+  }
 
-await page.click('text="我知道了"', { label: "关闭图片编辑提示" }).catch(() => {});
-const imageInput = await page.evaluate(() => {
-  const input = [...document.querySelectorAll('input[type=file]')].find((el) => (el.accept || "").includes(".jpg"));
-  return Boolean(input);
-});
-if (!imageInput) {
-  await page.click('css=.creator-tab:has-text("上传图文") >> nth=2', { label: "切换到上传图文" });
-  await page.waitForTimeout(1200);
-}
+  // 上次结果是「未知」时，先查笔记管理里有没有同标题笔记，避免重复发布。
+  if (job.precheckExisting) {
+    const existing = await paFindExisting(page, {
+      url: ${JSON.stringify(XHS_MANAGE_URL)},
+      title: job.title,
+    });
+    if (existing.found) {
+      await finish({
+        ok: true,
+        publishState: "published",
+        externalUrl: null,
+        message: "重发前检查：笔记管理里已有同标题笔记，按已发布登记，不重复发布。",
+      });
+    }
+    if (existing.skipped) console.log("MEDIA_STEP:重发前检查跳过：" + (existing.error || ""));
+  }
 
-await page.waitForSelector('css=input[accept*=".jpg"]', { state: "attached", timeout: 30000 });
-await page.setInputFiles('css=input[accept*=".jpg"] >> nth=0', job.images);
-await page.waitForTimeout(Math.min(8000, 1200 + job.images.length * 700));
+  const nav = await paEnsureUrl(
+    page,
+    ${JSON.stringify(XHS_PUBLISH_URL)},
+    /creator\\.xiaohongshu\\.com\\/publish\\/publish/,
+  );
+  const login = await paLoginState(page, "xiaohongshu");
+  if (login.loggedOut === true) {
+    await finish({
+      ok: false,
+      manual: true,
+      message: "小红书登录态失效了（" + (login.detail || "页面不可用") + "），先运行 npm run media:login 扫码，再发。",
+    });
+  }
+  console.log("MEDIA_STEP:页面=" + nav.url + "，复用=" + target.reused + "，换页=" + nav.navigated);
 
-// 标题
-const titleSelector = 'input[placeholder*="标题"]';
-await page.waitForSelector(titleSelector, { state: "visible", timeout: 30000 });
-await page.fill(titleSelector, job.title);
+  // 「我知道了」之类的信息弹层，找不到就算了，不阻塞发布。
+  await paStep(page, {
+    step: "关闭图片编辑提示",
+    kind: "click",
+    texts: ["我知道了", "知道了"],
+    css: [".d-modal .d-button", ".d-modal button"],
+    timeoutMs: 8000,
+  }).catch(() => {});
 
-// 正文：优先 contenteditable
-const bodyText = job.tags.length > 0
-  ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
-  : job.body;
-const editor = 'div[contenteditable="true"]';
-await page.waitForSelector(editor, { state: "visible", timeout: 30000 });
-await page.evaluate((text) => {
-  const el = document.querySelector('div[contenteditable="true"]');
-  if (!el) return false;
-  el.focus();
-  el.innerText = text;
-  el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
-  return true;
-}, bodyText);
-await page.waitForTimeout(1000);
+  const upload = await paUpload(page, {
+    images: job.images,
+    label: "小红书切换上传图文",
+    entries: [
+      {
+        texts: ["上传图文"],
+        css: [".creator-tab", '[class*="creator-tab"]'],
+        timeoutMs: 20000,
+      },
+    ],
+    verify: { textIncludes: "图片编辑" },
+  });
+  if (!upload.ok) {
+    const capture = await paCapture(page, "上传图文");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: describeStepFailure("小红书上传图文", upload.attempts, capture.snapshotPath) +
+        "；页面摘要：" + (capture.pageText || upload.reason || "").slice(0, 220),
+    });
+  }
 
-if (!job.autoClick) {
-  console.log("MEDIA_RESULT:" + JSON.stringify({
+  const titleStep = await paStep(page, {
+    step: "填写标题",
+    kind: "fill",
+    value: job.title,
+    texts: ["填写标题会有更多赞哦", "标题"],
+    roles: ["textbox"],
+    css: ['input[placeholder*="标题"]', "input.d-text", 'input[type="text"]'],
+    textMin: 0.55,
+    fallbackMin: 0.4,
+    verify: { inputContains: job.title.slice(0, Math.min(8, job.title.length)) },
+  });
+  if (!titleStep.ok) {
+    const capture = await paCapture(page, "填写标题");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: describeStepFailure("小红书填写标题", titleStep.attempts, capture.snapshotPath) +
+        "；页面摘要：" + (capture.pageText || "").slice(0, 220),
+    });
+  }
+
+  const bodyText = job.tags.length > 0
+    ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
+    : job.body;
+  const bodyStep = await paStep(page, {
+    step: "填写正文",
+    kind: "fill",
+    value: bodyText,
+    texts: ["输入正文", "添加正文", "正文"],
+    roles: ["textbox"],
+    css: ['div.tiptap.ProseMirror', 'div[contenteditable="true"]'],
+    fallbackMin: 0.3,
+    verify: { editableMinLen: Math.min(5, bodyText.length) },
+  });
+  if (!bodyStep.ok) {
+    const capture = await paCapture(page, "填写正文");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: describeStepFailure("小红书填写正文", bodyStep.attempts, capture.snapshotPath) +
+        "；页面摘要：" + (capture.pageText || "").slice(0, 220),
+    });
+  }
+
+  if (!job.autoClick) {
+    await finish({
+      ok: true,
+      manual: true,
+      message: "已填写，停在发布按钮前，等你点发布",
+    });
+  }
+
+  const clicked = await paClickPublish(page, "xiaohongshu");
+  if (!clicked.ok) {
+    const capture = await paCapture(page, "点击发布");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: (clicked.reason || "发布按钮没点下去") + "；页面快照：" + (capture.snapshotPath || "未落盘"),
+    });
+  }
+
+  const signal = await paAwaitSignal(page, {
+    title: job.title,
+    managePattern: ${JSON.stringify(XHS_MANAGE_PATTERN)},
+    timeoutMs: 60000,
+  });
+  if (signal.verdict === "published") {
+    await finish({
+      ok: true,
+      externalUrl: null,
+      publishState: "published",
+      message: signal.toast
+        ? "已点击发布，页面出现成功提示"
+        : "已点击发布，页面已到内容管理/成功页并出现同标题笔记",
+    });
+  }
+  if (signal.verdict === "failed") {
+    const capture = await paCapture(page, "发布失败");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: "小红书返回失败文案：" + (signal.text || "").slice(0, 160) + "；页面快照：" + (capture.snapshotPath || "未落盘"),
+    });
+  }
+
+  // 点了发布但 60 秒内没有任何可判定信号：记「结果未知」，不冒充成功或失败。
+  const capture = await paCapture(page, "发布确认");
+  await finish({
     ok: true,
     manual: true,
-    message: "已填写，停在发布按钮前，等你点发布",
-  }));
-  await task.finish({ keep: "all" });
-  process.exit(0);
-}
-
-const clicked = await page.evaluate(() => {
-  const el = document.querySelector("xhs-publish-btn");
-  if (!el) return "no-btn";
-  if (el.getAttribute("submit-disabled") === "true") return "disabled";
-  if (typeof el._onPublish === "function") {
-    el._onPublish();
-    return "called";
-  }
-  return "no-handler";
-});
-if (clicked !== "called") {
-  console.log("MEDIA_RESULT:" + JSON.stringify({
+    publishState: "unknown",
+    snapshotPath: capture.snapshotPath,
+    message:
+      "${PUBLISH_UNKNOWN_PREFIX}：已提交发布，但 60 秒内没看到成功提示、成功页或同标题笔记。" +
+      "下次按渠道重发会先查笔记管理里是否已有同标题笔记。页面摘要：" +
+      (capture.pageText || "").slice(0, 160),
+  });
+} catch (error) {
+  let capture = null;
+  try {
+    if (page) capture = await paCapture(page, "异常");
+  } catch (inner) {}
+  emit({
     ok: false,
-    manual: true,
-    message: "已填写，但发布按钮没点下去（" + clicked + "），请手点发布",
-  }));
-  await task.finish({ keep: "all" });
+    snapshotPath: capture ? capture.snapshotPath : null,
+    message:
+      "小红书发布异常：" + String(error).slice(0, 180) +
+      (capture && capture.snapshotPath ? "；页面快照：" + capture.snapshotPath : ""),
+  });
+  try {
+    if (task) await task.finish({ keep: "all" });
+  } catch (inner) {}
+  await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 }
-await page.waitForTimeout(5000);
-
-const text = await page.evaluate(() => document.body.innerText.slice(0, 2000));
-const success = /发布成功|已发布|提交成功/.test(text);
-console.log("MEDIA_RESULT:" + JSON.stringify(
-  success
-    ? { ok: true, externalUrl: null, message: "已点击发布，页面显示发布成功" }
-    : { ok: false, message: "点了发布，但没有看到成功提示：" + text.slice(0, 120) }
-));
-await task.finish({ keep: "all" });
 `;
 
 async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, XHS_SCRIPT(job));
   const result = await egoRun(scriptPath);
+  recordEgoPages(parseEgoPages(result.stdout), "publish:xiaohongshu");
   const parsed = parseEgoResult(result.stdout, result.stderr);
   if (parsed) return { ...parsed, proxy: result.proxy };
   return {
@@ -467,8 +651,8 @@ const job = ${JSON.stringify({
   body: job.body,
   tags: job.tags,
   autoClick: job.autoClick,
+  precheckExisting: job.precheckExisting === true,
 })};
-// ego lite 不按桥接进程的 cwd 解析相对路径；setInputFiles 必须收到绝对路径。
 job.images = images;
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
@@ -481,6 +665,7 @@ const finish = async (payload) => {
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 };
+let page;
 try {
 ${spaceOwnershipSource({
   space: SPACE,
@@ -489,84 +674,117 @@ ${spaceOwnershipSource({
   skipKind: "manual",
   declareTask: false,
 })}
+${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
-  await page.goto("https://creator.douyin.com/creator-micro/content/upload", { timeout: 60000 });
-  await page.waitForLoadState("load").catch(() => {});
-  await page.waitForTimeout(2000);
-
-  const loggedOut = await page.evaluate(() => {
-    if (/\\/login|passport|sso/i.test(location.href)) return true;
-    return /扫码登录|登录后发布|手机号登录|验证码登录/.test(document.body.innerText || "");
-  });
-  if (loggedOut) {
-    await finish({ ok: false, manual: true, message: "抖音登录态失效了，先运行 npm run media:login 扫码，再发。" });
-  }
+  const target = await paGetPlatformPage(task, "creator.douyin.com");
+  page = target.page;
+  await paDenyPermissions(page);
+  await paPageLog("douyin", page, target.reused);
 
   if (job.images.length === 0) {
     await finish({ ok: false, manual: true, message: "抖音图文至少需要一张图，先给这一期配图。" });
   }
 
-  // 先找图片上传框；没有就切到「发布图文」，找不到就当页面改版，不猜视频入口。
-  const findImageInput = () => page.evaluate(() => {
-    const inputs = [...document.querySelectorAll("input[type=file]")];
-    return inputs.findIndex((el) => /image|\\.jpg|\\.jpeg|\\.png|\\.webp/i.test(el.accept || ""));
-  });
-  let imageIndex = await findImageInput();
-  if (imageIndex < 0) {
-    await page.click('text="发布图文"', { label: "切换到发布图文" }).catch(() => {});
-    await page.waitForTimeout(1200);
-    imageIndex = await findImageInput();
+  // 上次结果未知时，先查内容管理里有没有同标题作品，避免重复发布。
+  if (job.precheckExisting) {
+    const existing = await paFindExisting(page, {
+      url: ${JSON.stringify(DOUYIN_MANAGE_URL)},
+      title: job.title,
+    });
+    if (existing.found) {
+      await finish({
+        ok: true,
+        publishState: "published",
+        externalUrl: null,
+        message: "重发前检查：内容管理里已有同标题作品，按已发布登记，不重复发布。",
+      });
+    }
+    if (existing.skipped) console.log("MEDIA_STEP:重发前检查跳过：" + (existing.error || ""));
   }
-  if (imageIndex < 0) {
-    await finish({ ok: false, manual: true, message: "没找到抖音图文的图片上传入口，页面可能改版了，请手动发布。" });
-  }
-  await page.setInputFiles("css=input[type=file] >> nth=" + imageIndex, job.images);
-  await page.waitForTimeout(Math.min(20000, 3000 + job.images.length * 1500));
 
-  const titleSelector = 'input[placeholder*="标题"]';
-  const titleVisible = await page
-    .waitForSelector(titleSelector, { state: "visible", timeout: 30000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!titleVisible) {
-    await finish({ ok: false, manual: true, message: "没找到抖音图文的标题输入框，页面可能改版了，请手动发布。" });
+  const nav = await paEnsureUrl(
+    page,
+    "https://creator.douyin.com/creator-micro/content/upload",
+    /creator\\.douyin\\.com\\/creator-micro\\/content\\/upload/,
+  );
+  const login = await paLoginState(page, "douyin");
+  if (login.loggedOut === true) {
+    await finish({
+      ok: false,
+      manual: true,
+      message: "抖音登录态失效了（" + (login.detail || "页面不可用") + "），先运行 npm run media:login 扫码，再发。",
+    });
   }
-  await page.fill(titleSelector, job.title);
+  console.log("MEDIA_STEP:页面=" + nav.url + "，复用=" + target.reused + "，换页=" + nav.navigated);
+
+  const upload = await paUpload(page, {
+    images: job.images,
+    label: "抖音图文上传入口",
+    entries: [
+      {
+        texts: ["发布图文"],
+        css: ['[class*="tab-item"]', '[role="tab"]'],
+        timeoutMs: 20000,
+      },
+      {
+        texts: ["上传图文", "上传图片", "添加图片", "点击上传"],
+        css: ['[class*="container-drag"] button', 'button[class*="semi-button-primary"]'],
+        timeoutMs: 20000,
+      },
+    ],
+    verify: { selector: 'input[placeholder*="标题"]' },
+  });
+  if (!upload.ok) {
+    const capture = await paCapture(page, "上传图文");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: describeStepFailure("抖音查找图片上传入口", upload.attempts, capture.snapshotPath) +
+        "；页面摘要：" + (capture.pageText || upload.reason || "").slice(0, 220),
+    });
+  }
+
+  const titleStep = await paStep(page, {
+    step: "填写作品标题",
+    kind: "fill",
+    value: job.title,
+    texts: ["添加作品标题", "作品标题", "标题"],
+    roles: ["textbox"],
+    css: ['input[placeholder*="标题"]', "input.semi-input"],
+    textMin: 0.55,
+    fallbackMin: 0.4,
+    verify: { inputContains: job.title.slice(0, Math.min(8, job.title.length)) },
+  });
+  if (!titleStep.ok) {
+    const capture = await paCapture(page, "填写标题");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: describeStepFailure("抖音填写作品标题", titleStep.attempts, capture.snapshotPath) +
+        "；页面摘要：" + (capture.pageText || "").slice(0, 220),
+    });
+  }
 
   const bodyText = job.tags.length > 0
     ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
     : job.body;
-  const editorVisible = await page
-    .waitForSelector('div[contenteditable="true"]', { state: "visible", timeout: 30000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!editorVisible) {
-    await finish({ ok: false, manual: true, message: "没找到抖音图文的正文编辑框，页面可能改版了，请手动发布。" });
-  }
-  await page.evaluate((text) => {
-    const el = document.querySelector('div[contenteditable="true"]');
-    if (!el) return false;
-    el.focus();
-    el.innerText = text;
-    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
-    return true;
-  }, bodyText);
-  await page.waitForTimeout(1200);
-
-  const filled = await page.evaluate(() => {
-    const title = document.querySelector('input[placeholder*="标题"]');
-    const el = document.querySelector('div[contenteditable="true"]');
-    return {
-      title: title ? (title.value || "").trim().length : 0,
-      body: el ? (el.innerText || "").trim().length : 0,
-    };
+  const bodyStep = await paStep(page, {
+    step: "填写作品描述",
+    kind: "fill",
+    value: bodyText,
+    texts: ["添加作品描述", "作品描述", "描述"],
+    roles: ["textbox"],
+    css: ['div[contenteditable="true"]', '[class*="editor-comp-publish"]'],
+    fallbackMin: 0.3,
+    verify: { editableMinLen: Math.min(5, bodyText.length) },
   });
-  if (filled.title < 1 || filled.body < 5) {
+  if (!bodyStep.ok) {
+    const capture = await paCapture(page, "填写正文");
     await finish({
       ok: false,
-      manual: true,
-      message: "标题或正文没填上（标题 " + filled.title + " 字，正文 " + filled.body + " 字），请手动补一下。",
+      snapshotPath: capture.snapshotPath,
+      message: describeStepFailure("抖音填写作品描述", bodyStep.attempts, capture.snapshotPath) +
+        "；页面摘要：" + (capture.pageText || "").slice(0, 220),
     });
   }
 
@@ -574,51 +792,68 @@ ${spaceOwnershipSource({
     await finish({ ok: true, manual: true, message: "已填写，停在发布按钮前，等你点发布" });
   }
 
-  const clicked = await page.evaluate(() => {
-    const buttons = [...document.querySelectorAll("button")];
-    const button = buttons.find((el) => {
-      const rect = el.getBoundingClientRect();
-      const style = getComputedStyle(el);
-      return (
-        (el.innerText || "").trim() === "发布" &&
-        rect.width > 0 &&
-        rect.height > 0 &&
-        style.visibility !== "hidden" &&
-        !el.disabled &&
-        !/disabled/.test(String(el.className))
-      );
+  const clicked = await paClickPublish(page, "douyin");
+  if (!clicked.ok) {
+    const capture = await paCapture(page, "点击发布");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: (clicked.reason || "没找到可点的「发布」按钮") + "；页面快照：" + (capture.snapshotPath || "未落盘"),
     });
-    if (!button) return "no-btn";
-    button.click();
-    return "clicked";
-  });
-  if (clicked !== "clicked") {
-    await finish({ ok: false, manual: true, message: "已填写，但没找到可点的「发布」按钮，请手动发布。" });
   }
-  await page.waitForTimeout(6000);
 
-  // 抖音发布成功后通常直接跳到内容管理，成功 toast 一闪而过；
-  // 只认 toast 会把真实成功记成失败，所以同时看页面去向与列表首条。
-  const state = await page.evaluate((title) => {
-    const text = document.body.innerText || "";
-    return {
-      text: text.slice(0, 2000),
-      manage: /\\/content\\/manage/.test(location.href),
-      listed: text.includes(title),
-    };
-  }, job.title);
-  const success = state.manage
-    ? state.listed
-    : /发布成功|作品发布成功|已发布/.test(state.text);
-  await finish(
-    success
-      ? { ok: true, externalUrl: null, message: "已点击发布，作品已出现在内容管理列表" }
-      : { ok: false, message: "点了发布，但没有看到成功提示：" + state.text.slice(0, 120) },
-  );
+  // 抖音点发布后通常直接跳到内容管理，成功 toast 一闪而过；同时看 toast、
+  // URL 去向和列表里有没有同标题，三者都没有就记「结果未知」。
+  const signal = await paAwaitSignal(page, {
+    title: job.title,
+    managePattern: "\\\\/content\\\\/manage",
+    timeoutMs: 60000,
+  });
+  if (signal.verdict === "published") {
+    await finish({
+      ok: true,
+      externalUrl: null,
+      publishState: "published",
+      message: signal.toast
+        ? "已点击发布，页面出现成功提示"
+        : "已点击发布，已到内容管理并看到同标题作品",
+    });
+  }
+  if (signal.verdict === "failed") {
+    const capture = await paCapture(page, "发布失败");
+    await finish({
+      ok: false,
+      snapshotPath: capture.snapshotPath,
+      message: "抖音返回失败文案：" + (signal.text || "").slice(0, 160) + "；页面快照：" + (capture.snapshotPath || "未落盘"),
+    });
+  }
+
+  const capture = await paCapture(page, "发布确认");
+  await finish({
+    ok: true,
+    manual: true,
+    publishState: "unknown",
+    snapshotPath: capture.snapshotPath,
+    message:
+      "${PUBLISH_UNKNOWN_PREFIX}：已提交发布，但 60 秒内没看到成功提示、内容管理页或同标题作品。" +
+      "下次按渠道重发会先查内容管理里是否已有同标题作品。页面摘要：" +
+      (capture.pageText || "").slice(0, 160),
+  });
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
-  emit({ ok: false, manual: true, message: "抖音发布失败（页面结构可能变了）：" + String(error).slice(0, 200) });
-  // stdout 走管道时是异步写；立刻 exit 会把这条失败原因丢掉。
+  let capture = null;
+  try {
+    if (page) capture = await paCapture(page, "异常");
+  } catch (inner) {}
+  emit({
+    ok: false,
+    snapshotPath: capture ? capture.snapshotPath : null,
+    message:
+      "抖音发布失败（页面结构可能变了）：" + String(error).slice(0, 200) +
+      (capture && capture.snapshotPath ? "；页面快照：" + capture.snapshotPath : ""),
+  });
+  try {
+    if (task) await task.finish({ keep: "all" });
+  } catch (inner) {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 }
@@ -627,13 +862,12 @@ ${spaceOwnershipSource({
 async function publishDouyin(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, DOUYIN_SCRIPT(job));
   const result = await egoRun(scriptPath);
+  recordEgoPages(parseEgoPages(result.stdout), "publish:douyin");
   const parsed = parseEgoResult(result.stdout, result.stderr);
   if (parsed) return { ...parsed, proxy: result.proxy };
-  // 拿不到结果说明 ego lite 或页面本身出了问题；抖音按「等你点发布」降级，
-  // 不把它记成发布成功，也不在下一次 tick 静默重试出假结果。
+  // ego 或页面本身没返回结果：这条渠道记失败，不冒充成功，也不「等你点发布」。
   return {
     ok: false,
-    manual: true,
     proxy: result.proxy,
     message:
       `ego lite 没有返回结果（exit ${result.code}）：` +
@@ -3810,8 +4044,8 @@ ${spaceOwnershipSource({
   skipKind: "skipped",
   declareTask: false,
 })}
+${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: "login-status" })}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
   const checks = {
     xiaohongshu: {
       url: "https://creator.xiaohongshu.com/publish/publish?source=official",
@@ -3912,7 +4146,15 @@ ${spaceOwnershipSource({
     },
   };
 
+  const hosts = {
+    xiaohongshu: "creator.xiaohongshu.com",
+    douyin: "creator.douyin.com",
+    wechat_mp: "mp.weixin.qq.com",
+    wechat_channels: "channels.weixin.qq.com",
+    deepseek: "platform.deepseek.com",
+  };
   const results = {};
+  const pagesUsed = [];
   for (const platform of platforms) {
     const check = checks[platform];
     if (!check) {
@@ -3922,19 +4164,47 @@ ${spaceOwnershipSource({
       };
       continue;
     }
+    if (paLeft() < 15000) {
+      results[platform] = {
+        loggedIn: null,
+        detail: "登录检测预算快用完，这一项下轮再查",
+      };
+      continue;
+    }
+    let page = null;
     try {
-      await page.goto(check.url, { timeout: 45000 });
-      await page.waitForLoadState("load").catch(() => {});
-      await page.waitForTimeout(1500);
+      const target = await paGetPlatformPage(task, hosts[platform]);
+      page = target.page;
+      await paDenyPermissions(page);
+      const current = await page.url().catch(() => "");
+      if (!current.includes(hosts[platform])) {
+        await page.goto(check.url, { timeout: 45000 });
+        await page.waitForLoadState("load").catch(() => {});
+        await page.waitForTimeout(1500);
+      }
       results[platform] = await page.evaluate(check.detect);
+      pagesUsed.push({
+        platform,
+        url: await page.url().catch(() => check.url),
+        page: page.label,
+        reused: target.reused,
+      });
     } catch (error) {
       results[platform] = {
         loggedIn: null,
         detail: "打开页面失败：" + String(error).slice(0, 120),
       };
+      if (page) {
+        pagesUsed.push({
+          platform,
+          url: await page.url().catch(() => ""),
+          page: page.label,
+          reused: true,
+        });
+      }
     }
   }
-  await finish({ ok: true, platforms: results });
+  await finish({ ok: true, platforms: results, pages: pagesUsed });
 } catch (error) {
   try {
     if (task) await task.finish({ keep: "all" }).catch(() => {});
@@ -3960,6 +4230,8 @@ interface BridgeLoginResult {
   skipped?: boolean;
   message?: string;
   platforms?: Record<string, BridgeLoginCheck>;
+  /** 这次检测真正用到的页面 / 复用的标签页（ADR-123）。 */
+  pages?: EgoPageRecord[];
   proxy?: ProxyMode;
 }
 
@@ -3995,6 +4267,7 @@ async function checkPlatformLoginStatuses(
       };
     }
     Object.assign(results, payload.platforms ?? {});
+    if (Array.isArray(payload.pages)) recordEgoPages(payload.pages, "login-status");
     if (run.proxy) payload.proxy = run.proxy;
   }
 
@@ -4161,6 +4434,12 @@ async function main(): Promise<void> {
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
           douyinMode: "image-text",
+          publishSelfHealing: true,
+          publishPageReuse: true,
+          publishUnknownState: true,
+          publishStepTimeoutMs: 60_000,
+          publishChannelBudgetMs: 290_000,
+          elementStrategies: ["text", "role", "css", "fallback"],
           videoDraftPlatforms: ["douyin", "wechat_channels"],
           commentsReadOnly: true,
           commentsMaxWorks: 5,
@@ -4331,6 +4610,12 @@ await task.handOff();
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
           douyinMode: "image-text",
+          publishSelfHealing: true,
+          publishPageReuse: true,
+          publishUnknownState: true,
+          publishStepTimeoutMs: 60_000,
+          publishChannelBudgetMs: 290_000,
+          elementStrategies: ["text", "role", "css", "fallback"],
           videoDraftPlatforms: ["douyin", "wechat_channels"],
           commentsReadOnly: true,
           radarReadOnly: true,
@@ -4402,11 +4687,19 @@ await task.handOff();
           collectionName: body.collectionName ?? null,
           collectionDescription: body.collectionDescription ?? null,
           autoClick: body.autoClick !== false,
+          precheckExisting: body.precheckExisting === true,
         };
-        log("收到工单", job.jobId, job.platform, job.autoClick ? "自动点" : "只填写");
-        const result = await handlePublish(job);
-        log("工单结果", job.jobId, result.ok, result.message ?? "");
-        return sendJson(res, result.ok || result.manual ? 200 : 502, result);
+        log("收到工单", job.jobId, job.platform, job.autoClick ? "自动点" : "只填写", job.precheckExisting ? "重发先查已发" : "");
+        try {
+          const result = await handlePublish(job);
+          log("工单结果", job.jobId, result.ok, result.publishState ?? "", result.message ?? "");
+          return sendJson(res, result.ok || result.manual ? 200 : 502, result);
+        } catch (error) {
+          // 单个渠道异常只回失败，不拖垮桥接进程；平台侧会记 failed 并继续其他渠道。
+          const message = "发布桥接异常：" + String(error instanceof Error ? error.message : error).slice(0, 240);
+          log("工单异常", job.jobId, message);
+          return sendJson(res, 502, { ok: false, message, snapshotPath: null });
+        }
       }
 
       if (req.method === "POST" && req.url === "/video-draft") {

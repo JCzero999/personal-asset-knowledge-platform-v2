@@ -19,6 +19,7 @@ import {
 import { readDivergence } from "./divergence";
 import { createEpisode, getEpisode } from "./episode-service";
 import { isRecord, readOptionalIso } from "./fields";
+import { isPublishUnknownNote } from "./publish-agent";
 import { publishEpisode, type MediaBridge, type PublishOutcome } from "./publish-service";
 
 /**
@@ -477,6 +478,8 @@ interface RepublishTarget {
   platform: MediaPlatformId;
   divergence: MediaDivergence | null;
   status: MediaCopyStatus;
+  /** 「结果未知」说明；重发时保留，桥接据此先查平台上是否已发。 */
+  error: string | null;
 }
 
 function republishTargets(
@@ -492,6 +495,7 @@ function republishTargets(
         platform: mediaCopies.platform,
         divergence: mediaCopies.divergence,
         status: mediaCopies.status,
+        error: mediaCopies.error,
         assetId: mediaEpisodes.sourceId,
         assetTitle: objects.title,
         episodeTitle: mediaEpisodes.title,
@@ -518,6 +522,7 @@ function republishTargets(
       platform: row.platform as MediaPlatformId,
       divergence: (row.divergence ?? null) as MediaDivergence | null,
       status: row.status as MediaCopyStatus,
+      error: row.error ?? null,
     }));
   }
 
@@ -537,6 +542,7 @@ function republishTargets(
       platform: copy.platform,
       divergence: copy.divergence,
       status: copy.status,
+      error: copy.error,
     },
   ];
 }
@@ -579,11 +585,18 @@ export async function republishAssetCopies(
 
     // 先落「排队中」并留审计，页面轮询能立刻看到状态变化；
     // 发布结果随后由 publishEpisode 回写同一条记录。
+    // 上一次「结果未知」的说明要保留：桥接重发前据此先查平台是否已发，
+    // 避免同一内容发两遍。其他失败原因照旧清空。
+    const keepUnknown = isPublishUnknownNote(target.error);
     db.transaction((tx) => {
       const database = tx as unknown as AppDatabase;
       database
         .update(mediaCopies)
-        .set({ status: "queued", error: null, updatedAt: nowIso })
+        .set({
+          status: "queued",
+          error: keepUnknown ? target.error : null,
+          updatedAt: nowIso,
+        })
         .where(eq(mediaCopies.id, target.copyId))
         .run();
       writeAudit(database, {
@@ -596,6 +609,7 @@ export async function republishAssetCopies(
           episodeId: target.episodeId,
           divergence: target.divergence,
           scope: input.allFailed ? "all-failed" : "single",
+          precheckExisting: keepUnknown,
         },
         createdAt: nowIso,
       });

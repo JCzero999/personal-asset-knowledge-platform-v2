@@ -6,6 +6,7 @@ import {
   dispatchDueEpisodes,
   listCopies,
   prepareCopies,
+  republishAssetCopies,
   updateCopy,
   publishEpisode,
   saveMediaSettings,
@@ -13,6 +14,8 @@ import {
   type PublishJob,
   type PublishResult,
 } from "../../src/modules/media";
+import { PUBLISH_UNKNOWN_PREFIX } from "../../src/modules/media/logic/publish-agent";
+import { listAuditEvents } from "../../src/server/services/audit-service";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
 
 const actor = {
@@ -28,10 +31,19 @@ const deps = {
 class FakeBridge implements MediaBridge {
   calls: PublishJob[] = [];
   fail = false;
+  unknown = false;
 
   async publish(job: PublishJob): Promise<PublishResult> {
     this.calls.push(job);
     if (this.fail) throw new Error("桥接挂了");
+    if (this.unknown) {
+      return {
+        ok: true,
+        manual: true,
+        publishState: "unknown",
+        message: `${PUBLISH_UNKNOWN_PREFIX}：已提交，但 60 秒内没看到成功信号`,
+      };
+    }
     return { ok: true, externalUrl: `https://example.com/${job.platform}/${job.jobId}` };
   }
 }
@@ -123,6 +135,43 @@ describe("自媒体发布", () => {
     });
     expect(outcome.failed).toBe(3);
     expect(listCopies(handle.db, episodeId).every((item) => item.status === "failed")).toBe(true);
+  });
+
+  it("提交后没看到成功信号时记结果未知，按渠道重发前要求先查是否已发", async () => {
+    saveMediaSettings(handle.db, actor, { publishMode: "auto", dailyLimit: 20 });
+    const episodeId = await seedEpisode(handle, "结果未知");
+    const bridge = new FakeBridge();
+    bridge.unknown = true;
+
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "auto",
+      bridge,
+    });
+    expect(outcome.published).toBe(0);
+    expect(outcome.manual).toBe(3);
+    const copies = listCopies(handle.db, episodeId);
+    expect(copies.every((item) => item.status === "manual")).toBe(true);
+    // 状态不冒充成功或失败；说明以固定前缀进发布记录，便于人确认。
+    expect(copies.every((item) => item.error?.startsWith(PUBLISH_UNKNOWN_PREFIX))).toBe(true);
+    expect(listAuditEvents(handle.db, { action: "media.publish.unknown" }).items).toHaveLength(3);
+
+    bridge.unknown = false;
+    bridge.calls = [];
+    const xhs = copies.find((item) => item.platform === "xiaohongshu")!;
+    const result = await republishAssetCopies(
+      handle.db,
+      actor,
+      { copyId: xhs.id, channel: "xiaohongshu" },
+      { bridge, deps: { visuals: false } },
+    );
+
+    expect(result.published).toBe(1);
+    expect(bridge.calls).toHaveLength(1);
+    // 重发时把「上次结果未知」带给桥接：先查平台是否已有同标题内容。
+    expect(bridge.calls[0].precheckExisting).toBe(true);
+    expect(
+      listCopies(handle.db, episodeId).find((item) => item.id === xhs.id)?.status,
+    ).toBe("published");
   });
 
   it("auto 但没配桥接时退回 manual，并说明原因", async () => {

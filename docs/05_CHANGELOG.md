@@ -1,3 +1,15 @@
+## 2026-12-10（发布桥接自愈：复用页面、元素自找、失败不硬卡）
+
+- 问题：小红书 `.creator-tab` 按 nth 会点错、抖音图片上传入口随版本变化、登录检测的定位权限弹窗会把 task space 交给用户、抖音点发布后 6 秒没读到文案就误判失败，单渠道还容易拖住整条队列。见 ADR-123。
+- 页面复用：新增 `paGetPlatformPage`，按 host 先找 `task.pages()`，再按 URL 从 `task.tabs()` 接管被 `finish({keep:"all"})` 保留的标签页，空白页次之、最后才新开；页面被关则新开后重新判登录。登录检测与发布把实际用到的页面写入 `pages`，桥接合并到 `data/ops/media-pages.json`，只作观测与排查，不把过期文件当唯一复用依据。
+- 权限与弹层：用 `page.cdp("Browser.setPermission", …)` 对定位 / 通知 / 相机 / 麦克风设 `denied`（当前 origin 再覆盖一次）；页内「允许访问位置」类弹层只点「不允许 / 拒绝 / 禁止 / 以后再说 / 暂不」，原生 dialog 直接 dismiss；处理失败只记录并继续，不 `handOff`。
+- 找元素：`browserFindSource` 按文案（归一化 + 相似度，默认阈值 0.6 / 填写 0.55）→ role + accessible name → CSS 候选 → 兜底扫描打分依次尝试；叶子优先、原生 value setter、contenteditable 用 `execCommand`；`paStep` 最多 3 轮，每轮关弹层 / Escape / 滚动 / 等渲染后换策略，操作后按输入值、可编辑区长度、文案、选择器、图片数确认页面真的变化；单步 60 秒、单渠道 290 秒，失败返回轮次 / 策略 / 原因。
+- 四处修复：小红书「上传图文」按文案选中（多个同名节点取 1.0 命中），视频专用 file input 跳过，切 tab 后等「图片编辑」再传图；抖音按「发布图文」→ 页内「上传图文 / 上传图片 / 添加图片 / 点击上传」→ 隐藏 file input 多入口尝试，全失败时截图 + 页面摘要；成功判定改为成功 toast / 内容管理 URL / 同标题列表多信号轮询 60 秒，失败文案优先；无信号时返回 `publishState:"unknown"`。
+- 未知态：服务层把该渠道记 `manual`，`media_copies.error` 写固定前缀「结果未知（待确认）」，审计 `media.publish.unknown`；不新增状态、不做迁移、不改发布页 UI。按渠道重发识别该前缀后带 `precheckExisting`，桥接先查笔记 / 作品管理里的同标题内容，已存在按已发布登记、不重复上传。
+- 渠道隔离：单渠道失败只写该渠道的步骤、策略与快照，其他渠道继续；桥接 `/publish` 与 `dispatchDueEpisodes` 各自捕获异常并写审计，进程不因单个工单退出；健康检查增加 `publishSelfHealing / publishPageReuse / publishUnknownState / publishStepTimeoutMs / publishChannelBudgetMs / elementStrategies`。
+- 验证：真实页面只读实测小红书跨进程 `reused:true`、权限 `denied` 且 `getCurrentPosition` 错误码 1、「上传图文」`strategy:"text", score:0.9`、上传 / 标题 / 正文成功；抖音「发布图文」取到图片 input、标题正文填写成功，内容管理对已发布作品判 `published`（URL + 列表），不存在标题未命中；权限弹层自动 `denied:true`；找不到元素走满 3 轮并落快照。均未点最终「发布」，最终提交后的确认需主人第一次真实发布验证。
+- 测试：全量 160 文件（157 通过 / 3 跳过）、1730 条（1725 通过 / 5 跳过）；`lint` 0 error（24 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 8 块 130 个名称（32 几何 + 98 主题）、对比度 41/41 通过。不 push。
+
 ## 2026-12-10（河系词云重做：分层密度、统一色系与可读标注）
 
 - 问题：河系词云只显示 36 个词、按分类给五种颜色、没有来源说明，悬停看不到词频，点词不能带词去选题雷达。见 ADR-121。
