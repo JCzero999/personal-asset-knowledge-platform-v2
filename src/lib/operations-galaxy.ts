@@ -72,17 +72,25 @@ export function writeStoredOperationsView(
   }
 }
 
-/** 只接受六个列表页（可带哈希，详情页归到所属列表页），其余回默认页。 */
+/**
+ * 只接受六个列表页（可带查询与哈希，详情页归到所属列表页），其余回默认页。
+ *
+ * 词云点词会带 `?keyword=…#demand-radar`，这里必须保留查询，
+ * 否则「列表」按钮回来时词就丢了。
+ */
 export function sanitizeOperationsListHref(value: unknown): string {
   if (typeof value !== "string" || value === "") return OPERATIONS_LIST_DEFAULT_HREF;
   const hashIndex = value.indexOf("#");
-  const pathname = hashIndex >= 0 ? value.slice(0, hashIndex) : value;
+  const beforeHash = hashIndex >= 0 ? value.slice(0, hashIndex) : value;
   const hash = hashIndex >= 0 ? value.slice(hashIndex) : "";
+  const queryIndex = beforeHash.indexOf("?");
+  const pathname = queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash;
+  const query = queryIndex >= 0 ? beforeHash.slice(queryIndex) : "";
   const matched = OPERATIONS_LIST_PATHS.find(
     (path) => pathname === path || pathname.startsWith(`${path}/`),
   );
   if (!matched) return OPERATIONS_LIST_DEFAULT_HREF;
-  return `${matched}${hash}`;
+  return `${matched}${query}${hash}`;
 }
 
 export function readOperationsLastHref(
@@ -1024,15 +1032,133 @@ export const OPERATIONS_ORBIT = {
   nodeSatelliteRadius: 0.011,
   nodeSatelliteOrbit: 0.17,
   /**
-   * 词云环带（ADR-116 收紧）：贴着黑洞吸积盘聚成一圈，而不是铺满整个盘面。
-   * 三圈离散半径 + 黄金角；竖直方向最近的词也在光子环外，中心保持干净。
+   * 词云环带（ADR-121 重做）：核心词一圈贴在内层光晕外缘，次级词在
+   * 外圈形成连贯的星环带。半径仍是盘面局部单位，随盘自转。
    */
-  wordMinRadius: 0.27,
-  wordMaxRadius: 0.42,
+  wordMinRadius: 0.365,
+  wordMaxRadius: 0.54,
   wordRings: 3,
   wordFlatten: 0.94,
-  wordLift: 0.14,
+  wordLift: 0.1,
+  /** 核心词环：贴在黑洞内层光晕（半径 0.31）外缘。 */
+  wordCoreRadius: 0.315,
 } as const;
+
+/**
+ * 星环词云的分层规则（ADR-121）。
+ *
+ * - 核心词 6–8 个：均匀贴在内层光晕外缘，字号约小词的 2.5–2.9 倍；
+ * - 次级词：黄金角 + 平方根半径铺成外圈环带，低透明度；
+ * - 最小间距：桌面局部坐标 0.045（约 24px 横向）、手机 0.05，避免聚堆；
+ * - 总词数 60–80 由数据决定，布局本身不造词。
+ */
+export const OPERATIONS_WORD_LAYOUT = {
+  coreMin: 6,
+  coreMax: 8,
+  /** 平板 / 手机放不下 8 个大词，各自收紧，仍保持两层结构。 */
+  tabletCoreCount: 6,
+  mobileCoreCount: 4,
+  coreRadius: OPERATIONS_ORBIT.wordCoreRadius,
+  /**
+   * 盘面投影到屏幕后的竖直压缩比（相机俯角固定）。核心词按这个椭圆
+   * 的等弧长排布，而不是按盘面等角度排布；否则左右两端在屏幕上会挤
+   * 成一列（ADR-121 验收时 reduced-motion 首帧暴露）。
+   */
+  coreScreenFlatten: 0.42,
+  secondaryMinRadius: OPERATIONS_ORBIT.wordMinRadius,
+  secondaryMaxRadius: OPERATIONS_ORBIT.wordMaxRadius,
+  /** 半径随 index 的平方根增长：外圈周长更大，词也更多，避免大片空洞。 */
+  secondarySpiralTightness: 5.2,
+  /** 局部坐标里的最小中心距；松弛只推开过近的点，不改半径带。 */
+  secondaryMinDistance: 0.045,
+  secondaryMinDistanceMobile: 0.05,
+  /** 字号系数，乘以 `--fs-12`。 */
+  coreFontScaleMin: 2.5,
+  coreFontScaleMax: 2.9,
+  secondaryFontScaleMin: 0.88,
+  secondaryFontScaleMax: 1.1,
+  /**
+   * 手机竖屏：画布窄，核心词环外移、字号收一档，次级词更小更淡，
+   * 保证 4 个大词与 22 个小词不互相压。桌面仍用上面的 6–8 大词。
+   */
+  mobileCoreRadius: 0.46,
+  /**
+   * 手机四个核心词的盘面角度：取六个节点（-90° 起每 60°）之间的空档，
+   * 避免小屏投影后核心词正好落在节点星球上被淡出。
+   */
+  mobileCoreAnglesDeg: [0, 120, 180, 300],
+  mobileSecondaryMinRadius: 0.4,
+  mobileSecondaryMaxRadius: 0.54,
+  mobileCoreFontScaleMin: 1.95,
+  mobileCoreFontScaleMax: 2.2,
+  mobileSecondaryFontScaleMin: 0.72,
+  mobileSecondaryFontScaleMax: 0.94,
+  /** 低透明度：核心 1，次级 0.58（手机 0.72，小屏更需要可读性）。 */
+  secondaryOpacity: 0.58,
+  mobileSecondaryOpacity: 0.72,
+  /** 核心词在远侧也不完全消失。 */
+  coreDepthFloor: 0.62,
+  secondaryDepthFloor: 0.42,
+  /** 局部 z 厚度：投影后近大远小。 */
+  coreLift: 0.055,
+  secondaryLift: 0.09,
+} as const;
+
+export type OperationsWordDensity = "desktop" | "tablet" | "mobile";
+
+/** 「核心词 / 次级词」两层；总词数不足时核心也相应减少。 */
+export function resolveOperationsWordCoreCount(
+  total: number,
+  density: OperationsWordDensity = "desktop",
+): number {
+  const safe = Math.max(0, Math.floor(total));
+  if (safe === 0) return 0;
+  if (safe <= 4) return safe;
+  const max = density === "mobile"
+    ? OPERATIONS_WORD_LAYOUT.mobileCoreCount
+    : density === "tablet"
+      ? OPERATIONS_WORD_LAYOUT.tabletCoreCount
+      : OPERATIONS_WORD_LAYOUT.coreMax;
+  if (safe < 18) return Math.min(max, Math.max(3, Math.round(safe * 0.3)));
+  return max;
+}
+
+/** 核心词字号系数（乘以 `--fs-12`）。次级词见 `secondaryWordFontScale`。 */
+export function coreWordFontScale(
+  weight: number,
+  density: OperationsWordDensity = "desktop",
+): number {
+  const safe = Number.isFinite(weight) ? Math.min(1, Math.max(0, weight)) : 0;
+  const min = density === "mobile"
+    ? OPERATIONS_WORD_LAYOUT.mobileCoreFontScaleMin
+    : OPERATIONS_WORD_LAYOUT.coreFontScaleMin;
+  const max = density === "mobile"
+    ? OPERATIONS_WORD_LAYOUT.mobileCoreFontScaleMax
+    : OPERATIONS_WORD_LAYOUT.coreFontScaleMax;
+  return min + (max - min) * safe;
+}
+
+/** 次级词字号系数（乘以 `--fs-12`）。 */
+export function secondaryWordFontScale(
+  weight: number,
+  density: OperationsWordDensity = "desktop",
+): number {
+  const safe = Number.isFinite(weight) ? Math.min(1, Math.max(0, weight)) : 0;
+  const min = density === "mobile"
+    ? OPERATIONS_WORD_LAYOUT.mobileSecondaryFontScaleMin
+    : OPERATIONS_WORD_LAYOUT.secondaryFontScaleMin;
+  const max = density === "mobile"
+    ? OPERATIONS_WORD_LAYOUT.mobileSecondaryFontScaleMax
+    : OPERATIONS_WORD_LAYOUT.secondaryFontScaleMax;
+  return min + (max - min) * safe;
+}
+
+/** 点词去「需求主题 → 选题雷达」，并把词带在查询里。 */
+export function demandRadarWordHref(word: string): string {
+  const trimmed = word.normalize("NFKC").trim();
+  const query = trimmed ? `?keyword=${encodeURIComponent(trimmed)}` : "";
+  return `/admin/demand-topics${query}#demand-radar`;
+}
 
 /**
  * 六个节点星球各自固定的配色（ADR-116）。
@@ -1133,36 +1259,207 @@ export function nodeOrbitPoint(
 }
 
 /**
- * 词云在黑洞外圈的三维落点（ADR-116）。
+ * 星环词云的确定性落点（ADR-121）。
  *
- * 三圈离散半径比黄金角连续铺开更容易读：同一圈上的词径向对齐，
- * 相邻圈错开角度，旋转时也不会挤成一片。角度仍是黄金角，确定性、
- * 无需测量；`wordLift` 给一点盘面厚度，投影后近大远小。
- * 场景与降级布局共用同一个纯函数。
+ * 分两层：
+ * - 核心词（前 `coreCount` 个）均匀贴在内层光晕外缘，角度错开半格；
+ * - 次级词用黄金角 + 半径平方根铺在外圈，形成连贯的环带，再做少量
+ *   排斥松弛保证最小中心距。
+ *
+ * 不读 DOM、不测量文字，场景与降级布局共用同一份结果。
  */
-export function wordOrbitPoint(index: number, count: number): OrbitPoint {
-  const safeIndex = Math.max(0, Math.floor(index));
-  const safeCount = Math.max(1, Math.floor(count));
-  const golden = 137.508 * DEG;
-  // 词很少时不凑满三圈，避免一两个词被甩到最外圈。
-  const rings = Math.min(
-    Math.max(1, OPERATIONS_ORBIT.wordRings),
-    Math.max(1, Math.ceil(safeCount / 8)),
-  );
-  // 权重从高到低传进来：大词放外圈（周长更大），小词放里圈，减少挤压。
-  const ring = (rings - 1) - (safeIndex % rings);
-  const radiusT = rings === 1 ? 0 : ring / (rings - 1);
-  const radius =
-    OPERATIONS_ORBIT.wordMinRadius
-    + (OPERATIONS_ORBIT.wordMaxRadius - OPERATIONS_ORBIT.wordMinRadius) * radiusT;
-  const angle = safeIndex * golden - Math.PI / 2;
-  const lift = ((safeIndex * 0.6180339887498949) % 1) * 2 - 1;
+export interface OperationsWordPlacement {
+  index: number;
+  /** 是否核心词（前 `coreCount` 个）。 */
+  core: boolean;
+  x: number;
+  y: number;
+  z: number;
+  /** 弧度，0 = 正右，-90° = 正上。 */
+  angle: number;
+}
 
+const TAU = Math.PI * 2;
+
+function clampRadius(
+  point: { x: number; y: number },
+  min: number,
+  max: number,
+): { x: number; y: number } {
+  const flatten = OPERATIONS_ORBIT.wordFlatten;
+  const radial = Math.hypot(point.x, point.y / flatten);
+  if (radial <= 0.0001) return point;
+  const clamped = Math.min(max, Math.max(min, radial));
+  if (clamped === radial) return point;
   return {
-    x: Math.cos(angle) * radius,
-    y: Math.sin(angle) * radius * OPERATIONS_ORBIT.wordFlatten,
-    z: lift * OPERATIONS_ORBIT.wordLift,
-    angle,
+    x: (point.x / radial) * clamped,
+    y: (point.y / radial) * clamped,
+  };
+}
+
+/**
+ * 在投影椭圆上取 `count` 个尽量分散的角度。
+ *
+ * 盘面是圆的，但相机俯视后会压成椭圆；等角度会让左右两端在屏幕上挤成
+ * 一列，等弧长又会在椭圆尖端的曲率里挤成一小段。这里改用最远点采样：
+ * 每次挑一个离已选点最远的候选角度，按屏幕欧氏距离均匀铺开。
+ */
+function spreadCoreAngles(count: number, flatten: number): number[] {
+  const candidates = 720;
+  const points = Array.from({ length: candidates }, (_, index) => {
+    const angle = (index / candidates) * TAU;
+    return { x: Math.cos(angle), y: Math.sin(angle) * flatten };
+  });
+  const chosen: number[] = [0];
+  const distances = points.map((point) =>
+    Math.hypot(point.x - points[0]!.x, point.y - points[0]!.y));
+  while (chosen.length < count) {
+    let bestIndex = 0;
+    let bestDistance = -1;
+    for (let index = 0; index < candidates; index += 1) {
+      if (distances[index]! > bestDistance + 1e-9) {
+        bestDistance = distances[index]!;
+        bestIndex = index;
+      }
+    }
+    chosen.push(bestIndex);
+    const picked = points[bestIndex]!;
+    for (let index = 0; index < candidates; index += 1) {
+      const point = points[index]!;
+      distances[index] = Math.min(
+        distances[index]!,
+        Math.hypot(point.x - picked.x, point.y - picked.y),
+      );
+    }
+  }
+  return chosen.map((index) => (index / candidates) * TAU);
+}
+
+/**
+ * 生成 `count` 个词的盘面局部坐标；`coreCount` 为前多少个是核心词。
+ * 二次复杂度只在这一个纯函数里跑一次（最多 80 个点）。
+ */
+export function operationsWordPlacements(
+  count: number,
+  coreCount: number,
+  density: OperationsWordDensity = "desktop",
+): OperationsWordPlacement[] {
+  const total = Math.max(0, Math.floor(count));
+  if (total === 0) return [];
+  const core = Math.min(total, Math.max(0, Math.floor(coreCount)));
+  const layout = OPERATIONS_WORD_LAYOUT;
+  const mobile = density === "mobile";
+  const coreRadius = mobile ? layout.mobileCoreRadius : layout.coreRadius;
+  const secondaryMinRadius = mobile
+    ? layout.mobileSecondaryMinRadius
+    : layout.secondaryMinRadius;
+  const secondaryMaxRadius = mobile
+    ? layout.mobileSecondaryMaxRadius
+    : layout.secondaryMaxRadius;
+  const flatten = OPERATIONS_ORBIT.wordFlatten;
+  const golden = 137.508 * DEG;
+  const placements: OperationsWordPlacement[] = [];
+
+  const coreAngles = mobile && core === layout.mobileCoreCount
+    ? layout.mobileCoreAnglesDeg.map((angle) => angle * DEG)
+    : spreadCoreAngles(core, layout.coreScreenFlatten);
+
+  for (let index = 0; index < core; index += 1) {
+    const angle = coreAngles[index]!;
+    const lift = ((index * 0.6180339887498949) % 1) * 2 - 1;
+    placements.push({
+      index,
+      core: true,
+      x: Math.cos(angle) * coreRadius,
+      y: Math.sin(angle) * coreRadius * flatten,
+      z: lift * layout.coreLift,
+      angle,
+    });
+  }
+
+  const secondaryCount = total - core;
+  const secondary: OperationsWordPlacement[] = [];
+  for (let index = 0; index < secondaryCount; index += 1) {
+    const t = secondaryCount === 1 ? 0.5 : (index + 0.5) / secondaryCount;
+    const radius = secondaryMinRadius
+      + (secondaryMaxRadius - secondaryMinRadius) * Math.sqrt(t);
+    // 半径越大角度再拧一点，读起来是旋臂带，不是同心圆点阵。
+    const angle = index * golden - Math.PI / 2
+      + (radius - secondaryMinRadius) * layout.secondarySpiralTightness;
+    const lift = ((index * 0.6180339887498949 + 0.31) % 1) * 2 - 1;
+    secondary.push({
+      index: core + index,
+      core: false,
+      x: Math.cos(angle) * radius,
+      y: Math.sin(angle) * radius * flatten,
+      z: lift * layout.secondaryLift,
+      angle,
+    });
+  }
+
+  // 最小间距松弛：只推开过近的点，并保持半径带不被撑破。
+  const minDistance = mobile
+    ? layout.secondaryMinDistanceMobile
+    : layout.secondaryMinDistance;
+  for (let pass = 0; pass < 20; pass += 1) {
+    let moved = false;
+    for (let a = 0; a < secondary.length; a += 1) {
+      for (let b = a + 1; b < secondary.length; b += 1) {
+        const pointA = secondary[a]!;
+        const pointB = secondary[b]!;
+        const dx = pointB.x - pointA.x;
+        const dy = (pointB.y - pointA.y) * flatten;
+        const distance = Math.hypot(dx, dy);
+        if (distance >= minDistance || distance < 0.0001) continue;
+        moved = true;
+        const push = (minDistance - distance) * 0.5;
+        const ux = dx / distance;
+        const uy = dy / distance;
+        pointA.x -= ux * push;
+        pointA.y -= (uy * push) / flatten;
+        pointB.x += ux * push;
+        pointB.y += (uy * push) / flatten;
+        const clampedA = clampRadius(
+          pointA,
+          secondaryMinRadius,
+          secondaryMaxRadius,
+        );
+        pointA.x = clampedA.x;
+        pointA.y = clampedA.y;
+        const clampedB = clampRadius(
+          pointB,
+          secondaryMinRadius,
+          secondaryMaxRadius,
+        );
+        pointB.x = clampedB.x;
+        pointB.y = clampedB.y;
+        pointA.angle = Math.atan2(pointA.y / flatten, pointA.x);
+        pointB.angle = Math.atan2(pointB.y / flatten, pointB.x);
+      }
+    }
+    if (!moved) break;
+  }
+
+  placements.push(...secondary);
+  return placements;
+}
+
+/**
+ * 兼容旧调用的单点版本：按默认核心词数取第 `index` 个落点。
+ * 新代码优先用 `operationsWordPlacements`，一次算完整张词云。
+ */
+export function wordOrbitPoint(
+  index: number,
+  count: number,
+  coreCount: number = resolveOperationsWordCoreCount(count, "desktop"),
+): OrbitPoint {
+  const safeIndex = Math.max(0, Math.floor(index));
+  const placements = operationsWordPlacements(count, coreCount);
+  return placements[safeIndex] ?? {
+    x: 0,
+    y: 0,
+    z: 0,
+    angle: -Math.PI / 2,
   };
 }
 

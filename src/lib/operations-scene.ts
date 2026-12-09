@@ -18,16 +18,20 @@ import {
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
   OPERATIONS_SYSTEM,
+  OPERATIONS_WORD_LAYOUT,
   nodeOrbitPoint,
+  operationsWordPlacements,
   resolveMoonCameraDistance,
   resolveOperationsComposition,
   resolveOperationsLabelAlign,
+  resolveOperationsWordCoreCount,
   resolveSystemCameraDistance,
   satelliteOrbitPoint,
   satellitePlacement,
   systemOrbitPoint,
   systemPlanetPlacement,
-  wordOrbitPoint,
+  type OperationsWordPlacement,
+  type OperationsWordDensity,
   type OperationsNodeId,
   type SystemBodyPlacement,
 } from "./operations-galaxy";
@@ -245,7 +249,8 @@ export interface OperationsScene {
   render(elapsedMs: number, deltaMs: number, still?: boolean): void;
   setViewport(width: number, height: number, dpr: number): void;
   setPointer(normalizedX: number, normalizedY: number): void;
-  setWordCount(count: number): void;
+  /** 词数 + 核心词数 + 密度；布局由 `operationsWordPlacements` 一次算好。 */
+  setWordCount(count: number, coreCount?: number, density?: OperationsWordDensity): void;
   /** 切换河系 / 星系 / 地月；相机在同一场景里过渡。 */
   setView(view: OperationsSceneView): void;
   /** 悬停高亮当前层的第 index 个天体；null 取消。 */
@@ -1452,6 +1457,9 @@ export function createOperationsScene(options: {
   };
   let hoverIndex: number | null = null;
   let wordCount = 0;
+  let wordCoreCount = 0;
+  let wordDensity: OperationsWordDensity = quality.mobile ? "mobile" : "desktop";
+  let wordPlacements: OperationsWordPlacement[] = [];
   let lastElapsed = 0;
   let galaxyFade = 1;
   let riverFade = 1;
@@ -1575,16 +1583,21 @@ export function createOperationsScene(options: {
     const keepOutY = keepOutX * 0.62;
     const words: OperationsWordFrame[] = [];
 
-    for (let index = 0; index < wordCount; index += 1) {
-      const result = projectPoint(wordOrbitPoint(index, wordCount), spin);
+    for (let index = 0; index < wordPlacements.length; index += 1) {
+      const placement = wordPlacements[index]!;
+      const result = projectPoint(placement, spin);
       const near = Math.min(
         1.16,
         Math.max(0.78, 1 + (blackHoleCenter.depth - result.depth) * 0.12),
       );
-      // 远侧（盘面背后）的词压暗，近侧保持清晰。
+      const isCore = placement.core;
+      // 远侧（盘面背后）的词压暗，但核心词仍保持可读。
+      const depthFloor = isCore
+        ? OPERATIONS_WORD_LAYOUT.coreDepthFloor
+        : OPERATIONS_WORD_LAYOUT.secondaryDepthFloor;
       const depthFade = Math.min(
         1,
-        Math.max(0.34, 1 - Math.max(0, result.depth - blackHoleCenter.depth) * 0.2),
+        Math.max(depthFloor, 1 - Math.max(0, result.depth - blackHoleCenter.depth) * 0.2),
       );
 
       const ex = (result.x - blackHoleCenter.x) / Math.max(1, keepOutX);
@@ -1603,7 +1616,12 @@ export function createOperationsScene(options: {
         if (distance < node.radius * 1.25 + 10) nodeFade = Math.min(nodeFade, 0.08);
       }
 
-      const opacity = Math.min(1, Math.max(0, depthFade * keepOut * nodeFade));
+      const tierFade = isCore
+        ? 1
+        : wordDensity === "mobile"
+          ? OPERATIONS_WORD_LAYOUT.mobileSecondaryOpacity
+          : OPERATIONS_WORD_LAYOUT.secondaryOpacity;
+      const opacity = Math.min(1, Math.max(0, depthFade * keepOut * nodeFade * tierFade));
 
       words.push({
         x: result.x,
@@ -2028,8 +2046,13 @@ export function createOperationsScene(options: {
       pointer.targetX = normalizedX;
       pointer.targetY = normalizedY;
     },
-    setWordCount(nextCount: number) {
+    setWordCount(nextCount: number, nextCoreCount?: number, nextDensity?: OperationsWordDensity) {
       wordCount = Math.max(0, Math.floor(nextCount));
+      wordDensity = nextDensity ?? (quality.mobile ? "mobile" : "desktop");
+      wordCoreCount = nextCoreCount === undefined
+        ? resolveOperationsWordCoreCount(wordCount, wordDensity)
+        : Math.max(0, Math.min(wordCount, Math.floor(nextCoreCount)));
+      wordPlacements = operationsWordPlacements(wordCount, wordCoreCount, wordDensity);
       publishFrame();
     },
     setView(nextView: OperationsSceneView) {

@@ -17,7 +17,11 @@ import {
   type DemandChannel,
 } from "@/lib/demand-topic";
 import { isLowPerformanceDevice } from "@/lib/galaxy";
-import { keywordCloudCategoryLabel } from "@/lib/keyword-cloud";
+import {
+  describeKeywordSources,
+  keywordCloudCategoryLabel,
+  type KeywordCloudSourceKey,
+} from "@/lib/keyword-cloud";
 import { isMediaPanelId } from "@/lib/media-panels";
 import { isOperationPanelId } from "@/lib/operation-panels";
 import {
@@ -26,13 +30,17 @@ import {
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
   buildBreadcrumb,
+  coreWordFontScale,
+  demandRadarWordHref,
   nodeById,
   nodeOrbitPoint,
+  operationsWordPlacements,
   planetById,
+  resolveOperationsWordCoreCount,
   ringPoint,
   satelliteById,
+  secondaryWordFontScale,
   summaryFor,
-  wordOrbitPoint,
   writeOperationsLastHref,
   writeStoredOperationsView,
   type GalaxyNode,
@@ -41,6 +49,7 @@ import {
   type GalaxySatellite,
   type GalaxySummary,
   type OperationsNodeId,
+  type OperationsWordDensity,
 } from "@/lib/operations-galaxy";
 import type {
   OperationsFrame,
@@ -106,11 +115,20 @@ const LEVEL_LABEL: Record<Level, string> = {
 };
 
 const MOBILE_QUERY = "(max-width: 720px)";
+const TABLET_QUERY = "(max-width: 1100px)";
 
 interface CloudWord {
   word: string;
   weight: number;
   category: string;
+  /** 出现该词的真实来源文档数。 */
+  sourceCount: number;
+  /** 各来源的命中次数，按后端快照原样展示。 */
+  sourceStats: Partial<Record<KeywordCloudSourceKey, number>>;
+  rank: number;
+  lastSeenAt: string | null;
+  /** 没有快照时用的内置示例词，必须在标注里明确写「示例」。 */
+  isExample: boolean;
 }
 
 interface ReviewRow {
@@ -135,8 +153,35 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** 河系词云最多铺 36 个词（后端快照上限 80，ADR-116 收紧成吸积盘旁的一团）。 */
-const RIVER_WORD_LIMIT = 36;
+/** 河系词云最多铺 80 个词（后端快照上限，ADR-121 不再截到 36）。 */
+const RIVER_WORD_LIMIT = 80;
+
+/** 没有快照时的内置示例词；只在标注明确写「示例」时使用，不冒充真实统计。 */
+const EXAMPLE_WORDS: readonly CloudWord[] = [
+  { word: "简历", weight: 1, category: "career", sourceCount: 0, sourceStats: {}, rank: 1, lastSeenAt: null, isExample: true },
+  { word: "面试", weight: 0.92, category: "career", sourceCount: 0, sourceStats: {}, rank: 2, lastSeenAt: null, isExample: true },
+  { word: "转行", weight: 0.84, category: "career", sourceCount: 0, sourceStats: {}, rank: 3, lastSeenAt: null, isExample: true },
+  { word: "AI", weight: 0.8, category: "frontier", sourceCount: 0, sourceStats: {}, rank: 4, lastSeenAt: null, isExample: true },
+  { word: "作品集", weight: 0.72, category: "career", sourceCount: 0, sourceStats: {}, rank: 5, lastSeenAt: null, isExample: true },
+  { word: "公众号", weight: 0.66, category: "hot", sourceCount: 0, sourceStats: {}, rank: 6, lastSeenAt: null, isExample: true },
+  { word: "副业", weight: 0.6, category: "career", sourceCount: 0, sourceStats: {}, rank: 7, lastSeenAt: null, isExample: true },
+  { word: "知识库", weight: 0.54, category: "tool", sourceCount: 0, sourceStats: {}, rank: 8, lastSeenAt: null, isExample: true },
+  { word: "小红书", weight: 0.48, category: "hot", sourceCount: 0, sourceStats: {}, rank: 9, lastSeenAt: null, isExample: true },
+  { word: "提示词", weight: 0.42, category: "tool", sourceCount: 0, sourceStats: {}, rank: 10, lastSeenAt: null, isExample: true },
+];
+
+function readSourceStats(value: unknown): Partial<Record<KeywordCloudSourceKey, number>> {
+  const row = asRecord(value);
+  if (!row) return {};
+  const out: Partial<Record<KeywordCloudSourceKey, number>> = {};
+  for (const key of ["selected", "hot", "radar", "demand", "manual"] as const) {
+    const count = row[key];
+    if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+      out[key] = Math.round(count);
+    }
+  }
+  return out;
+}
 
 function readCloudWords(data: unknown): CloudWord[] {
   const snapshot = asRecord(asRecord(data)?.snapshot);
@@ -150,10 +195,23 @@ function readCloudWords(data: unknown): CloudWord[] {
       word,
       weight: typeof row?.weight === "number" ? row.weight : 0,
       category: typeof row?.category === "string" ? row.category : "hot",
+      sourceCount: typeof row?.sourceCount === "number" ? row.sourceCount : 0,
+      sourceStats: readSourceStats(row?.sourceStats),
+      rank: typeof row?.rank === "number" ? row.rank : words.length + 1,
+      lastSeenAt: typeof row?.lastSeenAt === "string" ? row.lastSeenAt : null,
+      isExample: false,
     });
     if (words.length >= RIVER_WORD_LIMIT) break;
   }
   return words;
+}
+
+/** tooltip 的纯文本摘要：词、分类、权重与真实来源。 */
+function wordTooltipMeta(word: CloudWord): string {
+  const category = keywordCloudCategoryLabel(word.category);
+  if (word.isExample) return `示例词 · ${category} · 还没有真实快照`;
+  return `${category} · 权重 ${Math.round(Math.min(1, Math.max(0, word.weight)) * 100)}`
+    + ` · 出现 ${word.sourceCount} 条来源（${describeKeywordSources(word.sourceStats)}）`;
 }
 
 function readReviewRows(action: GalaxyQuickAction, data: unknown): ReviewRow[] {
@@ -571,12 +629,44 @@ function fallbackNodePosition(index: number, total: number) {
   };
 }
 
-function fallbackWordPosition(index: number, total: number) {
-  const point = wordOrbitPoint(index, total);
+function fallbackWordPosition(
+  point: { x: number; y: number },
+) {
   return {
     left: 50 + point.x * 57,
     top: 50 + point.y * 39,
   };
+}
+
+type ViewportTier = "desktop" | "tablet" | "mobile";
+
+/** 词云密度分档：手机 26 / 平板 56 / 桌面 80，避免小屏堆叠。 */
+function wordLimitForTier(tier: ViewportTier): number {
+  if (tier === "mobile") return 26;
+  if (tier === "tablet") return 56;
+  return RIVER_WORD_LIMIT;
+}
+
+/** 响应式密度只影响显示数量；首帧按桌面渲染，挂载后再收敛。 */
+function useViewportTier(): ViewportTier {
+  const [tier, setTier] = useState<ViewportTier>("desktop");
+
+  useEffect(() => {
+    const mobile = window.matchMedia(MOBILE_QUERY);
+    const tablet = window.matchMedia(TABLET_QUERY);
+    const update = () => {
+      setTier(mobile.matches ? "mobile" : tablet.matches ? "tablet" : "desktop");
+    };
+    update();
+    mobile.addEventListener("change", update);
+    tablet.addEventListener("change", update);
+    return () => {
+      mobile.removeEventListener("change", update);
+      tablet.removeEventListener("change", update);
+    };
+  }, []);
+
+  return tier;
 }
 
 export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
@@ -585,9 +675,11 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const [planetId, setPlanetId] = useState<string | null>(null);
   const [drawerSatelliteId, setDrawerSatelliteId] = useState<string | null>(null);
   const [hoverBody, setHoverBody] = useState<number | null>(null);
+  const [hoverWord, setHoverWord] = useState<number | null>(null);
   const [words, setWords] = useState<CloudWord[] | null>(null);
   const [wordsError, setWordsError] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
+  const viewportTier = useViewportTier();
 
   const stageMode = useSyncExternalStore(
     subscribeNothing,
@@ -597,7 +689,9 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   const nodeRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const bodyRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const wordRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const wordRefs = useRef<Array<HTMLAnchorElement | null>>([]);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const hoverWordRef = useRef<number | null>(null);
   const hasFrameRef = useRef(false);
 
   const node = nodeById(nodeId);
@@ -607,6 +701,31 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     ? node.planets.findIndex((item) => item.id === planet.id)
     : null;
   const nodeIndex = nodeId ? OPERATIONS_NODE_IDS.indexOf(nodeId) : null;
+
+  const usingExample = words !== null && words.length === 0;
+  const wordSource = useMemo(
+    () => (usingExample ? EXAMPLE_WORDS : words ?? []),
+    [usingExample, words],
+  );
+  const displayWords = useMemo(
+    () => wordSource.slice(0, wordLimitForTier(viewportTier)),
+    [viewportTier, wordSource],
+  );
+  const wordCount = displayWords.length;
+  /** 平板的几何仍按桌面算，只有手机换外环与小字号。 */
+  const placementDensity: OperationsWordDensity =
+    viewportTier === "mobile" ? "mobile" : "desktop";
+  const coreCount = useMemo(
+    () => resolveOperationsWordCoreCount(wordCount, viewportTier),
+    [viewportTier, wordCount],
+  );
+  const placements = useMemo(
+    () => operationsWordPlacements(wordCount, coreCount, placementDensity),
+    [coreCount, placementDensity, wordCount],
+  );
+  const hoveredWord = hoverWord !== null && hoverWord < wordCount
+    ? displayWords[hoverWord] ?? null
+    : null;
 
   const sceneView = useMemo<OperationsSceneView>(() => ({
     level,
@@ -661,7 +780,26 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       element.style.transform =
         `translate3d(${word.x.toFixed(1)}px, ${word.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${word.scale.toFixed(3)})`;
       element.style.opacity = word.visible ? word.opacity.toFixed(2) : "0";
+      // 被黑洞 / 节点淡出的词不再抢悬停；可见的词才接收指针与键盘焦点。
+      const interactive = word.visible && word.opacity > 0.14;
+      element.style.pointerEvents = interactive ? "" : "none";
+      element.tabIndex = interactive ? 0 : -1;
     });
+
+    // 悬停 tooltip 跟着词一起转：坐标来自同一帧，不另起 rAF、不触发 React。
+    const tooltip = tooltipRef.current;
+    if (tooltip) {
+      const hoveredIndex = hoverWordRef.current;
+      const wordFrame = hoveredIndex === null ? undefined : frame.words[hoveredIndex];
+      if (wordFrame && wordFrame.visible && wordFrame.opacity > 0.14) {
+        const above = wordFrame.y > 150;
+        tooltip.style.transform =
+          `translate3d(${wordFrame.x.toFixed(1)}px, ${(wordFrame.y + (above ? -14 : 14)).toFixed(1)}px, 0) translate(-50%, ${above ? "-100%" : "0"})`;
+        tooltip.style.opacity = "1";
+      } else {
+        tooltip.style.opacity = "0";
+      }
+    }
 
     frame.targets.forEach((target, index) => {
       const element = bodyRefs.current[index];
@@ -745,7 +883,6 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   const breadcrumb = buildBreadcrumb({ level, node, planet });
   const nodeCount = OPERATIONS_GALAXY.length;
-  const wordCount = words?.length ?? 0;
   const showFallbackBlackHole = stageMode === "static" || !hasFrame;
 
   function goBreadcrumb(target: "river" | "system" | "moon") {
@@ -815,6 +952,8 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
         <OperationsSceneCanvas
           mode={stageMode}
           wordCount={wordCount}
+          wordCoreCount={coreCount}
+          wordDensity={placementDensity}
           view={sceneView}
           hoverIndex={hoverBody}
           onFrame={handleFrame}
@@ -834,42 +973,105 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
             ) : null}
 
             <div className="og-wordcloud" aria-label="领域关键词词云">
-              {(words ?? []).map((word, index) => {
-                const point = fallbackWordPosition(index, wordCount);
+              {displayWords.map((word, index) => {
+                const placement = placements[index] ?? { x: 0, y: 0 };
+                const point = fallbackWordPosition(placement);
+                const isCore = index < coreCount;
+                const fontScale = isCore
+                  ? coreWordFontScale(word.weight, placementDensity)
+                  : secondaryWordFontScale(word.weight, placementDensity);
+                const href = demandRadarWordHref(word.word);
+                const category = keywordCloudCategoryLabel(word.category);
+                const ariaMeta = word.isExample
+                  ? "示例词"
+                  : `权重 ${Math.round(Math.min(1, Math.max(0, word.weight)) * 100)}，出现 ${word.sourceCount} 条来源`;
                 return (
-                  <span
+                  <a
                     key={`${word.word}-${index}`}
                     ref={(element) => {
                       wordRefs.current[index] = element;
                     }}
                     className="og-word"
+                    data-tier={isCore ? "core" : "secondary"}
+                    data-core-rank={isCore ? index + 1 : undefined}
                     data-category={word.category}
+                    href={href}
                     style={{
                       left: `${point.left}%`,
                       top: `${point.top}%`,
-                      fontSize: `calc(var(--fs-12) * ${(0.9 + Math.min(1, word.weight) * 1.25).toFixed(2)})`,
-                      zIndex: 2 + index,
+                      fontSize: `calc(var(--fs-12) * ${fontScale.toFixed(2)})`,
+                      zIndex: isCore ? 3 : 2,
                     }}
-                    title={keywordCloudCategoryLabel(word.category)}
+                    aria-label={`${word.word}，${category}，${ariaMeta}；点击去选题雷达并带上这个词`}
+                    onPointerEnter={() => {
+                      hoverWordRef.current = index;
+                      setHoverWord(index);
+                    }}
+                    onPointerLeave={() => {
+                      if (hoverWordRef.current === index) {
+                        hoverWordRef.current = null;
+                        setHoverWord(null);
+                      }
+                    }}
+                    onFocus={() => {
+                      hoverWordRef.current = index;
+                      setHoverWord(index);
+                    }}
+                    onBlur={() => {
+                      if (hoverWordRef.current === index) {
+                        hoverWordRef.current = null;
+                        setHoverWord(null);
+                      }
+                    }}
+                    onClick={() => prepareListNavigation(href)}
                   >
                     {word.word}
-                  </span>
+                  </a>
                 );
               })}
             </div>
 
-            {words === null ? <p className="og-blackhole-state">正在读取词云…</p> : null}
-            {wordsError ? <p className="og-blackhole-state">词云暂不可用</p> : null}
+            <div className="og-word-tip" ref={tooltipRef} role="tooltip" aria-hidden="true">
+              {hoveredWord ? (
+                <>
+                  <strong>{hoveredWord.word}</strong>
+                  <span>{wordTooltipMeta(hoveredWord)}</span>
+                  <span>
+                    {hoveredWord.isExample ? "示例占位，不参与真实统计" : "近 7 天 · 点词去选题雷达"}
+                  </span>
+                </>
+              ) : null}
+            </div>
 
-            <a
-              className="og-blackhole-link"
-              href="/admin/demand-topics#demand-keyword-cloud"
-              onClick={() =>
-                prepareListNavigation("/admin/demand-topics#demand-keyword-cloud")
-              }
-            >
-              领域关键词
-            </a>
+            <div className="og-wordcloud-caption" aria-live="polite">
+              <span className="og-wordcloud-caption-dot" aria-hidden="true" />
+              <span>
+                {words === null
+                  ? "正在读取词云…"
+                  : usingExample
+                    ? wordsError
+                      ? "词云暂不可用 · 示例占位"
+                      : "示例词 · 还没有词云快照"
+                    : `领域关键词 · 来自选题雷达 · 近 7 天 · ${wordCount} 词`}
+              </span>
+              <a
+                className="og-wordcloud-caption-link"
+                href={
+                  usingExample || wordsError
+                    ? "/admin/demand-topics#demand-keyword-cloud"
+                    : "/admin/demand-topics#demand-radar"
+                }
+                onClick={() =>
+                  prepareListNavigation(
+                    usingExample || wordsError
+                      ? "/admin/demand-topics#demand-keyword-cloud"
+                      : "/admin/demand-topics#demand-radar",
+                  )
+                }
+              >
+                {usingExample || wordsError ? "去生成 →" : "选题雷达 →"}
+              </a>
+            </div>
 
             {OPERATIONS_GALAXY.map((item, index) => {
               const point = fallbackNodePosition(index, nodeCount);

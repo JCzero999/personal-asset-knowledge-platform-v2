@@ -12,11 +12,15 @@ import {
   OPERATIONS_ORBIT,
   OPERATIONS_SYSTEM,
   OPERATIONS_VIEW_STORAGE_KEY,
+  OPERATIONS_WORD_LAYOUT,
   buildBreadcrumb,
   chordPath,
   cloudWordPoint,
+  coreWordFontScale,
+  demandRadarWordHref,
   nodeById,
   nodeOrbitPoint,
+  operationsWordPlacements,
   planetById,
   readOperationsLastHref,
   readOperationsViewPreference,
@@ -25,6 +29,7 @@ import {
   resolveMoonCameraDistance,
   resolveOperationsComposition,
   resolveOperationsLabelAlign,
+  resolveOperationsWordCoreCount,
   resolveSystemCameraDistance,
   ringArcPath,
   ringPoint,
@@ -32,6 +37,7 @@ import {
   satellitePlacement,
   sanitizeOperationsListHref,
   sceneCameraDistance,
+  secondaryWordFontScale,
   summaryFor,
   systemOrbitPoint,
   systemPlanetPlacement,
@@ -237,7 +243,7 @@ describe("布局与摘要纯函数", () => {
     expect(chordPath(ringPoint(0, 6, 37), ringPoint(3, 6, 37))).toContain("L");
   });
 
-  it("3D 河系：节点均匀落在轨道上，词云在黑洞外圈且确定性", () => {
+  it("3D 河系：节点均匀落在轨道上，词云分层且确定性", () => {
     const composition = resolveOperationsComposition({ aspect: 1.5, mobile: false });
     expect(composition.scale).toBeGreaterThan(0);
     expect(composition.tiltRad).toBeCloseTo((64 * Math.PI) / 180, 5);
@@ -251,15 +257,19 @@ describe("布局与摘要纯函数", () => {
     expect(nodes[0].x).toBeCloseTo(0, 5);
     expect(nodes[0].y).toBeCloseTo(-OPERATIONS_ORBIT.nodeRadius, 5);
 
-    const words = Array.from({ length: 80 }, (_, index) => wordOrbitPoint(index, 80));
-    for (const word of words) {
-      const radius = Math.hypot(word.x, word.y);
-      expect(radius).toBeGreaterThanOrEqual(
-        OPERATIONS_ORBIT.wordMinRadius * OPERATIONS_ORBIT.wordFlatten - 0.001,
-      );
-      expect(radius).toBeLessThanOrEqual(OPERATIONS_ORBIT.wordMaxRadius + 0.001);
+    const placements = operationsWordPlacements(80, 8);
+    expect(placements.filter((item) => item.core)).toHaveLength(8);
+    for (const placement of placements) {
+      const radius = Math.hypot(placement.x, placement.y / OPERATIONS_ORBIT.wordFlatten);
+      if (placement.core) {
+        expect(radius).toBeCloseTo(OPERATIONS_ORBIT.wordCoreRadius, 3);
+      } else {
+        expect(radius).toBeGreaterThanOrEqual(OPERATIONS_ORBIT.wordMinRadius - 0.001);
+        expect(radius).toBeLessThanOrEqual(OPERATIONS_ORBIT.wordMaxRadius + 0.001);
+      }
     }
-    expect(wordOrbitPoint(7, 80)).toEqual(wordOrbitPoint(7, 80));
+    expect(operationsWordPlacements(80, 8)).toEqual(operationsWordPlacements(80, 8));
+    expect(wordOrbitPoint(7, 80, 8)).toEqual(operationsWordPlacements(80, 8)[7]);
   });
 
   it("词云落点确定且在圆内", () => {
@@ -424,21 +434,96 @@ describe("河系 2.3：词云随盘转 + 六颗发光星球（ADR-116）", () =>
     }
   });
 
-  it("词云落在三圈离散半径上，仍在黑洞之外、节点之内", () => {
-    const words = Array.from({ length: 64 }, (_, index) => wordOrbitPoint(index, 64));
-    const radii = new Set<string>();
-    for (const word of words) {
-      const radius = Math.hypot(word.x, word.y);
-      expect(radius).toBeGreaterThanOrEqual(
-        OPERATIONS_ORBIT.wordMinRadius * OPERATIONS_ORBIT.wordFlatten - 0.001,
+  it("星环词云分两层：核心一圈、次级环带，且没有过近的点", () => {
+    const placements = operationsWordPlacements(80, 8);
+    const core = placements.filter((item) => item.core);
+    const secondary = placements.filter((item) => !item.core);
+    expect(core).toHaveLength(8);
+    expect(secondary).toHaveLength(72);
+
+    // 核心词均匀落在光晕外缘，角度等分。
+    for (const item of core) {
+      expect(Math.hypot(item.x, item.y / OPERATIONS_ORBIT.wordFlatten)).toBeCloseTo(
+        OPERATIONS_WORD_LAYOUT.coreRadius,
+        3,
       );
-      expect(radius).toBeLessThanOrEqual(OPERATIONS_ORBIT.wordMaxRadius + 0.001);
-      expect(radius).toBeLessThan(
-        OPERATIONS_ORBIT.nodeRadius - OPERATIONS_ORBIT.nodePlanetRadius,
+      expect(Math.hypot(item.x, item.y)).toBeLessThan(
+        OPERATIONS_ORBIT.wordMinRadius - 0.02,
       );
-      radii.add(Math.hypot(word.x, word.y / OPERATIONS_ORBIT.wordFlatten).toFixed(4));
     }
-    expect(radii.size).toBe(OPERATIONS_ORBIT.wordRings);
+    const angles = core.map((item) => (item.angle + Math.PI * 2) % (Math.PI * 2));
+    // 核心词按屏幕椭圆的最远点采样：投影后不会在左右两端挤成一列。
+    const screenPoints = core.map((item) => ({
+      x: item.x,
+      y: Math.sin(item.angle) * OPERATIONS_WORD_LAYOUT.coreRadius
+        * OPERATIONS_WORD_LAYOUT.coreScreenFlatten,
+    }));
+    let minScreenDistance = Number.POSITIVE_INFINITY;
+    for (let a = 0; a < screenPoints.length; a += 1) {
+      for (let b = a + 1; b < screenPoints.length; b += 1) {
+        minScreenDistance = Math.min(
+          minScreenDistance,
+          Math.hypot(
+            screenPoints[b]!.x - screenPoints[a]!.x,
+            screenPoints[b]!.y - screenPoints[a]!.y,
+          ),
+        );
+      }
+    }
+    expect(minScreenDistance).toBeGreaterThan(
+      OPERATIONS_WORD_LAYOUT.coreRadius * 0.34,
+    );
+    expect(new Set(angles.map((angle) => angle.toFixed(3))).size).toBe(core.length);
+
+    // 次级词都在外圈环带，中心距不小于最小间距（留一点数值容差）。
+    for (let a = 0; a < secondary.length; a += 1) {
+      const radius = Math.hypot(
+        secondary[a].x,
+        secondary[a].y / OPERATIONS_ORBIT.wordFlatten,
+      );
+      expect(radius).toBeGreaterThanOrEqual(OPERATIONS_WORD_LAYOUT.secondaryMinRadius - 0.001);
+      expect(radius).toBeLessThanOrEqual(OPERATIONS_WORD_LAYOUT.secondaryMaxRadius + 0.001);
+      for (let b = a + 1; b < secondary.length; b += 1) {
+        const dx = secondary[b].x - secondary[a].x;
+        const dy = (secondary[b].y - secondary[a].y) * OPERATIONS_ORBIT.wordFlatten;
+        expect(Math.hypot(dx, dy)).toBeGreaterThan(
+          OPERATIONS_WORD_LAYOUT.secondaryMinDistance * 0.8,
+        );
+      }
+    }
+  });
+
+  it("核心词数量按密度 8 / 6 / 4，字号约为小词的 2.5–2.9 倍", () => {
+    expect(resolveOperationsWordCoreCount(80, "desktop")).toBe(8);
+    expect(resolveOperationsWordCoreCount(80, "tablet")).toBe(6);
+    expect(resolveOperationsWordCoreCount(80, "mobile")).toBe(4);
+    expect(resolveOperationsWordCoreCount(10, "desktop")).toBe(3);
+    expect(resolveOperationsWordCoreCount(0, "desktop")).toBe(0);
+
+    expect(coreWordFontScale(1)).toBeCloseTo(OPERATIONS_WORD_LAYOUT.coreFontScaleMax, 5);
+    expect(coreWordFontScale(0)).toBeCloseTo(OPERATIONS_WORD_LAYOUT.coreFontScaleMin, 5);
+    const ratioMin = coreWordFontScale(0) / secondaryWordFontScale(1);
+    const ratioMax = coreWordFontScale(1) / secondaryWordFontScale(0);
+    expect(ratioMin).toBeLessThan(3);
+    expect(ratioMax).toBeGreaterThan(2.3);
+
+    // 手机 4 个核心词落在六个节点的角度空档里，避免被节星球淡出。
+    const mobileCore = operationsWordPlacements(26, 4, "mobile")
+      .filter((item) => item.core)
+      .map((item) => Math.round(((item.angle * 180) / Math.PI + 360) % 360));
+    expect(new Set(mobileCore)).toEqual(
+      new Set(OPERATIONS_WORD_LAYOUT.mobileCoreAnglesDeg),
+    );
+  });
+
+  it("点词带查询跳选题雷达，列表记忆保留查询", () => {
+    expect(demandRadarWordHref("AI 简历")).toBe(
+      "/admin/demand-topics?keyword=AI%20%E7%AE%80%E5%8E%86#demand-radar",
+    );
+    expect(demandRadarWordHref("  ")).toBe("/admin/demand-topics#demand-radar");
+    expect(sanitizeOperationsListHref("/admin/demand-topics?keyword=AI#demand-radar")).toBe(
+      "/admin/demand-topics?keyword=AI#demand-radar",
+    );
   });
 
   it("节点标签接近画布边缘时贴边对齐", () => {

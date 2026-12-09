@@ -67,6 +67,8 @@ export default async function DemandTopicsPage({
   } catch {
     filter = "pending";
   }
+  // 河系词云点词会带 ?keyword=…#demand-radar；只预填，不自动保存。
+  const focusKeyword = first(params.keyword).normalize("NFKC").trim().slice(0, 40);
 
   const db = getDb();
   const queue = listDemandTopics(db, filter);
@@ -187,7 +189,7 @@ export default async function DemandTopicsPage({
             </p>
           </details>
           {canWrite ? (
-            <RadarSettingsControls settings={radarSettings} />
+            <RadarSettingsControls settings={radarSettings} prefillKeyword={focusKeyword} />
           ) : (
             <p className="admin-details-note">当前账号只能看，不能改雷达开关或采集。</p>
           )}

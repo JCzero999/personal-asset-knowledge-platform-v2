@@ -448,7 +448,59 @@ async function main() {
     note("river-nodes", await page.evaluate(`document.querySelectorAll(".og-node").length`));
     note("river-words", await page.evaluate(`document.querySelectorAll(".og-word").length`));
     const riverWords = await page.evaluate(`document.querySelectorAll(".og-word").length`);
-    if (riverWords < 30 || riverWords > 80) fail(`词云数量应在 30–80：${riverWords}`);
+    // ADR-121：桌面目标 60–80 词，其中核心词 6–8 个、次级词至少 30 个。
+    if (riverWords < 60 || riverWords > 80) fail(`桌面词云数量应在 60–80：${riverWords}`);
+    const riverCoreWords = await page.evaluate(
+      `document.querySelectorAll('.og-word[data-tier="core"]').length`,
+    );
+    note("river-core-words", riverCoreWords);
+    if (riverCoreWords < 6 || riverCoreWords > 8) {
+      fail(`桌面核心词应在 6–8：${riverCoreWords}`);
+    }
+    note("river-secondary-words", riverWords - riverCoreWords);
+    if (riverWords - riverCoreWords < 30) fail(`桌面次级词少于 30：${riverWords - riverCoreWords}`);
+    const captionReport = await page.evaluate(`(() => {
+      const el = document.querySelector(".og-wordcloud-caption");
+      if (!el) return null;
+      return {
+        text: (el.textContent || "").trim(),
+        href: el.querySelector("a")?.getAttribute("href") ?? null,
+      };
+    })()`);
+    note("wordcloud-caption", captionReport);
+    if (!captionReport?.text?.includes("领域关键词")) fail("词云说明没有写明「领域关键词」");
+    if (captionReport?.href !== "/admin/demand-topics#demand-radar") {
+      fail(`词云说明的链接不是选题雷达：${captionReport?.href}`);
+    }
+    const wordClashReport = await page.evaluate(`(() => {
+      const words = Array.from(document.querySelectorAll(".og-word")).filter((word) => {
+        const style = getComputedStyle(word);
+        return style.display !== "none" && Number(style.opacity) > 0.15;
+      });
+      const rects = words.map((word) => {
+        const rect = word.getBoundingClientRect();
+        return {
+          left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+          tier: word.dataset.tier || "",
+        };
+      });
+      let core = 0;
+      let secondary = 0;
+      for (let i = 0; i < rects.length; i += 1) {
+        for (let j = i + 1; j < rects.length; j += 1) {
+          const a = rects[i];
+          const b = rects[j];
+          if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2
+            && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2) {
+            if (a.tier === "core" && b.tier === "core") core += 1;
+            else secondary += 1;
+          }
+        }
+      }
+      return { visible: rects.length, core, secondary };
+    })()`);
+    note("word-overlaps-1440", wordClashReport);
+    if (wordClashReport.core > 0) fail(`桌面核心词互相重叠 ${wordClashReport.core} 处`);
     const sceneMode = await page.evaluate(`document.querySelector(".og-3d")?.dataset.mode`);
     note("scene-mode", sceneMode);
     if (sceneMode !== "webgl") fail("3D 河系没有进入 webgl 模式（swiftshader 下也应可用）");
@@ -580,6 +632,50 @@ async function main() {
     note("words-over-black-hole", blackHoleBlock.blocked);
     if (blackHoleBlock.blocked !== 0) fail(`有 ${blackHoleBlock.blocked} 个词压住黑洞中心`);
 
+    // ADR-121：悬停核心词出真实数据提示（词 / 权重 / 来源）。
+    const hoverTarget = await page.evaluate(`(() => {
+      const word = document.querySelector('.og-word[data-tier="core"]');
+      if (!word) return null;
+      const rect = word.getBoundingClientRect();
+      return {
+        text: (word.textContent || "").trim(),
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      };
+    })()`);
+    if (!hoverTarget) {
+      fail("找不到可悬停的核心词");
+    } else {
+      await page.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: hoverTarget.x,
+        y: hoverTarget.y,
+        button: "none",
+      });
+      await sleep(450);
+      const tooltipReport = await page.evaluate(`(() => {
+        const tip = document.querySelector(".og-word-tip");
+        if (!tip) return null;
+        return {
+          text: (tip.textContent || "").trim(),
+          opacity: Number(getComputedStyle(tip).opacity),
+        };
+      })()`);
+      note("word-tooltip", tooltipReport);
+      if (!(tooltipReport?.opacity > 0.9)) fail("悬停核心词没有显示提示");
+      if (!tooltipReport?.text?.includes(hoverTarget.text)) fail("提示里没有当前词");
+      if (!tooltipReport?.text?.includes("权重")) fail("提示里没有权重");
+      if (!tooltipReport?.text?.includes("出现")) fail("提示里没有来源出现次数");
+      await page.shot("operations-galaxy-v4-word-tooltip-1440");
+      await page.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: 8,
+        y: 8,
+        button: "none",
+      });
+      await sleep(250);
+    }
+
     // 词云随盘旋转：隔 3.6 秒各取一遍可见词中心，平均位移应明显大于抖动。
     const wordPositionsBefore = await page.evaluate(`
       Array.from(document.querySelectorAll(".og-word")).map((word) => {
@@ -587,7 +683,7 @@ async function main() {
         return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
       })
     `);
-    await page.shot("operations-galaxy-v3-river-1440-a");
+    await page.shot("operations-galaxy-v4-river-1440-a");
     await sleep(3600);
     const wordPositionsAfter = await page.evaluate(`
       Array.from(document.querySelectorAll(".og-word")).map((word) => {
@@ -595,7 +691,7 @@ async function main() {
         return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
       })
     `);
-    await page.shot("operations-galaxy-v3-river-1440-b");
+    await page.shot("operations-galaxy-v4-river-1440-b");
     const wordDisplacement = wordPositionsBefore.length === wordPositionsAfter.length
       ? wordPositionsBefore.reduce((total, point, index) => {
         const next = wordPositionsAfter[index];
@@ -606,6 +702,71 @@ async function main() {
     if (!(wordDisplacement > 8)) fail(`词云没有随盘旋转：平均位移 ${wordDisplacement}`);
 
     note("fps-1440", await measureFps(page));
+
+    // ADR-121：点核心词 → 选题雷达，并把词带进关键词输入框。
+    const clickTarget = await page.evaluate(`(() => {
+      const word = document.querySelector('.og-word[data-tier="core"]');
+      if (!word) return null;
+      const rect = word.getBoundingClientRect();
+      return {
+        text: (word.textContent || "").trim(),
+        href: word.getAttribute("href"),
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      };
+    })()`);
+    if (!clickTarget) {
+      fail("找不到可点击的核心词");
+    } else {
+      await page.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: clickTarget.x,
+        y: clickTarget.y,
+        button: "none",
+      });
+      await sleep(200);
+      await page.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: clickTarget.x,
+        y: clickTarget.y,
+        button: "left",
+        clickCount: 1,
+      });
+      await page.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: clickTarget.x,
+        y: clickTarget.y,
+        button: "left",
+        clickCount: 1,
+      });
+      const navigated = await page.waitFor(
+        `location.pathname === "/admin/demand-topics" && new URLSearchParams(location.search).get("keyword")`,
+        15000,
+      );
+      const clickUrl = await page.evaluate(`location.pathname + location.search + location.hash`);
+      note("word-click-url", clickUrl);
+      if (!navigated) fail(`点词没有去选题雷达：${clickUrl}`);
+      if (!decodeURIComponent(clickUrl).includes(clickTarget.text)) {
+        fail(`点词后的地址没有带上「${clickTarget.text}」：${clickUrl}`);
+      }
+      if (!clickUrl.endsWith("#demand-radar")) fail(`点词后没有定位到选题雷达：${clickUrl}`);
+      const prefilled = await page.waitFor(`(() => {
+        const input = document.querySelector("#radar-keywords");
+        return Boolean(input) && input.value.includes(${JSON.stringify(clickTarget.text)});
+      })()`, 15000);
+      note("word-click-prefill", prefilled);
+      if (!prefilled) fail("选题雷达的关键词输入框没有带上点中的词");
+      const radarScrolled = await page.waitFor(`(() => {
+        const section = document.getElementById("demand-radar");
+        if (!section) return false;
+        const rect = section.getBoundingClientRect();
+        return rect.top < window.innerHeight * 0.5;
+      })()`, 10000);
+      note("word-click-radar-visible", radarScrolled);
+      if (!radarScrolled) fail("点词后页面没有滚到选题雷达");
+      await page.shot("operations-galaxy-v4-word-click-1440");
+      await openGalaxy(page);
+    }
 
     // 与首页同一套星系并排对比。
     await page.goto(`${BASE}/`);
@@ -652,7 +813,7 @@ async function main() {
     if (wideBounds.nodesOutside !== 0) fail("1920 下有节点星球被画布裁切");
     if (wideBounds.labelsOutside !== 0) fail("1920 下有节点标签被画布裁切");
     if (wideBounds.labelsOverlap > 0) fail("1920 下节点标签重叠");
-    await page.shot("operations-galaxy-v3-river-1920");
+    await page.shot("operations-galaxy-v4-river-1920");
 
     // 1920 宽屏也把星系 / 地月拍全。
     await clickByText(page, ".og-node", "交付与经营");
@@ -795,7 +956,7 @@ async function main() {
     }
     note("round-trip-system-layer", roundTripOk);
     await sleep(600);
-    await page.shot("operations-galaxy-v3-river-roundtrip-1440");
+    await page.shot("operations-galaxy-v4-river-roundtrip-1440");
 
     /* ---------- 4. 入口行为：列表 ↔ 河系，统一存储键 ---------- */
     await clickByText(page, ".og-switch-button", "列表");
@@ -935,10 +1096,70 @@ async function main() {
     }
     await sleep(1200);
     note("mobile-horizontal-overflow", await page.evaluate(`document.documentElement.scrollWidth - window.innerWidth`));
-    note("mobile-words-visible", await page.evaluate(`
-      Array.from(document.querySelectorAll(".og-word")).filter((word) => getComputedStyle(word).display !== "none").length
-    `));
-    await page.shot("operations-galaxy-v3-mobile-river-390");
+    const mobileWordReport = await page.evaluate(`(() => {
+      const visible = (word) => getComputedStyle(word).display !== "none"
+        && Number(getComputedStyle(word).opacity) > 0.2;
+      const words = Array.from(document.querySelectorAll(".og-word")).filter(visible);
+      const canvas = document.querySelector(".og-canvas")?.getBoundingClientRect();
+      const allCore = Array.from(document.querySelectorAll('.og-word[data-tier="core"]')).map((word) => {
+        const rect = word.getBoundingClientRect();
+        const style = getComputedStyle(word);
+        return {
+          text: (word.textContent || "").trim(),
+          display: style.display,
+          opacity: Number(style.opacity),
+          x: Math.round((rect.left + rect.right) / 2),
+          y: Math.round((rect.top + rect.bottom) / 2),
+        };
+      });
+      const rects = words.map((word) => {
+        const rect = word.getBoundingClientRect();
+        return {
+          left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+          tier: word.dataset.tier || "",
+        };
+      });
+      const core = rects.filter((rect) => rect.tier === "core");
+      let coreOverlaps = 0;
+      for (let i = 0; i < core.length; i += 1) {
+        for (let j = i + 1; j < core.length; j += 1) {
+          const a = core[i];
+          const b = core[j];
+          if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2
+            && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2) {
+            coreOverlaps += 1;
+          }
+        }
+      }
+      const outside = canvas
+        ? rects.filter((rect) => rect.left < canvas.left - 1 || rect.right > canvas.right + 1
+          || rect.top < canvas.top - 1 || rect.bottom > canvas.bottom + 1).length
+        : -1;
+      return {
+        visible: words.length,
+        core: core.length,
+        coreOverlaps,
+        outside,
+        allCore,
+        rects: core.map((rect) => ({
+          x: Math.round((rect.left + rect.right) / 2),
+          y: Math.round((rect.top + rect.bottom) / 2),
+          w: Math.round(rect.right - rect.left),
+          h: Math.round(rect.bottom - rect.top),
+        })),
+      };
+    })()`);
+    note("mobile-words-visible", mobileWordReport.visible);
+    note("mobile-core-words", mobileWordReport.core);
+    note("mobile-core-all", mobileWordReport.allCore);
+    note("mobile-core-rects", mobileWordReport.rects);
+    note("mobile-core-overlaps", mobileWordReport.coreOverlaps);
+    note("mobile-words-outside", mobileWordReport.outside);
+    if (mobileWordReport.visible > 26) fail(`移动端词数超过 26：${mobileWordReport.visible}`);
+    if (mobileWordReport.core !== 4) fail(`移动端核心词应为 4：${mobileWordReport.core}`);
+    if (mobileWordReport.coreOverlaps > 0) fail(`移动端核心词重叠 ${mobileWordReport.coreOverlaps} 处`);
+    if (mobileWordReport.outside !== 0) fail(`移动端有 ${mobileWordReport.outside} 个词出画布`);
+    await page.shot("operations-galaxy-v4-mobile-river-390");
 
     // 手机上的 3D 星系 / 地月（WebGL 可用时）与标签避让。
     await clickByText(page, ".og-node", "交付与经营");

@@ -74,6 +74,8 @@ export function shouldUseStaticStage(input: {
 export function OperationsSceneCanvas({
   mode,
   wordCount,
+  wordCoreCount,
+  wordDensity,
   view,
   hoverIndex,
   onFrame,
@@ -81,6 +83,10 @@ export function OperationsSceneCanvas({
   /** `static` 只画海报；其余挂 Three.js 场景。 */
   mode: "webgl" | "static";
   wordCount: number;
+  /** 词云前多少个是核心词；布局按它分层。 */
+  wordCoreCount: number;
+  /** 词云密度：手机用更外的核心环和更小的次级词。 */
+  wordDensity: "desktop" | "mobile";
   /** 当前层级与选中项；变化时相机在同一场景里过渡。 */
   view: OperationsSceneView;
   /** 当前层里被悬停的天体下标。 */
@@ -95,6 +101,8 @@ export function OperationsSceneCanvas({
   );
   const onFrameRef = useRef(onFrame);
   const wordCountRef = useRef(wordCount);
+  const wordCoreCountRef = useRef(wordCoreCount);
+  const wordDensityRef = useRef(wordDensity);
   const viewRef = useRef(view);
   const hoverRef = useRef(hoverIndex);
   const sceneRef = useRef<OperationsScene | null>(null);
@@ -105,7 +113,9 @@ export function OperationsSceneCanvas({
 
   useEffect(() => {
     wordCountRef.current = wordCount;
-  }, [wordCount]);
+    wordCoreCountRef.current = wordCoreCount;
+    wordDensityRef.current = wordDensity;
+  }, [wordCoreCount, wordCount, wordDensity]);
 
   useEffect(() => {
     viewRef.current = view;
@@ -233,7 +243,11 @@ export function OperationsSceneCanvas({
 
         scene = created;
         sceneRef.current = created;
-        created.setWordCount(wordCountRef.current);
+        created.setWordCount(
+          wordCountRef.current,
+          wordCoreCountRef.current,
+          wordDensityRef.current,
+        );
         created.setView(viewRef.current);
         created.setHover(hoverRef.current);
 
@@ -308,8 +322,8 @@ export function OperationsSceneCanvas({
   }, [mode, themeId]);
 
   useEffect(() => {
-    sceneRef.current?.setWordCount(wordCount);
-  }, [wordCount]);
+    sceneRef.current?.setWordCount(wordCount, wordCoreCount, wordDensity);
+  }, [wordCoreCount, wordCount, wordDensity]);
 
   return (
     <div className="og-3d" data-mode={dataMode} ref={wrapRef} aria-hidden="true">

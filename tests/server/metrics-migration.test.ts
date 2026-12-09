@@ -144,7 +144,7 @@ describe("0032 作品数据自动采集迁移", () => {
         reopened.sqlite
           .prepare("select count(*) as n from __drizzle_migrations")
           .get(),
-      ).toEqual({ n: 52 });
+      ).toEqual({ n: 53 });
       expect(
         reopened.sqlite
           .prepare("select count(*) as n from media_metric_collect_runs")
