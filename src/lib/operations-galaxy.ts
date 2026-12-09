@@ -72,6 +72,150 @@ export function writeStoredOperationsView(
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* 河系视图交互（ADR-122）                                            */
+/* ------------------------------------------------------------------ */
+
+/** 缩放与自转开关在会话之间保持；返回河系不重置。 */
+export const RIVER_INTERACTION_STORAGE_KEY = "pakp.operations-river-view";
+/** 缩放下限：再小盘面会碎成点，标签挤在一起。 */
+export const RIVER_ZOOM_MIN = 0.6;
+/** 缩放上限：再大只能看到盘面一角，六个节点会跑出取景。 */
+export const RIVER_ZOOM_MAX = 2.5;
+/** 按钮 / 键盘一档缩放倍率，与图谱页 2D 舞台一致。 */
+export const RIVER_ZOOM_STEP = 1.15;
+/** 拖动旋转的俯仰上限（弧度）：越过盘面边缘会看到背面空白。 */
+export const RIVER_ORBIT_PITCH_LIMIT = 1.05;
+/** 拖动像素 → 旋转弧度的手感系数（横向 / 纵向）。 */
+export const RIVER_ORBIT_YAW_SENSITIVITY = 0.006;
+export const RIVER_ORBIT_PITCH_SENSITIVITY = 0.004;
+/** 超过这个位移才算拖拽，不再当成点击（与 2D 舞台的 4px 同量级）。 */
+export const RIVER_DRAG_THRESHOLD = 6;
+/** 拖拽结束后这段时间里的 click / dblclick 视为拖拽残余。 */
+export const RIVER_DRAG_CLICK_GUARD_MS = 350;
+
+export interface StoredRiverView {
+  zoom: number;
+  rotation: boolean;
+}
+
+export function clampRiverZoom(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(RIVER_ZOOM_MAX, Math.max(RIVER_ZOOM_MIN, value));
+}
+
+/** 键盘 / 按钮一档缩放；`direction` 1 放大、-1 缩小。 */
+export function stepRiverZoom(current: number, direction: 1 | -1): number {
+  const factor = direction === 1 ? RIVER_ZOOM_STEP : 1 / RIVER_ZOOM_STEP;
+  return clampRiverZoom(clampRiverZoom(current) * factor);
+}
+
+/** 控件上显示的整数百分比。 */
+export function riverZoomPercent(zoom: number): number {
+  return Math.round(clampRiverZoom(zoom) * 100);
+}
+
+/**
+ * 读取河系交互偏好；缺省 / 非法值回 `null`，由调用方决定默认。
+ * 只认 `{ zoom: 0.6–2.5, rotation: boolean }`，不让损坏的存储把视图带偏。
+ */
+export function readStoredRiverView(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+): StoredRiverView | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(RIVER_INTERACTION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.zoom !== "number" || !Number.isFinite(record.zoom)) return null;
+    return {
+      zoom: clampRiverZoom(record.zoom),
+      rotation: typeof record.rotation === "boolean" ? record.rotation : true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredRiverView(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  view: StoredRiverView,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(
+      RIVER_INTERACTION_STORAGE_KEY,
+      JSON.stringify({ zoom: clampRiverZoom(view.zoom), rotation: Boolean(view.rotation) }),
+    );
+  } catch {
+    // 隐私模式 / 配额满：记不住偏好不影响当前会话。
+  }
+}
+
+/**
+ * 自转默认值：`prefers-reduced-motion` 下强制关（系统偏好优先），
+ * 其余情况沿用上次显式选择，从没选过默认开。
+ */
+export function resolveRiverRotationDefault(input: {
+  stored: boolean | null;
+  reducedMotion: boolean;
+}): boolean {
+  if (input.reducedMotion) return false;
+  return input.stored ?? true;
+}
+
+export interface RiverCameraPose {
+  position: { x: number; y: number; z: number };
+  look: { x: number; y: number; z: number };
+  distance: number;
+  zoom: number;
+  yaw: number;
+  pitch: number;
+}
+
+/**
+ * 河系取景：以盘面中心为观察点，缩放改相机距离，拖拽改方位 / 俯仰。
+ * 纯函数，场景每帧调用；默认 `zoom = 1, yaw = 0, pitch = 0` 与
+ * `GALAXY_CONFIG.camera.distance` 的原机位完全重合，不改旧构图。
+ */
+export function resolveRiverCameraPose(input: {
+  centerX?: number;
+  centerY?: number;
+  baseDistance?: number;
+  zoom?: number;
+  yaw?: number;
+  pitch?: number;
+}): RiverCameraPose {
+  const centerX = Number.isFinite(input.centerX) ? (input.centerX as number) : 0;
+  const centerY = Number.isFinite(input.centerY) ? (input.centerY as number) : 0;
+  const baseDistance = Number.isFinite(input.baseDistance) && (input.baseDistance as number) > 0
+    ? (input.baseDistance as number)
+    : GALAXY_CONFIG.camera.distance;
+  const zoom = clampRiverZoom(input.zoom ?? 1);
+  const yaw = Number.isFinite(input.yaw) ? (input.yaw as number) : 0;
+  const pitch = Math.min(
+    RIVER_ORBIT_PITCH_LIMIT,
+    Math.max(-RIVER_ORBIT_PITCH_LIMIT, Number.isFinite(input.pitch) ? (input.pitch as number) : 0),
+  );
+  const distance = baseDistance / zoom;
+  const horizontal = Math.cos(pitch) * distance;
+
+  return {
+    position: {
+      x: centerX + Math.sin(yaw) * horizontal,
+      y: centerY + Math.sin(pitch) * distance,
+      z: Math.cos(yaw) * horizontal,
+    },
+    look: { x: centerX, y: centerY, z: 0 },
+    distance,
+    zoom,
+    yaw,
+    pitch,
+  };
+}
+
 /**
  * 只接受六个列表页（可带查询与哈希，详情页归到所属列表页），其余回默认页。
  *

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import { galaxyPaletteFor, galaxyPosterFor, GALAXY_CONFIG } from "@/lib/galaxy-config";
 import {
@@ -39,10 +39,21 @@ export interface OperationsRuntimeStats {
   firstFrameMs: number;
   paused: boolean;
   animate: boolean;
+  /** 河系目标缩放（ADR-122）；运行时读数，验收脚本据此断言。 */
+  zoom?: number;
+  /** 银河盘自转是否暂停。 */
+  rotationPaused?: boolean;
   /** 最近一帧黑洞的屏幕坐标，验收脚本用它检查盘面是否居中。 */
   blackHole?: { x: number; y: number; radius: number };
   /** 场景自检：往返后不应残留星系层（叠影回归）。 */
   debug?: { systemActive: boolean; nodePlanets: number };
+}
+
+/** 河系交互对场景的引用（ADR-122）；父组件只通过它改相、不改 React 状态。 */
+export interface OperationsSceneHandle {
+  setZoom(zoom: number): void;
+  orbitBy(deltaYaw: number, deltaPitch: number): void;
+  resetView(): void;
 }
 
 export function supportsWebGl(): boolean {
@@ -71,28 +82,40 @@ export function shouldUseStaticStage(input: {
   });
 }
 
-export function OperationsSceneCanvas({
-  mode,
-  wordCount,
-  wordCoreCount,
-  wordDensity,
-  view,
-  hoverIndex,
-  onFrame,
-}: {
-  /** `static` 只画海报；其余挂 Three.js 场景。 */
-  mode: "webgl" | "static";
-  wordCount: number;
-  /** 词云前多少个是核心词；布局按它分层。 */
-  wordCoreCount: number;
-  /** 词云密度：手机用更外的核心环和更小的次级词。 */
-  wordDensity: "desktop" | "mobile";
-  /** 当前层级与选中项；变化时相机在同一场景里过渡。 */
-  view: OperationsSceneView;
-  /** 当前层里被悬停的天体下标。 */
-  hoverIndex: number | null;
-  onFrame: (frame: OperationsFrame) => void;
-}) {
+export const OperationsSceneCanvas = forwardRef<
+  OperationsSceneHandle,
+  {
+    /** `static` 只画海报；其余挂 Three.js 场景。 */
+    mode: "webgl" | "static";
+    wordCount: number;
+    /** 词云前多少个是核心词；布局按它分层。 */
+    wordCoreCount: number;
+    /** 词云密度：手机用更外的核心环和更小的次级词。 */
+    wordDensity: "desktop" | "mobile";
+    /** 当前层级与选中项；变化时相机在同一场景里过渡。 */
+    view: OperationsSceneView;
+    /** 当前层里被悬停的天体下标。 */
+    hoverIndex: number | null;
+    /** 河系目标缩放（0.6–2.5）。 */
+    zoom: number;
+    /** 银河盘自转开关。 */
+    rotationOn: boolean;
+    onFrame: (frame: OperationsFrame) => void;
+  }
+>(function OperationsSceneCanvas(
+  {
+    mode,
+    wordCount,
+    wordCoreCount,
+    wordDensity,
+    view,
+    hoverIndex,
+    zoom,
+    rotationOn,
+    onFrame,
+  },
+  ref,
+) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const themeId = useThemeId();
@@ -105,11 +128,58 @@ export function OperationsSceneCanvas({
   const wordDensityRef = useRef(wordDensity);
   const viewRef = useRef(view);
   const hoverRef = useRef(hoverIndex);
+  const zoomRef = useRef(zoom);
+  const rotationRef = useRef(rotationOn);
+  const qualityAnimateRef = useRef(true);
   const sceneRef = useRef<OperationsScene | null>(null);
+  const statsRef = useRef<OperationsRuntimeStats | null>(null);
+  const loopRef = useRef<{
+    start(): void;
+    stop(): void;
+    isStopped(): boolean;
+    renderStill(): void;
+  } | null>(null);
 
   useEffect(() => {
     onFrameRef.current = onFrame;
   }, [onFrame]);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+    sceneRef.current?.setZoom(zoom);
+    if (statsRef.current) statsRef.current.zoom = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    rotationRef.current = rotationOn;
+    sceneRef.current?.setRotationPaused(!rotationOn);
+    if (statsRef.current) statsRef.current.rotationPaused = !rotationOn;
+    const loop = loopRef.current;
+    if (!loop) return;
+    if (rotationOn) {
+      loop.start();
+    } else if (!qualityAnimateRef.current) {
+      // reduced-motion 下没有常驻 rAF：停转后补一帧，冻结在当前位置。
+      loop.stop();
+      loop.renderStill();
+    }
+  }, [rotationOn]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setZoom(nextZoom: number) {
+        sceneRef.current?.setZoom(nextZoom);
+      },
+      orbitBy(deltaYaw: number, deltaPitch: number) {
+        sceneRef.current?.orbitBy(deltaYaw, deltaPitch);
+      },
+      resetView() {
+        sceneRef.current?.resetView();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     wordCountRef.current = wordCount;
@@ -152,6 +222,7 @@ export function OperationsSceneCanvas({
       reducedMotion: motionQuery.matches,
       lowPerformance: false,
     });
+    qualityAnimateRef.current = quality.animate;
 
     const stats: OperationsRuntimeStats = {
       mode: "pending",
@@ -164,7 +235,10 @@ export function OperationsSceneCanvas({
       firstFrameMs: 0,
       paused: false,
       animate: quality.animate,
+      zoom: zoomRef.current,
+      rotationPaused: !rotationRef.current,
     };
+    statsRef.current = stats;
 
     function publish(partial: Partial<OperationsRuntimeStats> = {}) {
       Object.assign(stats, partial, {
@@ -207,7 +281,10 @@ export function OperationsSceneCanvas({
     }
 
     function startLoop() {
-      if (disposed || rafId || !scene || !quality.animate || document.hidden) return;
+      // 普通模式常驻 rAF；reduced-motion 下只有用户主动打开自转时才跑。
+      if (disposed || rafId || !scene) return;
+      if (!quality.animate && !rotationRef.current) return;
+      if (document.hidden) return;
       startedAt = performance.now() - frames * 16;
       lastDrawAt = 0;
       rafId = window.requestAnimationFrame(frame);
@@ -219,6 +296,18 @@ export function OperationsSceneCanvas({
         rafId = 0;
       }
     }
+
+    function renderStill() {
+      if (!scene) return;
+      scene.render(performance.now() - startedAt, 16, true);
+    }
+
+    loopRef.current = {
+      start: startLoop,
+      stop: stopLoop,
+      isStopped: () => rafId === 0,
+      renderStill,
+    };
 
     const size = readSize();
     const dpr = effectivePixelRatio(quality, window.devicePixelRatio || 1);
@@ -250,9 +339,14 @@ export function OperationsSceneCanvas({
         );
         created.setView(viewRef.current);
         created.setHover(hoverRef.current);
+        created.setZoom(zoomRef.current);
+        created.setRotationPaused(!rotationRef.current);
+        stats.zoom = zoomRef.current;
+        stats.rotationPaused = !rotationRef.current;
 
+        const motionEnabled = quality.animate || rotationRef.current;
         const drawStart = performance.now();
-        created.render(0, 16, !quality.animate);
+        created.render(0, 16, !motionEnabled);
         stats.dpr = dpr;
         stats.firstFrameMs = performance.now() - drawStart;
         frames = 1;
@@ -260,7 +354,7 @@ export function OperationsSceneCanvas({
         publish({ mode: "webgl" });
         setDataMode("webgl");
 
-        if (quality.animate) startLoop();
+        if (motionEnabled) startLoop();
 
         return created;
       })
@@ -279,7 +373,7 @@ export function OperationsSceneCanvas({
       const nextDpr = effectivePixelRatio(quality, window.devicePixelRatio || 1);
       stats.dpr = nextDpr;
       scene.setViewport(next.width, next.height, nextDpr);
-      if (!quality.animate) scene.render(0, 16, true);
+      if (loopRef.current?.isStopped()) scene.render(0, 16, true);
     };
     observer = new ResizeObserver(onResize);
     observer.observe(wrap);
@@ -312,6 +406,8 @@ export function OperationsSceneCanvas({
     return () => {
       disposed = true;
       stopLoop();
+      loopRef.current = null;
+      statsRef.current = null;
       observer?.disconnect();
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("visibilitychange", onVisibility);
@@ -338,4 +434,4 @@ export function OperationsSceneCanvas({
       <div className="og-3d-stars" />
     </div>
   );
-}
+});

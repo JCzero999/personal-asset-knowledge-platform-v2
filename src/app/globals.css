@@ -16552,6 +16552,128 @@ a.import-extract-item-name:hover {
   position: relative;
 }
 
+/* 河系层全幅：没有顶部条，画布从内容区左上铺到右下（ADR-122）。 */
+.og-galaxy.is-river {
+  padding: 0;
+}
+
+.og-galaxy.is-river .og-canvas {
+  border: 0;
+  border-radius: 0;
+  margin-top: 0;
+  min-height: 0;
+  touch-action: none;
+}
+
+.og-canvas.is-river {
+  cursor: grab;
+}
+
+.og-canvas.is-river.is-dragging {
+  cursor: grabbing;
+}
+
+.og-canvas.is-river.is-dragging * {
+  cursor: grabbing;
+}
+
+/* 画布内浮动控件：款式对齐图谱页的玻璃条，不再占一条顶部栏。 */
+.og-float-switch {
+  align-items: center;
+  display: flex;
+  gap: var(--sp-2);
+  left: var(--sp-3);
+  position: absolute;
+  top: var(--sp-3);
+  z-index: 9;
+}
+
+.og-river-controls {
+  align-items: flex-end;
+  bottom: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: absolute;
+  right: var(--sp-3);
+  z-index: 9;
+}
+
+.og-control-button {
+  align-items: center;
+  background: var(--cosmic-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--cosmic-hairline);
+  border-radius: var(--r-pill);
+  color: var(--cosmic-muted);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--fs-12);
+  gap: 6px;
+  padding: 6px 12px;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.og-control-button:hover {
+  border-color: var(--cosmic-hairline-strong);
+  color: var(--cosmic-ink);
+}
+
+.og-control-button.is-on {
+  border-color: var(--cosmic-accent-55);
+  color: var(--cosmic-accent);
+}
+
+.og-zoom-controls {
+  align-items: center;
+  background: var(--cosmic-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--cosmic-hairline);
+  border-radius: var(--r-pill);
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+}
+
+.og-zoom-controls button {
+  background: none;
+  border: 0;
+  border-radius: var(--r-pill);
+  color: var(--cosmic-ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--fs-13);
+  min-height: 30px;
+  min-width: 30px;
+  padding: 0 8px;
+}
+
+.og-zoom-controls button:hover {
+  background: var(--cosmic-hover);
+  color: var(--cosmic-accent);
+}
+
+.og-zoom-controls .og-zoom-reset {
+  color: var(--cosmic-muted);
+  font-size: var(--fs-12);
+}
+
+.og-zoom-value {
+  color: var(--cosmic-eyebrow);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  min-width: 42px;
+  text-align: center;
+}
+
+.og-control-button:focus-visible,
+.og-zoom-controls button:focus-visible {
+  outline: 2px solid var(--cosmic-accent, var(--accent-text));
+  outline-offset: 2px;
+}
+
+
 /* ---- 3D 画布与静态星河 ---- */
 .og-3d {
   background: var(--cosmic-bg);
@@ -17865,6 +17987,29 @@ a.import-extract-item-name:hover {
 
   .og-toolbar {
     gap: var(--sp-2);
+  }
+
+  .og-float-switch {
+    left: var(--sp-2);
+    top: var(--sp-2);
+  }
+
+  /* 手机上缩放 / 自转控件挪到切换条下方：右下角留给词云说明。 */
+  .og-river-controls {
+    align-items: flex-start;
+    bottom: auto;
+    gap: 4px;
+    left: var(--sp-2);
+    right: auto;
+    top: calc(var(--sp-2) + 44px);
+  }
+
+  .og-control-button {
+    padding: 5px 10px;
+  }
+
+  .og-zoom-value {
+    min-width: 36px;
   }
 
   .og-level-chip {

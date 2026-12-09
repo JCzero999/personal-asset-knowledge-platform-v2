@@ -13,8 +13,13 @@ import {
   OPERATIONS_SYSTEM,
   OPERATIONS_VIEW_STORAGE_KEY,
   OPERATIONS_WORD_LAYOUT,
+  RIVER_INTERACTION_STORAGE_KEY,
+  RIVER_ORBIT_PITCH_LIMIT,
+  RIVER_ZOOM_MAX,
+  RIVER_ZOOM_MIN,
   buildBreadcrumb,
   chordPath,
+  clampRiverZoom,
   cloudWordPoint,
   coreWordFontScale,
   demandRadarWordHref,
@@ -25,25 +30,31 @@ import {
   readOperationsLastHref,
   readOperationsViewPreference,
   readStoredOperationsView,
+  readStoredRiverView,
   resolveInitialOperationsView,
   resolveMoonCameraDistance,
   resolveOperationsComposition,
   resolveOperationsLabelAlign,
   resolveOperationsWordCoreCount,
+  resolveRiverCameraPose,
+  resolveRiverRotationDefault,
   resolveSystemCameraDistance,
   ringArcPath,
   ringPoint,
+  riverZoomPercent,
   satelliteById,
   satellitePlacement,
   sanitizeOperationsListHref,
   sceneCameraDistance,
   secondaryWordFontScale,
+  stepRiverZoom,
   summaryFor,
   systemOrbitPoint,
   systemPlanetPlacement,
   wordOrbitPoint,
   writeOperationsLastHref,
   writeStoredOperationsView,
+  writeStoredRiverView,
   type GalaxyNode,
 } from "@/lib/operations-galaxy";
 import { MEDIA_GROUPS } from "@/lib/media-groups";
@@ -626,5 +637,76 @@ describe("星系 / 地月 3D 层（ADR-112）", () => {
         bodyRadius: 0.03,
       }),
     ).toBe(OPERATIONS_SYSTEM.cameraMinDistance);
+  });
+});
+
+describe("河系交互：缩放 / 自转偏好 / 机位（ADR-122）", () => {
+  it("缩放夹在 0.6–2.5，按钮一档 1.15 倍，非法值回默认", () => {
+    expect(RIVER_ZOOM_MIN).toBe(0.6);
+    expect(RIVER_ZOOM_MAX).toBe(2.5);
+    expect(clampRiverZoom(0.1)).toBe(RIVER_ZOOM_MIN);
+    expect(clampRiverZoom(9)).toBe(RIVER_ZOOM_MAX);
+    expect(clampRiverZoom(Number.NaN)).toBe(1);
+    expect(stepRiverZoom(1, 1)).toBeCloseTo(1.15, 6);
+    expect(stepRiverZoom(1, -1)).toBeCloseTo(1 / 1.15, 6);
+    expect(stepRiverZoom(RIVER_ZOOM_MIN, -1)).toBe(RIVER_ZOOM_MIN);
+    expect(stepRiverZoom(RIVER_ZOOM_MAX, 1)).toBe(RIVER_ZOOM_MAX);
+    expect(riverZoomPercent(1)).toBe(100);
+    expect(riverZoomPercent(RIVER_ZOOM_MAX)).toBe(250);
+  });
+
+  it("缩放 / 自转偏好写入后可读回，坏数据不污染视图", () => {
+    const storage = fakeStorage();
+    expect(readStoredRiverView(storage)).toBeNull();
+    writeStoredRiverView(storage, { zoom: 1.8, rotation: false });
+    expect(storage.getItem(RIVER_INTERACTION_STORAGE_KEY)).toBe(
+      JSON.stringify({ zoom: 1.8, rotation: false }),
+    );
+    expect(readStoredRiverView(storage)).toEqual({ zoom: 1.8, rotation: false });
+
+    const clamped = fakeStorage({
+      [RIVER_INTERACTION_STORAGE_KEY]: JSON.stringify({ zoom: 99, rotation: true }),
+    });
+    expect(readStoredRiverView(clamped)).toEqual({ zoom: RIVER_ZOOM_MAX, rotation: true });
+
+    for (const broken of ["", "nope", "[]", '{"zoom":"1"}', '{"rotation":true}']) {
+      const storageWithBroken = fakeStorage({ [RIVER_INTERACTION_STORAGE_KEY]: broken });
+      expect(readStoredRiverView(storageWithBroken)).toBeNull();
+    }
+    expect(() =>
+      writeStoredRiverView({ setItem() { throw new Error("quota"); } }, { zoom: 1, rotation: true }),
+    ).not.toThrow();
+  });
+
+  it("减少动态效果时自转强制关；其余沿用上次选择，默认开", () => {
+    expect(resolveRiverRotationDefault({ stored: null, reducedMotion: false })).toBe(true);
+    expect(resolveRiverRotationDefault({ stored: false, reducedMotion: false })).toBe(false);
+    expect(resolveRiverRotationDefault({ stored: true, reducedMotion: true })).toBe(false);
+    expect(resolveRiverRotationDefault({ stored: null, reducedMotion: true })).toBe(false);
+  });
+
+  it("默认机位与原相机构图完全重合，缩放只改距离，拖拽绕盘心转", () => {
+    const base = resolveRiverCameraPose({ centerX: 0, centerY: 0, baseDistance: 10 });
+    expect(base.position).toEqual({ x: 0, y: 0, z: 10 });
+    expect(base.look).toEqual({ x: 0, y: 0, z: 0 });
+    expect(base.distance).toBe(10);
+
+    const zoomed = resolveRiverCameraPose({ baseDistance: 10, zoom: 2.5 });
+    expect(zoomed.distance).toBeCloseTo(4, 6);
+    expect(zoomed.position.z).toBeCloseTo(4, 6);
+    expect(zoomed.look).toEqual({ x: 0, y: 0, z: 0 });
+
+    const halfTurn = resolveRiverCameraPose({ baseDistance: 10, yaw: Math.PI });
+    expect(halfTurn.position.z).toBeCloseTo(-10, 6);
+
+    // 俯仰被夹在 ±1.05 内，不会翻到盘面背面。
+    const pitchUp = resolveRiverCameraPose({ baseDistance: 10, pitch: 3 });
+    expect(pitchUp.pitch).toBe(RIVER_ORBIT_PITCH_LIMIT);
+    expect(pitchUp.position.y).toBeCloseTo(Math.sin(RIVER_ORBIT_PITCH_LIMIT) * 10, 5);
+
+    // 盘心偏移时，相机与观察点一起平移，构图不变。
+    const offset = resolveRiverCameraPose({ centerX: 2, centerY: -1, baseDistance: 10 });
+    expect(offset.position).toEqual({ x: 2, y: -1, z: 10 });
+    expect(offset.look).toEqual({ x: 2, y: -1, z: 0 });
   });
 });

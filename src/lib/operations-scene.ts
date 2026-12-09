@@ -8,7 +8,6 @@ import {
   buildStarField,
   computeParallaxTarget,
   dampValue,
-  galaxyRotation,
   type GalaxyQuality,
 } from "./galaxy";
 import { createGlowTexture, createPointsLayer, withAlpha } from "./galaxy-three";
@@ -19,12 +18,15 @@ import {
   OPERATIONS_ORBIT,
   OPERATIONS_SYSTEM,
   OPERATIONS_WORD_LAYOUT,
+  RIVER_ORBIT_PITCH_LIMIT,
+  clampRiverZoom,
   nodeOrbitPoint,
   operationsWordPlacements,
   resolveMoonCameraDistance,
   resolveOperationsComposition,
   resolveOperationsLabelAlign,
   resolveOperationsWordCoreCount,
+  resolveRiverCameraPose,
   resolveSystemCameraDistance,
   satelliteOrbitPoint,
   satellitePlacement,
@@ -255,6 +257,14 @@ export interface OperationsScene {
   setView(view: OperationsSceneView): void;
   /** 悬停高亮当前层的第 index 个天体；null 取消。 */
   setHover(index: number | null): void;
+  /** 河系缩放（0.6–2.5）；超出范围由场景夹取。 */
+  setZoom(zoom: number): void;
+  /** 拖拽旋转：增量方位角 / 俯仰角（弧度）。 */
+  orbitBy(deltaYaw: number, deltaPitch: number): void;
+  /** 回到默认取景与缩放（不动自转开关）。 */
+  resetView(): void;
+  /** 暂停 / 继续银河盘与吸积盘自转。 */
+  setRotationPaused(paused: boolean): void;
   dispose(): void;
 }
 
@@ -1448,6 +1458,19 @@ export function createOperationsScene(options: {
     look: new THREE.Vector3(0, 0, 0),
     targetLook: new THREE.Vector3(0, 0, 0),
   };
+  /**
+   * 河系取景的交互状态（ADR-122）：缩放、拖拽方位 / 俯仰、自转开关。
+   * 只作用于河系层；星系 / 地月的机位仍由节点位置决定。
+   */
+  let riverZoom = 1;
+  let riverYaw = 0;
+  let riverPitch = 0;
+  let spinPaused = false;
+  /** 自转 / 吸积盘角度按帧累加：暂停后停在此刻，继续时不跳一帧。 */
+  let spinAngle = 0;
+  let diskAngle = 0;
+  /** 第一帧静态画面是否已经用海报角度播种过累加角。 */
+  let spinSeeded = false;
   let view: OperationsSceneView = {
     level: "river",
     nodeIndex: null,
@@ -1550,11 +1573,21 @@ export function createOperationsScene(options: {
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
 
+    // 河系缩放时标签跟着轻微放大 / 收缩：只靠投影会让字号相对盘面失衡，
+    // 缩小时六个标签挤成一团。夹在 0.8–1.45，避免极端缩放把字撑爆。
+    const cameraDistance = camera.position.distanceTo(cameraState.look);
+    const riverViewScale = view.level === "river"
+      ? Math.min(1.45, Math.max(0.8, GALAXY_CONFIG.camera.distance / Math.max(0.001, cameraDistance)))
+      : 1;
+
     const nodes: OperationsNodeFrame[] = nodePositions.map((point) => {
       const result = projectPoint(point, nodesGroup);
       const scale = Math.min(
-        1.12,
-        Math.max(0.72, GALAXY_CONFIG.camera.distance / Math.max(1, result.depth)),
+        1.45,
+        Math.max(0.62, Math.min(
+          1.12,
+          Math.max(0.72, GALAXY_CONFIG.camera.distance / Math.max(1, result.depth)),
+        ) * riverViewScale),
       );
       const radius = screenRadius(
         OPERATIONS_ORBIT.nodePlanetRadius * compositionScale,
@@ -1626,7 +1659,7 @@ export function createOperationsScene(options: {
       words.push({
         x: result.x,
         y: result.y,
-        scale: near,
+        scale: near * Math.min(1.4, Math.max(0.82, riverViewScale)),
         opacity: result.visible ? opacity : 0,
         visible: result.visible,
       });
@@ -1759,8 +1792,21 @@ export function createOperationsScene(options: {
         );
       }
     } else {
-      cameraState.targetLook.set(0, 0, 0);
-      cameraState.targetPosition.set(0, 0, GALAXY_CONFIG.camera.distance);
+      // 河系：观察盘面中心；缩放 / 拖拽只改相机，不挪动场景构图。
+      const pose = resolveRiverCameraPose({
+        centerX: root.position.x,
+        centerY: root.position.y,
+        baseDistance: GALAXY_CONFIG.camera.distance,
+        zoom: riverZoom,
+        yaw: riverYaw,
+        pitch: riverPitch,
+      });
+      cameraState.targetLook.set(pose.look.x, pose.look.y, pose.look.z);
+      cameraState.targetPosition.set(
+        pose.position.x,
+        pose.position.y,
+        pose.position.z,
+      );
     }
 
     if (instant) {
@@ -1906,7 +1952,9 @@ export function createOperationsScene(options: {
 
   function render(elapsedMs: number, deltaMs: number, still = false): void {
     lastElapsed = elapsedMs;
-    const animate = quality.animate && !still;
+    // `still` 只表示「这一帧不推进动画」：reduced-motion 首帧、切层与
+    // 交互后的静止帧都走这里；用户主动打开自转时仍按正常帧推进。
+    const animate = !still;
     const seconds = elapsedMs / 1000;
     const time = still ? 0 : seconds;
 
@@ -1939,16 +1987,25 @@ export function createOperationsScene(options: {
           + (breath * (GALAXY_CONFIG.breathing.amplitudeDeg * Math.PI)) / 180)
         * parallaxDepth;
       pivot.rotation.y = pointer.currentY * parallaxDepth;
+
+      // 暂停只冻结银河盘与吸积盘；视差 / 呼吸 / 闪烁仍保留，画面不至于死掉。
+      if (!spinPaused) {
+        spinAngle +=
+          (deltaMs / (GALAXY_CONFIG.rotation.periodSeconds * 1000)) * TAU;
+        diskAngle += (deltaMs / (BLACK_HOLE.diskSpinSeconds * 1000)) * TAU;
+      }
     }
 
     applyLevelFades(animate, deltaMs);
 
-    spin.rotation.z =
-      (still ? GALAXY_CONFIG.rotation.posterAngleRad : galaxyRotation(elapsedMs))
-      * composition.spinSign;
-    accretionSpin.rotation.z =
-      (still ? 0 : (elapsedMs / (BLACK_HOLE.diskSpinSeconds * 1000)) * TAU)
-      * composition.spinSign;
+    // 静态首帧沿用 ADR-116 的海报角度；之后的自转 / 暂停都基于累加角，
+    // 这样 reduced-motion 下用户主动开转、再暂停时不会跳回海报角度。
+    if (still && !spinSeeded) {
+      spinAngle = GALAXY_CONFIG.rotation.posterAngleRad;
+      spinSeeded = true;
+    }
+    spin.rotation.z = spinAngle * composition.spinSign;
+    accretionSpin.rotation.z = diskAngle * composition.spinSign;
 
     applyNodePlanets(animate, deltaMs, time);
 
@@ -1978,9 +2035,8 @@ export function createOperationsScene(options: {
       }
     }
 
-    if (view.level !== "river") {
-      updateCameraTarget(false);
-    }
+    // 河系也要每帧跟目标：缩放 / 拖拽只改目标机位，由这里的阻尼平滑过渡。
+    updateCameraTarget(false);
     if (animate) {
       const halfLife = 240;
       cameraState.position.x = dampValue(
@@ -2004,6 +2060,11 @@ export function createOperationsScene(options: {
       cameraState.look.x = dampValue(cameraState.look.x, cameraState.targetLook.x, deltaMs, halfLife);
       cameraState.look.y = dampValue(cameraState.look.y, cameraState.targetLook.y, deltaMs, halfLife);
       cameraState.look.z = dampValue(cameraState.look.z, cameraState.targetLook.z, deltaMs, halfLife);
+      applyCamera();
+    } else {
+      // 静止帧（reduced-motion 交互 / 切层）直接落到目标：否则点了缩放画面不动。
+      cameraState.position.copy(cameraState.targetPosition);
+      cameraState.look.copy(cameraState.targetLook);
       applyCamera();
     }
 
@@ -2107,6 +2168,36 @@ export function createOperationsScene(options: {
     },
     setHover(index: number | null) {
       hoverIndex = index === null ? null : Math.max(0, Math.floor(index));
+      if (!quality.animate) render(lastElapsed, 16, true);
+    },
+    setZoom(nextZoom: number) {
+      riverZoom = clampRiverZoom(nextZoom);
+      updateCameraTarget(!quality.animate);
+      if (!quality.animate) render(lastElapsed, 16, true);
+    },
+    orbitBy(deltaYaw: number, deltaPitch: number) {
+      if (Number.isFinite(deltaYaw) && deltaYaw !== 0) {
+        // 方位角折到 (-π, π]，长时间拖动不会让数值无限增大。
+        riverYaw = ((riverYaw + deltaYaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
+      }
+      if (Number.isFinite(deltaPitch) && deltaPitch !== 0) {
+        riverPitch = Math.min(
+          RIVER_ORBIT_PITCH_LIMIT,
+          Math.max(-RIVER_ORBIT_PITCH_LIMIT, riverPitch + deltaPitch),
+        );
+      }
+      updateCameraTarget(!quality.animate);
+      if (!quality.animate) render(lastElapsed, 16, true);
+    },
+    resetView() {
+      riverZoom = 1;
+      riverYaw = 0;
+      riverPitch = 0;
+      updateCameraTarget(!quality.animate);
+      if (!quality.animate) render(lastElapsed, 16, true);
+    },
+    setRotationPaused(paused: boolean) {
+      spinPaused = Boolean(paused);
       if (!quality.animate) render(lastElapsed, 16, true);
     },
     dispose() {

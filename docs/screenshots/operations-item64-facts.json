@@ -1,0 +1,174 @@
+{
+  "river-shell": {
+    "toolbar": false,
+    "breadcrumb": false,
+    "galaxy": {
+      "left": 76,
+      "top": 0,
+      "right": 1440,
+      "bottom": 1000
+    },
+    "canvas": {
+      "left": 76,
+      "top": 0,
+      "right": 1440,
+      "bottom": 1000
+    },
+    "toggle": {
+      "left": 88,
+      "top": 12,
+      "right": 240,
+      "bottom": 50
+    },
+    "canvasInsideToggle": true
+  },
+  "controls": {
+    "rotation": "自转 开",
+    "zoom": "100%",
+    "reset": true
+  },
+  "zoom-in": {
+    "label": "135%",
+    "percent": 135,
+    "stats": 1.349858807576003
+  },
+  "zoom-in-bounds": {
+    "nodesOutside": 2,
+    "labelsOutside": 1,
+    "visibleNodes": 4,
+    "unclickableNodes": 0,
+    "labelOverlaps": 0
+  },
+  "zoom-max": {
+    "label": "250%",
+    "percent": 250,
+    "stats": 2.5
+  },
+  "zoom-out": {
+    "label": "60%",
+    "percent": 60,
+    "stats": 0.6
+  },
+  "zoom-out-bounds": {
+    "nodes": 0,
+    "labels": 0,
+    "labelOverlaps": 0
+  },
+  "reset-double-click": {
+    "label": "100%",
+    "percent": 100,
+    "stats": 1
+  },
+  "reset-key-0": {
+    "label": "100%",
+    "percent": 100,
+    "stats": 1
+  },
+  "rotation-off": {
+    "text": "自转 关",
+    "pressed": "false",
+    "statsPaused": true
+  },
+  "word-drift-paused-1.6s": 1.6,
+  "word-drift-resumed-1.6s": 23.9,
+  "rotation-on": {
+    "text": "自转 开",
+    "pressed": "true",
+    "statsPaused": false
+  },
+  "node-displacement-drag": 254.1,
+  "drag-on-node-stays-river": true,
+  "node-displacement-reset": 598.9,
+  "key-plus": {
+    "label": "115%",
+    "percent": 115,
+    "stats": 1.15
+  },
+  "key-minus": {
+    "label": "100%",
+    "percent": 100,
+    "stats": 1
+  },
+  "active-element-before-space": "DIV.og-canvas is-river",
+  "key-space": {
+    "before": "false",
+    "after": {
+      "text": "自转 开",
+      "pressed": "true",
+      "statsPaused": false
+    }
+  },
+  "persisted-view": {
+    "beforeLeave": {
+      "zoom": {
+        "label": "250%",
+        "percent": 250,
+        "stats": 2.5
+      },
+      "rotation": {
+        "text": "自转 开",
+        "pressed": "true",
+        "statsPaused": false
+      }
+    },
+    "afterReturn": {
+      "zoom": {
+        "label": "250%",
+        "percent": 250,
+        "stats": 2.5
+      },
+      "rotation": {
+        "text": "自转 开",
+        "pressed": "true",
+        "statsPaused": false
+      }
+    }
+  },
+  "reduced-motion-default-rotation": {
+    "text": "自转 关",
+    "pressed": "false",
+    "statsPaused": true
+  },
+  "mobile-shell": {
+    "toolbar": false,
+    "overflow": 0,
+    "galaxy": {
+      "left": 76,
+      "top": 0,
+      "right": 390,
+      "bottom": 844
+    },
+    "canvas": {
+      "left": 76,
+      "top": 0,
+      "right": 390,
+      "bottom": 844
+    },
+    "controls": {
+      "left": 84,
+      "top": 52,
+      "right": 234,
+      "bottom": 122
+    },
+    "toggle": {
+      "left": 84,
+      "top": 8,
+      "right": 236,
+      "bottom": 46
+    }
+  },
+  "mobile-node-displacement-drag": 43.7,
+  "mobile-pinch": {
+    "before": {
+      "label": "100%",
+      "percent": 100,
+      "stats": 1
+    },
+    "after": {
+      "label": "250%",
+      "percent": 250,
+      "stats": 2.5
+    }
+  },
+  "console-errors": 0
+}

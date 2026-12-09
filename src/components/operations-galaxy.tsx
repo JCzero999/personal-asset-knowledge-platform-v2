@@ -9,6 +9,8 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import { callJson } from "@/lib/api-fetch";
@@ -29,20 +31,30 @@ import {
   OPERATIONS_NODE_COLORS,
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
+  RIVER_DRAG_CLICK_GUARD_MS,
+  RIVER_DRAG_THRESHOLD,
+  RIVER_ORBIT_PITCH_SENSITIVITY,
+  RIVER_ORBIT_YAW_SENSITIVITY,
   buildBreadcrumb,
+  clampRiverZoom,
   coreWordFontScale,
   demandRadarWordHref,
   nodeById,
   nodeOrbitPoint,
   operationsWordPlacements,
   planetById,
+  readStoredRiverView,
   resolveOperationsWordCoreCount,
+  resolveRiverRotationDefault,
   ringPoint,
+  riverZoomPercent,
   satelliteById,
   secondaryWordFontScale,
+  stepRiverZoom,
   summaryFor,
   writeOperationsLastHref,
   writeStoredOperationsView,
+  writeStoredRiverView,
   type GalaxyNode,
   type GalaxyPlanet,
   type GalaxyQuickAction,
@@ -57,7 +69,11 @@ import type {
 } from "@/lib/operations-scene";
 
 import { Icon } from "./icon";
-import { OperationsSceneCanvas, supportsWebGl } from "./operations-scene-canvas";
+import {
+  OperationsSceneCanvas,
+  supportsWebGl,
+  type OperationsSceneHandle,
+} from "./operations-scene-canvas";
 import { OperationsViewToggle } from "./operations-view-switch";
 
 /**
@@ -679,6 +695,20 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const [words, setWords] = useState<CloudWord[] | null>(null);
   const [wordsError, setWordsError] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
+  // 河系视图交互（ADR-122）：缩放与自转开关在会话内保持，localStorage 记住。
+  const [riverZoom, setRiverZoom] = useState<number>(() => {
+    if (typeof window === "undefined") return 1;
+    return readStoredRiverView(window.localStorage)?.zoom ?? 1;
+  });
+  const [rotationOn, setRotationOn] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    const stored = readStoredRiverView(window.localStorage);
+    return resolveRiverRotationDefault({
+      stored: stored ? stored.rotation : null,
+      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    });
+  });
+  const [dragging, setDragging] = useState(false);
   const viewportTier = useViewportTier();
 
   const stageMode = useSyncExternalStore(
@@ -693,6 +723,17 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverWordRef = useRef<number | null>(null);
   const hasFrameRef = useRef(false);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<OperationsSceneHandle | null>(null);
+  const zoomRef = useRef(riverZoom);
+  const zoomRafRef = useRef(0);
+  /** 当前这次左键 / 单指拖拽；超过阈值才算拖动，否则仍是一次点击。 */
+  const dragRef = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
+  /** 这次手势是拖动 / 捏合：松开时记一笔，吞掉随后那次 click。 */
+  const gestureMovedRef = useRef(false);
+  const dragEndAtRef = useRef(0);
 
   const node = nodeById(nodeId);
   const planet = planetById(node, planetId);
@@ -881,6 +922,216 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [back]);
 
+  /* ---- 河系视图交互（ADR-122）：缩放 / 拖动 / 双击复位 / 键位 ---- */
+
+  const applyZoom = useCallback((next: number) => {
+    const value = clampRiverZoom(next);
+    if (Math.abs(value - zoomRef.current) < 0.001) return;
+    zoomRef.current = value;
+    sceneRef.current?.setZoom(value);
+    if (!zoomRafRef.current) {
+      zoomRafRef.current = window.requestAnimationFrame(() => {
+        zoomRafRef.current = 0;
+        setRiverZoom(zoomRef.current);
+      });
+    }
+  }, []);
+
+  const zoomBy = useCallback(
+    (direction: 1 | -1) => applyZoom(stepRiverZoom(zoomRef.current, direction)),
+    [applyZoom],
+  );
+
+  const resetRiverView = useCallback(() => {
+    sceneRef.current?.resetView();
+    applyZoom(1);
+  }, [applyZoom]);
+
+  const toggleRotation = useCallback(() => {
+    setRotationOn((value) => !value);
+  }, []);
+
+  useEffect(() => {
+    zoomRef.current = riverZoom;
+  }, [riverZoom]);
+
+  useEffect(() => {
+    writeStoredRiverView(window.localStorage, { zoom: riverZoom, rotation: rotationOn });
+  }, [riverZoom, rotationOn]);
+
+  useEffect(() => () => {
+    if (zoomRafRef.current) window.cancelAnimationFrame(zoomRafRef.current);
+  }, []);
+
+  // 滚轮缩放：React 的 wheel 监听是 passive 的，阻止页面滚动只能自己挂原生监听。
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element || level !== "river") return;
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest(".og-river-controls, .og-float-switch")) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      const factor = Math.exp(-event.deltaY * unit * 0.0015);
+      applyZoom(zoomRef.current * factor);
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [applyZoom, level]);
+
+  // 键盘沿用图谱页：+ / − 缩放，0 复位，空格暂停自转；输入区与按钮不抢键。
+  useEffect(() => {
+    if (level !== "river") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (drawerSatelliteId) return;
+      const interactive = Boolean(target?.closest("button, a"));
+      switch (event.key) {
+        case "+":
+        case "=":
+          event.preventDefault();
+          zoomBy(1);
+          return;
+        case "-":
+        case "_":
+          event.preventDefault();
+          zoomBy(-1);
+          return;
+        case "0":
+          event.preventDefault();
+          resetRiverView();
+          return;
+        case " ":
+          if (interactive) return;
+          event.preventDefault();
+          toggleRotation();
+          return;
+        default:
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerSatelliteId, level, resetRiverView, toggleRotation, zoomBy]);
+
+  /** 控制条 / 雷达自己的点击不进入拖拽手势。 */
+  function ignoresGesture(event: ReactPointerEvent<HTMLDivElement>): boolean {
+    const target = event.target as Element | null;
+    return Boolean(target?.closest(".og-river-controls, .og-float-switch, .og-radar"));
+  }
+
+  const onCanvasPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (level !== "river" || event.button !== 0 || ignoresGesture(event)) return;
+      // 空白处按下就把焦点交给画布：空格暂停自转才对键盘 / 鼠标用户都可用。
+      // 按在节点或词上时保留元素自身的键盘焦点，点击照常跳转。
+      const target = event.target as Element | null;
+      if (!target?.closest("button, a")) {
+        canvasRef.current?.focus({ preventScroll: true });
+      }
+      pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointersRef.current.size === 1) {
+        dragRef.current = {
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          moved: false,
+        };
+        gestureMovedRef.current = false;
+      } else if (pointersRef.current.size === 2) {
+        const [a, b] = [...pointersRef.current.values()];
+        pinchRef.current = {
+          distance: Math.hypot(a.x - b.x, a.y - b.y),
+          zoom: zoomRef.current,
+        };
+      }
+    },
+    [level],
+  );
+
+  const onCanvasPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const pointers = pointersRef.current;
+      if (!pointers.has(event.pointerId)) return;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      if (pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        const pinch = pinchRef.current;
+        if (!pinch) {
+          pinchRef.current = { distance, zoom: zoomRef.current };
+          return;
+        }
+        if (pinch.distance > 0 && distance > 0) {
+          gestureMovedRef.current = true;
+          applyZoom(pinch.zoom * (distance / pinch.distance));
+        }
+        return;
+      }
+
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < RIVER_DRAG_THRESHOLD) return;
+        drag.moved = true;
+        gestureMovedRef.current = true;
+        setDragging(true);
+        canvasRef.current?.setPointerCapture?.(event.pointerId);
+      }
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      sceneRef.current?.orbitBy(
+        -dx * RIVER_ORBIT_YAW_SENSITIVITY,
+        dy * RIVER_ORBIT_PITCH_SENSITIVITY,
+      );
+    },
+    [applyZoom],
+  );
+
+  const endCanvasPointer = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const pointers = pointersRef.current;
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinchRef.current = null;
+
+    const drag = dragRef.current;
+    if (drag && drag.pointerId === event.pointerId) {
+      dragRef.current = null;
+      setDragging(false);
+    }
+
+    if (pointers.size === 0) {
+      pinchRef.current = null;
+      if (gestureMovedRef.current) {
+        dragEndAtRef.current = performance.now();
+        gestureMovedRef.current = false;
+      }
+    }
+  }, []);
+
+  /** 拖动 / 捏合刚松手的那次 click 是手势残余，不触发节点与词的跳转。 */
+  const onCanvasClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (performance.now() - dragEndAtRef.current < RIVER_DRAG_CLICK_GUARD_MS) {
+      event.preventDefault();
+      event.stopPropagation();
+      dragEndAtRef.current = 0;
+    }
+  }, []);
+
+  const onCanvasDoubleClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (level !== "river") return;
+      if (performance.now() - dragEndAtRef.current < RIVER_DRAG_CLICK_GUARD_MS) return;
+      const target = event.target as Element | null;
+      if (target?.closest("button, a, input, textarea, select")) return;
+      resetRiverView();
+    },
+    [level, resetRiverView],
+  );
+
   const breadcrumb = buildBreadcrumb({ level, node, planet });
   const nodeCount = OPERATIONS_GALAXY.length;
   const showFallbackBlackHole = stageMode === "static" || !hasFrame;
@@ -908,56 +1159,77 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   return (
     <div className={`og-galaxy is-${level}`} data-mobile-query={MOBILE_QUERY}>
-      <div className="og-toolbar">
-        <nav className="og-breadcrumb" aria-label="面包屑">
-          {breadcrumb.map((item, index) => (
-            <span className="og-breadcrumb-item" key={`${item.label}-${index}`}>
-              {index > 0 ? <span className="og-breadcrumb-sep" aria-hidden="true">›</span> : null}
-              {item.target ? (
-                <button
-                  type="button"
-                  className="og-breadcrumb-link"
-                  onClick={() => goBreadcrumb(item.target as "river" | "system" | "moon")}
-                >
-                  {item.label}
-                </button>
-              ) : (
-                <span className="og-breadcrumb-current" aria-current="page">
-                  {item.label}
-                </span>
-              )}
-            </span>
-          ))}
-          <span className="og-level-chip">{LEVEL_LABEL[level]}</span>
-        </nav>
+      {level !== "river" ? (
+        <div className="og-toolbar">
+          <nav className="og-breadcrumb" aria-label="面包屑">
+            {breadcrumb.map((item, index) => (
+              <span className="og-breadcrumb-item" key={`${item.label}-${index}`}>
+                {index > 0 ? <span className="og-breadcrumb-sep" aria-hidden="true">›</span> : null}
+                {item.target ? (
+                  <button
+                    type="button"
+                    className="og-breadcrumb-link"
+                    onClick={() => goBreadcrumb(item.target as "river" | "system" | "moon")}
+                  >
+                    {item.label}
+                  </button>
+                ) : (
+                  <span className="og-breadcrumb-current" aria-current="page">
+                    {item.label}
+                  </span>
+                )}
+              </span>
+            ))}
+            <span className="og-level-chip">{LEVEL_LABEL[level]}</span>
+          </nav>
 
-        <div className="og-toolbar-actions">
-          {level !== "river" || drawerSatelliteId ? (
+          <div className="og-toolbar-actions">
             <button type="button" className="og-tool-button" onClick={back}>
               <Icon name="arrow-left" size={15} />
               返回上一层
             </button>
-          ) : null}
-          {level !== "river" ? (
             <button type="button" className="og-tool-button is-primary" onClick={goRiver}>
               <Icon name="galaxy" size={15} />
               白洞
             </button>
-          ) : null}
-          <OperationsViewToggle current="galaxy" />
+          </div>
         </div>
-      </div>
+      ) : null}
 
-      <div className={`og-canvas is-${level}`} data-scene={hasFrame ? "webgl" : "static"}>
+      <div
+        className={`og-canvas is-${level}${dragging ? " is-dragging" : ""}`}
+        data-scene={hasFrame ? "webgl" : "static"}
+        ref={canvasRef}
+        tabIndex={level === "river" ? 0 : -1}
+        role={level === "river" ? "group" : undefined}
+        aria-label={
+          level === "river"
+            ? "河系画布。拖动旋转，滚轮或 + − 缩放，双击或 0 复位取景，空格暂停自转。"
+            : undefined
+        }
+        onPointerDown={onCanvasPointerDown}
+        onPointerMove={onCanvasPointerMove}
+        onPointerUp={endCanvasPointer}
+        onPointerCancel={endCanvasPointer}
+        onClickCapture={onCanvasClickCapture}
+        onDoubleClick={onCanvasDoubleClick}
+      >
         <OperationsSceneCanvas
+          ref={sceneRef}
           mode={stageMode}
           wordCount={wordCount}
           wordCoreCount={coreCount}
           wordDensity={placementDensity}
           view={sceneView}
           hoverIndex={hoverBody}
+          zoom={riverZoom}
+          rotationOn={rotationOn}
           onFrame={handleFrame}
         />
+
+        <div className="og-float-switch">
+          <OperationsViewToggle current="galaxy" />
+        </div>
 
         {level === "river" ? (
           <>
@@ -1113,8 +1385,35 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
             })}
 
             <p className="og-river-hint">
-              顺时针闭环 · 点节点进入星系 · 右上角雷达可直达
+              顺时针闭环 · 点节点进入星系 · 拖动旋转 · 滚轮 / +− 缩放 · 双击或 0 复位 · 空格暂停自转
             </p>
+
+            <div className="og-river-controls" role="group" aria-label="河系视图控制">
+              <button
+                type="button"
+                className={`og-control-button${rotationOn ? " is-on" : ""}`}
+                aria-pressed={rotationOn}
+                onClick={toggleRotation}
+                title={rotationOn ? "暂停银河盘自转" : "继续银河盘自转"}
+              >
+                <Icon name="refresh" size={14} />
+                <span>自转 {rotationOn ? "开" : "关"}</span>
+              </button>
+              <div className="og-zoom-controls" role="group" aria-label="缩放与复位">
+                <button type="button" onClick={() => zoomBy(1)} aria-label="放大河系">
+                  ＋
+                </button>
+                <span className="og-zoom-value" aria-live="polite" aria-label={`当前缩放 ${riverZoomPercent(riverZoom)}%`}>
+                  {riverZoomPercent(riverZoom)}%
+                </span>
+                <button type="button" onClick={() => zoomBy(-1)} aria-label="缩小河系">
+                  －
+                </button>
+                <button type="button" className="og-zoom-reset" onClick={resetRiverView} aria-label="复位取景与缩放">
+                  复位
+                </button>
+              </div>
+            </div>
           </>
         ) : null}
 
