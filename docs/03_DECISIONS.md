@@ -5340,3 +5340,37 @@ ADR-107 实测公众号文章页对项目抓取 UA 返回验证页，按「不�
 ### 不做
 
 不改六项运营的 URL、目录顺序与页面内容；不删或重排 MediaTabs；不新增后端表 / 写接口；不做 WebGL 星系；不做节点拖拽、缩放、自动旋转布局；不在抽屉里复制结构化表单；不做多级权限细分；不自动把摘要里的数字做成新指标。
+
+## ADR-111｜运营河系视图 2.0：独立全宽入口 + 与首页同源的 3D 星系
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 52、ADR-106（领域关键词词云）、ADR-109（运营页三段 Tab）、ADR-110（河系视图 1.0）；本 ADR 取代 ADR-110 第 1、5、6 条中关于入口位置、偏好应用与「不引入 WebGL / 雷达在右下」的部分，其余三层放大、抽屉、快捷审核与防迷路交互继续有效。相关文件：`src/app/admin/operations/page.tsx`、`src/components/operations-entry.tsx`、`src/components/operations-scene-canvas.tsx`、`src/lib/operations-scene.ts`、`src/lib/operations-galaxy.ts`、`src/components/operations-galaxy.tsx`、`src/components/operations-view-switch.tsx`、`src/lib/galaxy-three.ts`、`src/core/layout/nav.ts`、`src/components/directory.tsx`、`src/components/admin-shell.tsx`、`src/app/admin/media/page.tsx`、`src/app/globals.css`、`scripts/verify-operations-galaxy.mjs`
+
+### 背景
+
+ADR-110 的河系挂在 `/admin/media` 内部，第二列目录仍在；为了不引 WebGL，视觉只是中心黑圆 + CSS 星点，六节点平铺在中心周围，位置雷达在右下角。主人 2026-12-09 要求运营的第一入口就是河系页、全宽、没有第二列；视觉对齐首页河系录屏（3D 银河盘、黑洞、视差、镜头推进），雷达移到右上并做成圆形；列表页与深链完全不变，移动端仍默认列表。
+
+参考素材：首页河系录屏 `PixPin_2026-12-09_18-53-01.mp4`；观感对标《戴森球计划》的星系与黑洞。约束：不删功能、不改列表与深链、不引付费库、不推仓库、不上真实平台探活。
+
+### 决策
+
+1. **两个 URL，河系成为运营第一入口。** 新增 `/admin/operations` 作为全宽河系页（不渲染 `.directory`，没有第二列）；六个列表页（需求主题 / AI 热点 / 内容抓取 / 生成知识包 / 交付与经营 / `/admin/media`）仍是原 `AdminPageShell` + 第二列 + 页内目录。`OperationsEntry` 在客户端判定：带锚点、显式选过列表、或从没选过且是移动端 → `router.replace` 到最近列表页；其余渲染河系。服务端与首帧统一渲染等待页，避免水合不一致，也避免手机上先建一遍 WebGL 再跳走。图标栏「运营」、目录第一条「河系视图」都指向 `/admin/operations`。
+2. **单一偏好键 + 最近列表地址。** `localStorage["pakp.operations-view"]`（`list | galaxy`）是唯一视图偏好；`localStorage["pakp.operations-last-href"]` 只记最近访问的列表页与锚点，值与偏好分离。列表页挂载时刷新 last-href；河系的「列表」按钮用 `window.location.assign` 整页跳转（Next 的 `router.push` 在跨路由带上已有 hash 时会重复拼接，实测 `/admin/media#x` → `#x#x`），「河系」按钮先写 last-href 再 `router.push("/admin/operations")`。六个列表页的地址与 `#锚点` 全部不变。
+3. **与首页共用渲染器和参数。** 从 `src/lib/galaxy-three.ts` 导出 `POINT_VERTEX`、`POINT_FRAGMENT`、`withAlpha`、`createGlowTexture`、`createPointsLayer`；`src/lib/operations-scene.ts` 直接复用 `buildSpiralArms / buildDiskHaze / buildDustLanes / buildStarField / buildCoreBulge`、`resolveGalaxyQuality / effectivePixelRatio` 与 `galaxyPaletteFor`。高画质档 58,600 粒子与首页一致；DPR 上限桌面 2、窄屏 1.5；60fps 上限；低性能设备或没有 WebGL 走海报 + CSS 星点的静态降级，不建场景。没有新增依赖或付费库。
+4. **3D 河系结构。** 盘面有厚度、倾斜与滚转，约 90 秒一周慢转；指针移动做阻尼视差。六个节点在盘面轨道上，带轨道环、光晕与顺时针箭头，近大远小；节点与词云位置由 `Vector3.project(camera)` 每帧投影，经 `onFrame` 直接写 DOM `transform`，不触发 React 渲染。中心黑洞 = 不透光黑球（透明通道 + 高 `renderOrder`）+ canvas 生成的吸积盘纹理（椭圆环、渐变、加色混合）+ 光子环 + 两片 sprite 光晕；`hasFrame` 为真时隐藏 CSS 黑洞降级层。
+5. **词云环绕黑洞。** 复用 `GET /api/admin/keyword-cloud` 快照，最多显示 80 词（实测夹具 67 词，落在 60–80 区间）；`wordOrbitPoint` 用黄金角与平方根半径把词撒在 0.40–0.58 的扁平环带里，字号按权重放大，深度决定透明度下限 0.55；中心给黑洞留出净空，词不压住吸积盘。分类颜色沿用需求主题页的五类色。
+6. **雷达移到右上并重做。** 位置雷达改为画布右上角的圆形仪表：外圈、两道内环、24 个方位刻度、扫描扇形、六个节点圆点（当前节点高亮放大）与层级标题；点击圆点直接进入该节点星系。CSS 扫描动画在 `prefers-reduced-motion` 下停止，只留静态方位图。
+7. **镜头推进与回拉。** 点节点进入星系时相机距离缩短到 0.62、方向偏移 0.34，返回河系时回原位；`prefers-reduced-motion` 下不跑过渡，只渲染一帧。星系 / 地月 / 抽屉、面包屑、白洞、ESC 与快捷审核仍按 ADR-110 工作；抽屉里的「进入功能 / 打开所属页面」会先写 `pakp.operations-view=list` 与 last-href，再回原页面并定位锚点。
+8. **主题与字号安全。** 河系容器挂 `data-surface="cosmic"`，新增 cosmic 自定义属性（吸积盘、光晕、雷达、抽屉阴影等），不写裸色值；文字继续用 `--fs-*` 四档缩放，节点字号按权重乘系数；3D 画布不接管文字，主题切换时按 `themeId` 重建场景。`check:theme` 8 个主题块一致、字面量 22（低于基线 26）；`check:contrast` 41/41 通过。
+
+### 后果
+
+- 新增 `src/app/admin/operations/page.tsx`、`src/components/operations-entry.tsx`、`src/components/operations-scene-canvas.tsx`、`src/lib/operations-scene.ts`；改 `operations-galaxy.ts`（视图解析、last-href、3D 轨道/构图）、`operations-galaxy.tsx`（3D 舞台、屏幕覆层、圆形雷达）、`operations-view-switch.tsx`、`galaxy-three.ts`（导出共享原语）、`directory.tsx`、`admin-shell.tsx`、`nav.ts`、`media/page.tsx`、`globals.css`；`tests/lib/operations-galaxy.test.ts` 扩到 19 条，`tests/lib/nav-items.test.ts` 6 条改为新入口。
+- 验收脚本改为 40 条需求夹具（压进 7 天窗口）→ 67 词；1440 / 1920 节点重叠 0；雷达在画布右上；设备 DPR 3 时场景 DPR 仍为 2；拦掉 WebGL 后 `.og-3d[data-mode=static]`、CSS 黑洞与 6 节点都在；减弱动效只画 1 帧且雷达不转；移动端首次进入回 `/admin/demand-topics`，显式切河系可用且 390px 横向溢出 0；深链 `/admin/media#media-data` → 河系 → 列表回到原锚点；console error 0。
+- 性能（无头 Chrome + SwiftShader）：58,600 粒子，首帧约 78ms，平均绘制约 2.1ms，帧上限 60；首页同场为 58,600 粒子。真实 GPU 上的体感仍未量化。
+- 截图（`docs/screenshots/`）：`operations-galaxy-v2-river-1440/1920.png`、`home-galaxy-compare-1440.png`、`-system-1440`、`-moon-1440`、`-drawer-1440`、`-radar-1440`、`-list-1440`、`-theme-pine-1440`、`-static-fallback-1440`、`-reduced-1440`、`-mobile-list-390`、`-mobile-river-390`。
+- 全量测试 154 文件通过 / 3 跳过，1673 条通过 / 5 跳过；`lint` 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度通过。
+
+### 不做
+
+不改六个列表页的 URL、内容、第二列与页内目录；不删 ADR-110 的三层放大、抽屉、快捷审核与白洞 / ESC；不把词云做成可点击筛选（词仍是标签）；不在移动端默认进河系；不做节点拖拽 / 缩放 / 手势；不做真实 GPU 帧率基准；不新增后端表或写接口；不推送远程仓库。

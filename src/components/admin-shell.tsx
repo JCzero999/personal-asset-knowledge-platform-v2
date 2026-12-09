@@ -8,6 +8,7 @@ import { AdminDirectory, OperationsDirectory, isAdminOperationsPath, type Taxono
 import { AdminToc, type AdminTocItem } from "./admin-toc";
 import { Icon } from "./icon";
 import { NavRail } from "./nav-rail";
+import { OperationsViewToggle } from "./operations-view-switch";
 
 /**
  * 系统页的统一骨架（ADR-019）。
@@ -65,7 +66,14 @@ export function AdminPageShell({
                 <h1>{title}</h1>
                 {description ? <p className="workspace-subtitle">{description}</p> : null}
               </div>
-              {actions ? <div className="header-actions">{actions}</div> : null}
+              {actions || isAdminOperationsPath(active) ? (
+                <div className="header-actions">
+                  {actions}
+                  {isAdminOperationsPath(active) ? (
+                    <OperationsViewToggle current="list" />
+                  ) : null}
+                </div>
+              ) : null}
             </header>
             {toc && toc.length > 0 ? (
               <div className="admin-page-layout">

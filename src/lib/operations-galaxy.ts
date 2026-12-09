@@ -9,25 +9,55 @@
  * 组件不自己写死节点，新增节点 / 行星 / 卫星只改这个文件。
  */
 import { MEDIA_GROUPS } from "@/lib/media-groups";
+import { GALAXY_CONFIG } from "@/lib/galaxy-config";
+import type { GalaxyComposition } from "@/lib/galaxy";
 
 export const OPERATIONS_VIEW_STORAGE_KEY = "pakp.operations-view";
 export const OPERATIONS_VIEWS = ["list", "galaxy"] as const;
 export type OperationsView = (typeof OPERATIONS_VIEWS)[number];
-export const DEFAULT_OPERATIONS_VIEW: OperationsView = "list";
+/** 桌面第一次点「运营」落河系；移动端与带锚点的深链仍落列表。 */
+export const DEFAULT_OPERATIONS_VIEW: OperationsView = "galaxy";
+
+/** 六个列表页；「列表」按钮回到最近访问的那一个。 */
+export const OPERATIONS_LIST_PATHS = [
+  "/admin/demand-topics",
+  "/admin/ai-news",
+  "/admin/capture",
+  "/admin/generated-packs",
+  "/admin/delivery",
+  "/admin/media",
+] as const;
+
+export const OPERATIONS_LIST_DEFAULT_HREF = OPERATIONS_LIST_PATHS[0];
+export const OPERATIONS_LAST_HREF_STORAGE_KEY = "pakp.operations-last-href";
 
 export function normalizeOperationsView(value: unknown): OperationsView {
   return value === "galaxy" ? "galaxy" : "list";
 }
 
+/**
+ * 读取显式选择过的视图；从未选过时返回 `null`。
+ *
+ * 与「默认值」分开是移动端入口需要的：从没选过的手机落列表，
+ * 但用户在手机上主动点过「河系」之后要能留在河系。
+ */
+export function readOperationsViewPreference(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+): OperationsView | null {
+  if (!storage) return null;
+  try {
+    const value = storage.getItem(OPERATIONS_VIEW_STORAGE_KEY);
+    return value === "galaxy" || value === "list" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 兼容旧调用：没有显式选择时返回默认值（桌面河系）。 */
 export function readStoredOperationsView(
   storage: Pick<Storage, "getItem"> | null | undefined,
 ): OperationsView {
-  if (!storage) return DEFAULT_OPERATIONS_VIEW;
-  try {
-    return normalizeOperationsView(storage.getItem(OPERATIONS_VIEW_STORAGE_KEY));
-  } catch {
-    return DEFAULT_OPERATIONS_VIEW;
-  }
+  return readOperationsViewPreference(storage) ?? DEFAULT_OPERATIONS_VIEW;
 }
 
 export function writeStoredOperationsView(
@@ -42,20 +72,58 @@ export function writeStoredOperationsView(
   }
 }
 
+/** 只接受六个列表页（可带哈希，详情页归到所属列表页），其余回默认页。 */
+export function sanitizeOperationsListHref(value: unknown): string {
+  if (typeof value !== "string" || value === "") return OPERATIONS_LIST_DEFAULT_HREF;
+  const hashIndex = value.indexOf("#");
+  const pathname = hashIndex >= 0 ? value.slice(0, hashIndex) : value;
+  const hash = hashIndex >= 0 ? value.slice(hashIndex) : "";
+  const matched = OPERATIONS_LIST_PATHS.find(
+    (path) => pathname === path || pathname.startsWith(`${path}/`),
+  );
+  if (!matched) return OPERATIONS_LIST_DEFAULT_HREF;
+  return `${matched}${hash}`;
+}
+
+export function readOperationsLastHref(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+): string {
+  if (!storage) return OPERATIONS_LIST_DEFAULT_HREF;
+  try {
+    return sanitizeOperationsListHref(storage.getItem(OPERATIONS_LAST_HREF_STORAGE_KEY));
+  } catch {
+    return OPERATIONS_LIST_DEFAULT_HREF;
+  }
+}
+
+export function writeOperationsLastHref(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  href: string,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(OPERATIONS_LAST_HREF_STORAGE_KEY, sanitizeOperationsListHref(href));
+  } catch {
+    // 同上：记不住不影响当前浏览。
+  }
+}
+
 /**
- * 首屏选哪个视图：
+ * 首屏选哪个视图（ADR-111）：
  * - 带锚点进入（旧深链）→ 列表，保证锚点能落位；
- * - 移动端 → 列表，并提示可切河系；
- * - 其余按上次选择，默认列表。
+ * - 明确选过列表 → 列表；
+ * - 明确选过河系 → 河系（手机上主动切过也保留）；
+ * - 从没选过 → 桌面河系、移动端列表。
  */
 export function resolveInitialOperationsView(input: {
-  stored: OperationsView;
+  stored: OperationsView | null;
   isMobile: boolean;
   hash: string;
 }): OperationsView {
   if (input.hash.trim() !== "") return "list";
-  if (input.isMobile) return "list";
-  return input.stored;
+  if (input.stored === "list") return "list";
+  if (input.stored === "galaxy") return "galaxy";
+  return input.isMobile ? "list" : "galaxy";
 }
 
 /** 河系节点顺序（顺时针）。闭环流向按这个顺序画弧。 */
@@ -940,4 +1008,99 @@ export const OPERATIONS_MOBILE_MAX_WIDTH = 720;
 
 export function isMobileOperationsViewport(width: number): boolean {
   return width <= OPERATIONS_MOBILE_MAX_WIDTH;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3D 河系（ADR-111）：构图与轨道                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 河系在容器里的构图。与首页共用相机参数（fov / distance / tilt），
+ * 只把中心放回画面中央、盘面略小一点，给六个节点与雷达留边。
+ */
+export const OPERATIONS_COMPOSITION = {
+  desktop: { centerX: 0.5, centerY: 0.53, fill: 0.47, rollDeg: -12 },
+  mobile: { centerX: 0.5, centerY: 0.5, fill: 0.62, rollDeg: -18 },
+} as const;
+
+/** 河系盘面局部坐标里，六个节点所在轨道半径与词云环带。 */
+export const OPERATIONS_ORBIT = {
+  nodeRadius: 0.7,
+  nodeLift: 0.012,
+  wordMinRadius: 0.4,
+  wordMaxRadius: 0.58,
+  wordFlatten: 0.9,
+  wordLift: 0.08,
+} as const;
+
+export function resolveOperationsComposition(input: {
+  aspect: number;
+  mobile: boolean;
+}): GalaxyComposition {
+  const aspect = Number.isFinite(input.aspect)
+    ? Math.min(3.6, Math.max(0.3, input.aspect))
+    : 1.6;
+  const camera = GALAXY_CONFIG.camera;
+  const preset = input.mobile ? OPERATIONS_COMPOSITION.mobile : OPERATIONS_COMPOSITION.desktop;
+
+  const visibleHeight = 2 * camera.distance * Math.tan((camera.fovDeg * DEG) / 2);
+  const visibleWidth = visibleHeight * aspect;
+  const facingRad = GALAXY_CONFIG.facingDeg * DEG;
+
+  return {
+    visibleHeight,
+    visibleWidth,
+    scale: preset.fill * visibleWidth,
+    offsetX: (preset.centerX - 0.5) * visibleWidth,
+    offsetY: (0.5 - preset.centerY) * visibleHeight,
+    tiltRad: camera.tiltDeg * DEG,
+    rollRad: preset.rollDeg * DEG,
+    facingRad,
+    spinSign: Math.abs(facingRad % (Math.PI * 2)) > Math.PI / 2 ? -1 : 1,
+  };
+}
+
+export interface OrbitPoint {
+  x: number;
+  y: number;
+  z: number;
+  /** 弧度，0 = 正右，-90° = 正上。 */
+  angle: number;
+}
+
+/** 第 `index` 个节点在盘面局部坐标里的位置（从正上方顺时针）。 */
+export function nodeOrbitPoint(
+  index: number,
+  count: number,
+  radius: number = OPERATIONS_ORBIT.nodeRadius,
+): OrbitPoint {
+  const angle = ringAngle(index, count);
+  return {
+    x: Math.cos(angle) * radius,
+    y: Math.sin(angle) * radius,
+    z: OPERATIONS_ORBIT.nodeLift,
+    angle,
+  };
+}
+
+/**
+ * 词云在黑洞外圈的三维落点：黄金角铺开、盘面方向压扁、上下有少量起伏。
+ * 确定性的纯函数，场景与降级布局共用。
+ */
+export function wordOrbitPoint(index: number, count: number): OrbitPoint {
+  const safeCount = Math.max(1, count);
+  const golden = 137.508 * DEG;
+  const angle = index * golden - Math.PI / 2;
+  const t = Math.sqrt((index + 0.5) / safeCount);
+  const radius =
+    OPERATIONS_ORBIT.wordMinRadius
+    + (OPERATIONS_ORBIT.wordMaxRadius - OPERATIONS_ORBIT.wordMinRadius) * t;
+  const lift = ((index * 0.6180339887498949) % 1) * 2 - 1;
+
+  return {
+    x: Math.cos(angle) * radius,
+    y: Math.sin(angle) * radius * OPERATIONS_ORBIT.wordFlatten,
+    z: lift * OPERATIONS_ORBIT.wordLift,
+    angle,
+  };
 }

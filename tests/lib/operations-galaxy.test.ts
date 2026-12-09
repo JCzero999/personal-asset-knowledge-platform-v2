@@ -4,19 +4,29 @@ import {
   DEFAULT_OPERATIONS_VIEW,
   OPERATIONS_FLOW_EDGES,
   OPERATIONS_GALAXY,
+  OPERATIONS_LAST_HREF_STORAGE_KEY,
+  OPERATIONS_LIST_DEFAULT_HREF,
   OPERATIONS_NODE_IDS,
+  OPERATIONS_ORBIT,
   OPERATIONS_VIEW_STORAGE_KEY,
   buildBreadcrumb,
   chordPath,
   cloudWordPoint,
   nodeById,
+  nodeOrbitPoint,
   planetById,
+  readOperationsLastHref,
+  readOperationsViewPreference,
   readStoredOperationsView,
   resolveInitialOperationsView,
+  resolveOperationsComposition,
   ringArcPath,
   ringPoint,
   satelliteById,
+  sanitizeOperationsListHref,
   summaryFor,
+  wordOrbitPoint,
+  writeOperationsLastHref,
   writeStoredOperationsView,
   type GalaxyNode,
 } from "@/lib/operations-galaxy";
@@ -101,15 +111,23 @@ describe("运营河系配置", () => {
 });
 
 describe("视图偏好", () => {
-  it("读取时非法值回落列表", () => {
-    expect(readStoredOperationsView(fakeStorage())).toBe(DEFAULT_OPERATIONS_VIEW);
+  it("存储缺省 / 非法时按桌面默认河系，显式选择优先", () => {
+    expect(DEFAULT_OPERATIONS_VIEW).toBe("galaxy");
+    expect(readStoredOperationsView(fakeStorage())).toBe("galaxy");
+    expect(readOperationsViewPreference(fakeStorage())).toBeNull();
     expect(
       readStoredOperationsView(fakeStorage({ [OPERATIONS_VIEW_STORAGE_KEY]: "nope" })),
+    ).toBe("galaxy");
+    expect(
+      readOperationsViewPreference(fakeStorage({ [OPERATIONS_VIEW_STORAGE_KEY]: "nope" })),
+    ).toBeNull();
+    expect(
+      readStoredOperationsView(fakeStorage({ [OPERATIONS_VIEW_STORAGE_KEY]: "list" })),
     ).toBe("list");
     expect(
-      readStoredOperationsView(fakeStorage({ [OPERATIONS_VIEW_STORAGE_KEY]: "galaxy" })),
+      readOperationsViewPreference(fakeStorage({ [OPERATIONS_VIEW_STORAGE_KEY]: "galaxy" })),
     ).toBe("galaxy");
-    expect(readStoredOperationsView(null)).toBe("list");
+    expect(readStoredOperationsView(null)).toBe("galaxy");
   });
 
   it("写入失败不抛错", () => {
@@ -124,19 +142,42 @@ describe("视图偏好", () => {
     expect(storage.getItem(OPERATIONS_VIEW_STORAGE_KEY)).toBe("galaxy");
   });
 
-  it("带锚点或移动端首屏落列表，其余按上次选择", () => {
+  it("首屏：桌面默认河系、移动端默认列表、显式选择与锚点优先", () => {
     expect(
-      resolveInitialOperationsView({ stored: "galaxy", isMobile: false, hash: "" }),
+      resolveInitialOperationsView({ stored: null, isMobile: false, hash: "" }),
+    ).toBe("galaxy");
+    expect(
+      resolveInitialOperationsView({ stored: null, isMobile: true, hash: "" }),
+    ).toBe("list");
+    expect(
+      resolveInitialOperationsView({ stored: "galaxy", isMobile: true, hash: "" }),
     ).toBe("galaxy");
     expect(
       resolveInitialOperationsView({ stored: "galaxy", isMobile: false, hash: "#media-data" }),
     ).toBe("list");
     expect(
-      resolveInitialOperationsView({ stored: "galaxy", isMobile: true, hash: "" }),
-    ).toBe("list");
-    expect(
       resolveInitialOperationsView({ stored: "list", isMobile: false, hash: "" }),
     ).toBe("list");
+  });
+
+  it("最近访问的列表页只接受六个运营页，详情页归到所属列表页", () => {
+    expect(readOperationsLastHref(fakeStorage())).toBe(OPERATIONS_LIST_DEFAULT_HREF);
+    expect(sanitizeOperationsListHref("https://evil.example/x")).toBe(
+      OPERATIONS_LIST_DEFAULT_HREF,
+    );
+    expect(sanitizeOperationsListHref("/admin/media#media-data")).toBe(
+      "/admin/media#media-data",
+    );
+    expect(sanitizeOperationsListHref("/admin/generated-packs/p1")).toBe(
+      "/admin/generated-packs",
+    );
+
+    const storage = fakeStorage();
+    writeOperationsLastHref(storage, "/admin/delivery#delivery-costs");
+    expect(storage.getItem(OPERATIONS_LAST_HREF_STORAGE_KEY)).toBe(
+      "/admin/delivery#delivery-costs",
+    );
+    expect(readOperationsLastHref(storage)).toBe("/admin/delivery#delivery-costs");
   });
 });
 
@@ -152,6 +193,31 @@ describe("布局与摘要纯函数", () => {
 
     expect(ringArcPath(0, 1, 6, 37)).toContain("A 37 37");
     expect(chordPath(ringPoint(0, 6, 37), ringPoint(3, 6, 37))).toContain("L");
+  });
+
+  it("3D 河系：节点均匀落在轨道上，词云在黑洞外圈且确定性", () => {
+    const composition = resolveOperationsComposition({ aspect: 1.5, mobile: false });
+    expect(composition.scale).toBeGreaterThan(0);
+    expect(composition.tiltRad).toBeCloseTo((64 * Math.PI) / 180, 5);
+
+    const nodes = OPERATIONS_NODE_IDS.map((_, index) =>
+      nodeOrbitPoint(index, OPERATIONS_NODE_IDS.length),
+    );
+    for (const node of nodes) {
+      expect(Math.hypot(node.x, node.y)).toBeCloseTo(OPERATIONS_ORBIT.nodeRadius, 5);
+    }
+    expect(nodes[0].x).toBeCloseTo(0, 5);
+    expect(nodes[0].y).toBeCloseTo(-OPERATIONS_ORBIT.nodeRadius, 5);
+
+    const words = Array.from({ length: 80 }, (_, index) => wordOrbitPoint(index, 80));
+    for (const word of words) {
+      const radius = Math.hypot(word.x, word.y);
+      expect(radius).toBeGreaterThanOrEqual(
+        OPERATIONS_ORBIT.wordMinRadius * OPERATIONS_ORBIT.wordFlatten - 0.001,
+      );
+      expect(radius).toBeLessThanOrEqual(OPERATIONS_ORBIT.wordMaxRadius + 0.001);
+    }
+    expect(wordOrbitPoint(7, 80)).toEqual(wordOrbitPoint(7, 80));
   });
 
   it("词云落点确定且在圆内", () => {

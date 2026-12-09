@@ -25,7 +25,7 @@ describe("navItemsFor", () => {
   it("导航项是同一个只读源，抽屉与图标栏不会各写一份", () => {
     expect(navItemsFor(true)[0]).toBe(NAV_ITEMS[0]);
     expect(navItemsFor(true)[0].href).toBe("/workspace");
-    expect(navItemsFor(true).at(-1)?.href).toBe("/admin/demand-topics");
+    expect(navItemsFor(true).at(-1)?.href).toBe("/admin/operations");
   });
 
   it("运营入口保留唯一文案、图标键与落点", () => {
@@ -33,7 +33,7 @@ describe("navItemsFor", () => {
     expect(operations).toMatchObject({
       label: "运营",
       icon: "operations",
-      href: "/admin/demand-topics",
+      href: "/admin/operations",
       adminOnly: true,
     });
   });

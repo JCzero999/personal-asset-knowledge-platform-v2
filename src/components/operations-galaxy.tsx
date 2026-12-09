@@ -1,25 +1,34 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { callJson } from "@/lib/api-fetch";
 import {
   DEMAND_CHANNEL_LABEL,
   type DemandChannel,
 } from "@/lib/demand-topic";
+import { isLowPerformanceDevice } from "@/lib/galaxy";
 import { keywordCloudCategoryLabel } from "@/lib/keyword-cloud";
 import {
   OPERATIONS_GALAXY,
   OPERATIONS_NODE_IDS,
+  OPERATIONS_ORBIT,
   buildBreadcrumb,
-  chordPath,
-  cloudWordPoint,
   nodeById,
+  nodeOrbitPoint,
   planetById,
-  ringArcPath,
   ringPoint,
   satelliteById,
   summaryFor,
+  wordOrbitPoint,
+  writeOperationsLastHref,
+  writeStoredOperationsView,
   type GalaxyNode,
   type GalaxyPlanet,
   type GalaxyQuickAction,
@@ -27,18 +36,22 @@ import {
   type GalaxySummary,
   type OperationsNodeId,
 } from "@/lib/operations-galaxy";
+import type { OperationsFrame } from "@/lib/operations-scene";
 
 import { Icon } from "./icon";
+import { OperationsSceneCanvas, supportsWebGl } from "./operations-scene-canvas";
+import { OperationsViewToggle } from "./operations-view-switch";
 
 /**
- * 运营「河系视图」（ADR-110）。
+ * 运营「河系视图」2.0（ADR-111）。
  *
  * 三层放大：河系（六环节闭环）→ 星系（节点下的子区域）→ 地月（子区域
  * 下的功能块）。第四层是右侧抽屉，只给只读摘要、少量已有接口的快捷动作
  * 和「进入功能」；不复制任何页面功能。
  *
- * 全部是静态 DOM + CSS transform，没有 WebGL；持续旋转只在装饰轨道上，
- * `prefers-reduced-motion` 下停止。
+ * 河系底层复用首页星系（`@/lib/operations-scene` 与首页共用 `galaxy.ts`
+ * 的几何、着色器与相机参数），中心是带吸积盘与光子环的黑洞；六个节点
+ * 固定在盘面轨道上，屏幕坐标由 3D 投影回 DOM，词云与雷达都跟着走。
  */
 
 type Level = "river" | "system" | "moon";
@@ -48,6 +61,8 @@ const LEVEL_LABEL: Record<Level, string> = {
   system: "星系视角",
   moon: "地月视角",
 };
+
+const MOBILE_QUERY = "(max-width: 720px)";
 
 interface CloudWord {
   word: string;
@@ -77,6 +92,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/** 河系词云最多铺 80 个词（与后端快照上限一致），按权重取前 N。 */
+const RIVER_WORD_LIMIT = 80;
+
 function readCloudWords(data: unknown): CloudWord[] {
   const snapshot = asRecord(asRecord(data)?.snapshot);
   const raw = Array.isArray(snapshot?.words) ? snapshot.words : [];
@@ -90,7 +108,7 @@ function readCloudWords(data: unknown): CloudWord[] {
       weight: typeof row?.weight === "number" ? row.weight : 0,
       category: typeof row?.category === "string" ? row.category : "hot",
     });
-    if (words.length >= 12) break;
+    if (words.length >= RIVER_WORD_LIMIT) break;
   }
   return words;
 }
@@ -126,6 +144,16 @@ function readReviewRows(action: GalaxyQuickAction, data: unknown): ReviewRow[] {
       }];
     })
     .slice(0, 4);
+}
+
+/**
+ * 河系里任何「去功能页」的动作都先把视图偏好写成列表，并记下目标地址；
+ * 这样列表页的「河系」按钮能回到河系，河系的「列表」按钮也能回到这里。
+ */
+function prepareListNavigation(href: string): void {
+  if (typeof window === "undefined") return;
+  writeStoredOperationsView(window.localStorage, "list");
+  writeOperationsLastHref(window.localStorage, href);
 }
 
 function SatelliteDrawer({
@@ -228,10 +256,18 @@ function SatelliteDrawer({
       ) : null}
 
       <div className="og-drawer-actions">
-        <a className="btn btn-primary" href={satellite.href}>
+        <a
+          className="btn btn-primary"
+          href={satellite.href}
+          onClick={() => prepareListNavigation(satellite.href)}
+        >
           进入功能
         </a>
-        <a className="btn btn-secondary" href={node.href}>
+        <a
+          className="btn btn-secondary"
+          href={node.href}
+          onClick={() => prepareListNavigation(node.href)}
+        >
           打开所属页面
         </a>
       </div>
@@ -344,6 +380,7 @@ function QuickReview({
   );
 }
 
+/** 右上角圆形雷达：扫描线、方位刻度、六节点光点与当前位置。 */
 function PositionRadar({
   current,
   level,
@@ -354,33 +391,115 @@ function PositionRadar({
   onPick: (id: OperationsNodeId) => void;
 }) {
   const count = OPERATIONS_GALAXY.length;
+  const ticks = Array.from({ length: 24 }, (_, index) => index);
 
   return (
     <nav className="og-radar" aria-label="位置雷达">
       <span className="og-radar-title">位置雷达</span>
-      <div className="og-radar-disk">
-        <span className="og-radar-ring" aria-hidden="true" />
-        <span className="og-radar-center" aria-hidden="true" />
-        {OPERATIONS_GALAXY.map((node, index) => {
-          const point = ringPoint(index, count, 34);
+      <svg className="og-radar-svg" viewBox="0 0 120 120" aria-hidden="true">
+        <defs>
+          <radialGradient id="og-radar-core" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.5" />
+            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="og-radar-sweep" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <circle className="og-radar-rim" cx="60" cy="60" r="52" />
+        <circle className="og-radar-ring" cx="60" cy="60" r="36" />
+        <circle className="og-radar-ring" cx="60" cy="60" r="20" />
+        <circle className="og-radar-core-fill" cx="60" cy="60" r="52" fill="url(#og-radar-core)" />
+        {ticks.map((tick) => {
+          const angle = (tick / ticks.length) * Math.PI * 2 - Math.PI / 2;
+          const major = tick % 4 === 0;
+          const outer = 52;
+          const inner = major ? 45 : 48.5;
           return (
-            <button
-              key={node.id}
-              type="button"
-              className={`og-radar-dot${current === node.id ? " is-current" : ""}`}
-              style={{ left: `${point.x}%`, top: `${point.y}%` }}
-              aria-label={`跳到${node.label}`}
-              aria-current={current === node.id ? "true" : undefined}
-              onClick={() => onPick(node.id)}
-            >
-              <span aria-hidden="true" />
-            </button>
+            <line
+              key={tick}
+              className={`og-radar-tick${major ? " is-major" : ""}`}
+              x1={60 + Math.cos(angle) * inner}
+              y1={60 + Math.sin(angle) * inner}
+              x2={60 + Math.cos(angle) * outer}
+              y2={60 + Math.sin(angle) * outer}
+            />
           );
         })}
-      </div>
+        <line className="og-radar-axis" x1="60" y1="10" x2="60" y2="110" />
+        <line className="og-radar-axis" x1="10" y1="60" x2="110" y2="60" />
+        <g className="og-radar-sweep">
+          <path d="M60 60 L60 10 A50 50 0 0 1 82 15 Z" fill="url(#og-radar-sweep)" />
+          <line className="og-radar-sweep-edge" x1="60" y1="60" x2="60" y2="10" />
+        </g>
+        <circle className="og-radar-center" cx="60" cy="60" r="3" />
+      </svg>
+
       <span className="og-radar-level">{LEVEL_LABEL[level]}</span>
+
+      {OPERATIONS_GALAXY.map((node, index) => {
+        const point = ringPoint(index, count, 40);
+        return (
+          <button
+            key={node.id}
+            type="button"
+            className={`og-radar-dot${current === node.id ? " is-current" : ""}`}
+            style={{ left: `${point.x}%`, top: `${point.y}%` }}
+            aria-label={`跳到${node.label}`}
+            aria-current={current === node.id ? "true" : undefined}
+            onClick={() => onPick(node.id)}
+          >
+            <span aria-hidden="true" />
+          </button>
+        );
+      })}
     </nav>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* 场景模式：服务端先按静态星河渲染，客户端只算一次                 */
+/* ------------------------------------------------------------------ */
+
+let cachedStageMode: "webgl" | "static" | null = null;
+
+function subscribeNothing(): () => void {
+  return () => {};
+}
+
+function readStageMode(): "webgl" | "static" {
+  if (cachedStageMode) return cachedStageMode;
+  cachedStageMode = supportsWebGl()
+    && !isLowPerformanceDevice({
+      hardwareConcurrency: navigator.hardwareConcurrency,
+      deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    })
+    ? "webgl"
+    : "static";
+
+  return cachedStageMode;
+}
+
+function readServerStageMode(): "webgl" | "static" {
+  return "static";
+}
+
+/** 静态星河下的百分比坐标（与服务端首帧一致）。 */
+function fallbackNodePosition(index: number, total: number) {
+  const point = nodeOrbitPoint(index, total);
+  return {
+    left: 50 + (point.x / OPERATIONS_ORBIT.nodeRadius) * 42,
+    top: 50 + (point.y / OPERATIONS_ORBIT.nodeRadius) * 18.5,
+  };
+}
+
+function fallbackWordPosition(index: number, total: number) {
+  const point = wordOrbitPoint(index, total);
+  return {
+    left: 50 + point.x * 57,
+    top: 50 + point.y * 39,
+  };
 }
 
 export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
@@ -390,6 +509,17 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const [drawerSatelliteId, setDrawerSatelliteId] = useState<string | null>(null);
   const [words, setWords] = useState<CloudWord[] | null>(null);
   const [wordsError, setWordsError] = useState(false);
+  const [hasFrame, setHasFrame] = useState(false);
+
+  const stageMode = useSyncExternalStore(
+    subscribeNothing,
+    readStageMode,
+    readServerStageMode,
+  );
+
+  const nodeRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const wordRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const hasFrameRef = useRef(false);
 
   const node = nodeById(nodeId);
   const planet = planetById(node, planetId);
@@ -410,6 +540,34 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  /** 3D 投影回写：直接改 transform / 位置，不触发 React 渲染。 */
+  const handleFrame = useCallback((frame: OperationsFrame) => {
+    frame.nodes.forEach((node, index) => {
+      const element = nodeRefs.current[index];
+      if (!element) return;
+      element.style.left = "0px";
+      element.style.top = "0px";
+      element.style.transform =
+        `translate3d(${node.x.toFixed(1)}px, ${node.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${node.scale.toFixed(3)})`;
+      element.style.opacity = node.visible ? "1" : "0";
+    });
+
+    frame.words.forEach((word, index) => {
+      const element = wordRefs.current[index];
+      if (!element) return;
+      element.style.left = "0px";
+      element.style.top = "0px";
+      element.style.transform =
+        `translate3d(${word.x.toFixed(1)}px, ${word.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      element.style.opacity = word.visible ? word.opacity.toFixed(2) : "0";
+    });
+
+    if (!hasFrameRef.current) {
+      hasFrameRef.current = true;
+      setHasFrame(true);
+    }
   }, []);
 
   const goRiver = useCallback(() => {
@@ -462,9 +620,10 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   }, [back]);
 
   const breadcrumb = buildBreadcrumb({ level, node, planet });
+  const focusIndex = nodeId ? OPERATIONS_NODE_IDS.indexOf(nodeId) : null;
   const nodeCount = OPERATIONS_GALAXY.length;
-  const captureIndex = OPERATIONS_NODE_IDS.indexOf("capture");
-  const demandIndex = OPERATIONS_NODE_IDS.indexOf("demand");
+  const wordCount = words?.length ?? 0;
+  const showFallbackBlackHole = stageMode === "static" || !hasFrame;
 
   function goBreadcrumb(target: "river" | "system" | "moon") {
     if (target === "river") {
@@ -484,7 +643,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   }
 
   return (
-    <div className={`og-galaxy is-${level}`}>
+    <div className={`og-galaxy is-${level}`} data-mobile-query={MOBILE_QUERY}>
       <div className="og-toolbar">
         <nav className="og-breadcrumb" aria-label="面包屑">
           {breadcrumb.map((item, index) => (
@@ -521,88 +680,81 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
               白洞
             </button>
           ) : null}
+          <OperationsViewToggle current="galaxy" />
         </div>
       </div>
 
-      <div className={`og-canvas is-${level}`}>
+      <div className={`og-canvas is-${level}`} data-scene={hasFrame ? "webgl" : "static"}>
+        <OperationsSceneCanvas
+          mode={stageMode}
+          wordCount={wordCount}
+          focusIndex={focusIndex}
+          onFrame={handleFrame}
+        />
+
         {level === "river" ? (
-          <div className="og-stage og-stage-river">
-            <svg className="og-arrows" viewBox="0 0 100 100" aria-hidden="true">
-              <defs>
-                <marker
-                  id="og-arrow"
-                  viewBox="0 0 8 8"
-                  refX="6.5"
-                  refY="4"
-                  markerWidth="3"
-                  markerHeight="3"
-                  markerUnits="userSpaceOnUse"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M0 1 L7 4 L0 7 Z" className="og-arrow-head" />
-                </marker>
-              </defs>
-              {OPERATIONS_NODE_IDS.map((id, index) => {
-                const next = (index + 1) % nodeCount;
+          <>
+            <div className="og-nebula" aria-hidden="true" />
+
+            {showFallbackBlackHole ? (
+              <div className="og-bh" aria-hidden="true">
+                <span className="og-bh-halo" />
+                <span className="og-bh-disk" />
+                <span className="og-bh-ring" />
+                <span className="og-bh-core" />
+              </div>
+            ) : null}
+
+            <div className="og-wordcloud" aria-label="领域关键词词云">
+              {(words ?? []).map((word, index) => {
+                const point = fallbackWordPosition(index, wordCount);
                 return (
-                  <path
-                    key={`${id}-${OPERATIONS_NODE_IDS[next]}`}
-                    className="og-arc"
-                    d={ringArcPath(index, next, nodeCount, 37, 9)}
-                    markerEnd="url(#og-arrow)"
-                  />
+                  <span
+                    key={`${word.word}-${index}`}
+                    ref={(element) => {
+                      wordRefs.current[index] = element;
+                    }}
+                    className="og-word"
+                    data-category={word.category}
+                    style={{
+                      left: `${point.left}%`,
+                      top: `${point.top}%`,
+                      fontSize: `calc(var(--fs-12) * ${(0.88 + Math.min(1, word.weight) * 1.55).toFixed(2)})`,
+                      zIndex: 2 + index,
+                    }}
+                    title={keywordCloudCategoryLabel(word.category)}
+                  >
+                    {word.word}
+                  </span>
                 );
               })}
-              <path
-                className="og-chord"
-                d={chordPath(
-                  ringPoint(captureIndex, nodeCount, 37),
-                  ringPoint(demandIndex, nodeCount, 37),
-                  8,
-                )}
-                markerEnd="url(#og-arrow)"
-              />
-            </svg>
-
-            <div className="og-blackhole">
-              <span className="og-blackhole-ring" aria-hidden="true" />
-              <span className="og-blackhole-disc" aria-hidden="true" />
-              <div className="og-wordcloud" aria-label="领域关键词词云">
-                {(words ?? []).map((word, index) => {
-                  const point = cloudWordPoint(index, words?.length ?? 1);
-                  return (
-                    <span
-                      key={`${word.word}-${index}`}
-                      className="og-word"
-                      data-category={word.category}
-                      style={{
-                        left: `${point.x}%`,
-                        top: `${point.y}%`,
-                        fontSize: `calc(var(--fs-12) * ${(0.85 + Math.min(1, word.weight) * 0.75).toFixed(2)})`,
-                      }}
-                      title={keywordCloudCategoryLabel(word.category)}
-                    >
-                      {word.word}
-                    </span>
-                  );
-                })}
-              </div>
-              {words === null ? <p className="og-blackhole-state">正在读取词云…</p> : null}
-              {wordsError ? <p className="og-blackhole-state">词云暂不可用</p> : null}
-              <a className="og-blackhole-link" href="/admin/demand-topics#demand-keyword-cloud">
-                领域关键词
-              </a>
             </div>
 
+            {words === null ? <p className="og-blackhole-state">正在读取词云…</p> : null}
+            {wordsError ? <p className="og-blackhole-state">词云暂不可用</p> : null}
+
+            <a
+              className="og-blackhole-link"
+              href="/admin/demand-topics#demand-keyword-cloud"
+              onClick={() =>
+                prepareListNavigation("/admin/demand-topics#demand-keyword-cloud")
+              }
+            >
+              领域关键词
+            </a>
+
             {OPERATIONS_GALAXY.map((item, index) => {
-              const point = ringPoint(index, nodeCount, 37);
+              const point = fallbackNodePosition(index, nodeCount);
               return (
                 <button
                   key={item.id}
                   type="button"
                   className="og-node"
                   data-node={item.id}
-                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                  ref={(element) => {
+                    nodeRefs.current[index] = element;
+                  }}
+                  style={{ left: `${point.left}%`, top: `${point.top}%` }}
                   aria-label={`${item.label}，${item.planets.length} 个子区域`}
                   onClick={() => openNode(item.id)}
                 >
@@ -614,7 +766,11 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                 </button>
               );
             })}
-          </div>
+
+            <p className="og-river-hint">
+              顺时针闭环 · 点节点进入星系 · 右上角雷达可直达
+            </p>
+          </>
         ) : null}
 
         {level === "system" && node ? (

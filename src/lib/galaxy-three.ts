@@ -35,7 +35,7 @@ export interface GalaxyRenderer {
   dispose(): void;
 }
 
-const POINT_VERTEX = `
+export const POINT_VERTEX = `
   attribute float aSize;
   attribute float aSeed;
   attribute vec3 aColor;
@@ -62,7 +62,7 @@ const POINT_VERTEX = `
   }
 `;
 
-const POINT_FRAGMENT = `
+export const POINT_FRAGMENT = `
   uniform float uOpacity;
   uniform float uBrightness;
   uniform float uSoftness;
@@ -81,7 +81,7 @@ const POINT_FRAGMENT = `
 `;
 
 /** 把 `#rrggbb` 转成带透明度的 rgba() 文本，供 canvas 渐变使用。 */
-function withAlpha(hex: string, alpha: number): string {
+export function withAlpha(hex: string, alpha: number): string {
   const value = hex.replace("#", "");
   const r = parseInt(value.slice(0, 2), 16);
   const g = parseInt(value.slice(2, 4), 16);
@@ -90,7 +90,7 @@ function withAlpha(hex: string, alpha: number): string {
 }
 
 /** 径向光晕贴图：中心亮核心，向外过渡到透明。用于核球辉光与盘面雾光。 */
-function createGlowTexture(palette: GalaxyPalette): THREE.CanvasTexture {
+export function createGlowTexture(palette: GalaxyPalette): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -126,12 +126,12 @@ function toBufferGeometry(geometry: GalaxyGeometry): THREE.BufferGeometry {
   return buffer;
 }
 
-interface PointsLayer {
+export interface PointsLayer {
   points: THREE.Points;
   material: THREE.ShaderMaterial;
 }
 
-function createPointsLayer(
+export function createPointsLayer(
   geometry: GalaxyGeometry,
   options: {
     twinkle: number;

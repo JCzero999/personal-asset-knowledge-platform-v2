@@ -56,6 +56,40 @@ const DEMAND = [
   ["seed-demand-4", "公众号合集怎么组织", "douyin", "pending", 3],
   ["seed-demand-5", "简历项目经历怎么写", "manual", "approved", 4],
   ["seed-demand-6", "面试自我介绍模板", "manual", "rejected", 5],
+  ["seed-demand-7", "AI 写作工具怎么选", "manual", "pending", 6],
+  ["seed-demand-8", "求职信模板整理", "x", "pending", 7],
+  ["seed-demand-9", "公众号排版模板", "manual", "pending", 8],
+  ["seed-demand-10", "短视频脚本结构", "douyin", "pending", 9],
+  ["seed-demand-11", "面试作品集整理", "manual", "pending", 10],
+  ["seed-demand-12", "转行数据分析路线", "aihot", "pending", 11],
+  ["seed-demand-13", "小红书封面设计", "manual", "pending", 12],
+  ["seed-demand-14", "简历项目量化", "x", "approved", 13],
+  ["seed-demand-15", "产品经理简历关键词", "manual", "pending", 14],
+  ["seed-demand-16", "应届生秋招时间线", "manual", "pending", 15],
+  ["seed-demand-17", "AI 绘画提示词", "aihot", "pending", 16],
+  ["seed-demand-18", "知识付费定价", "manual", "pending", 17],
+  ["seed-demand-19", "闲鱼副业选品", "manual", "pending", 18],
+  ["seed-demand-20", "视频号运营入门", "douyin", "pending", 19],
+  ["seed-demand-21", "公众号涨粉方法", "manual", "pending", 20],
+  ["seed-demand-22", "数据分析师面试题", "manual", "pending", 21],
+  ["seed-demand-23", "求职邮件怎么写", "x", "pending", 22],
+  ["seed-demand-24", "作品集网站搭建", "manual", "pending", 23],
+  ["seed-demand-25", "个人知识库整理", "manual", "approved", 24],
+  ["seed-demand-26", "Notion 模板推荐", "manual", "pending", 25],
+  ["seed-demand-27", "AI 简历优化", "aihot", "pending", 26],
+  ["seed-demand-28", "面试复盘模板", "manual", "pending", 27],
+  ["seed-demand-29", "行业研究报告", "manual", "pending", 28],
+  ["seed-demand-30", "副业收入记录", "manual", "pending", 29],
+  ["seed-demand-31", "小红书爆款标题", "manual", "pending", 30],
+  ["seed-demand-32", "公众号合集设计", "manual", "pending", 31],
+  ["seed-demand-33", "抖音图文起号", "douyin", "pending", 32],
+  ["seed-demand-34", "简历自我评价", "x", "pending", 33],
+  ["seed-demand-35", "设计作品集排版", "manual", "pending", 34],
+  ["seed-demand-36", "求职渠道对比", "manual", "pending", 35],
+  ["seed-demand-37", "AI 会议纪要", "aihot", "pending", 36],
+  ["seed-demand-38", "面试自我介绍", "manual", "pending", 37],
+  ["seed-demand-39", "职业规划咨询", "manual", "pending", 38],
+  ["seed-demand-40", "远程工作机会", "manual", "pending", 39],
 ];
 
 async function seedDatabase(file) {
@@ -71,7 +105,8 @@ async function seedDatabase(file) {
     values (?, ?, ?, ?, ?, ?, ?)
   `);
   for (const [id, text, channel, status, daysAgo] of DEMAND) {
-    const at = new Date(now - daysAgo * 86_400_000).toISOString();
+    // 词云窗口只有 7 天：把 40 条夹具压进最近一周，才能覆盖 60–80 个词。
+    const at = new Date(now - (daysAgo % 7) * 86_400_000).toISOString();
     insert.run(id, text, channel, status, at, at, at);
   }
   sqlite.close();
@@ -204,6 +239,7 @@ async function launchBrowser() {
       "--no-first-run",
       "--no-default-browser-check",
       "--hide-scrollbars",
+      "--enable-unsafe-swiftshader",
       "about:blank",
     ],
     { stdio: "ignore", windowsHide: true },
@@ -319,13 +355,48 @@ async function pressEscape(page) {
   await sleep(300);
 }
 
-async function openGalaxy(page) {
-  await page.evaluate(`document.querySelectorAll(".og-switch-button")[1]?.click()`);
-  if (!(await page.waitFor(`document.querySelectorAll(".og-node").length === 6`))) {
-    throw new Error("河系视图没有渲染出六个节点");
+async function openGalaxy(page, force = true) {
+  if (force) {
+    // 偏好可能已经是「列表」（比如上一节刚从河系切回列表）。先在当前同源
+    // 页面上把偏好改回河系再进 `/admin/operations`；about:blank 会因同源
+    // 限制抛错，忽略即可。
+    await page
+      .evaluate(`localStorage.setItem("pakp.operations-view", "galaxy")`)
+      .catch(() => {});
   }
-  await page.waitFor(`!document.querySelector(".og-blackhole-state")?.textContent?.includes("正在读取")`);
-  await sleep(400);
+  await page.goto(`${BASE}/admin/operations`);
+  if (!(await page.waitFor(`document.querySelectorAll(".og-node").length === 6`))) {
+    throw new Error("河系页没有渲染出六个节点");
+  }
+  await page.waitFor(`document.querySelectorAll(".og-word").length > 0`, 15000).catch(() => {});
+  await page.waitFor(`window.__operationsGalaxyStats?.mode === "webgl"`, 15000).catch(() => {});
+  await sleep(1400);
+}
+
+async function rectOf(page, selector) {
+  return page.evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return {
+      left: Math.round(rect.left), top: Math.round(rect.top),
+      right: Math.round(rect.right), bottom: Math.round(rect.bottom),
+      width: Math.round(rect.width), height: Math.round(rect.height),
+    };
+  })()`);
+}
+
+async function measureFps(page) {
+  return page.evaluate(`new Promise((resolve) => {
+    let frames = 0;
+    const start = performance.now();
+    function tick(now) {
+      frames += 1;
+      if (now - start < 1200) requestAnimationFrame(tick);
+      else resolve(Math.round(frames * 1000 / (now - start)));
+    }
+    requestAnimationFrame(tick);
+  })`);
 }
 
 function parseRects(rects) {
@@ -358,7 +429,7 @@ async function main() {
   const page = await openPage(browser.cdp);
 
   try {
-    // 词云快照：种子需求 → 手动生成一次，中心黑洞里有真词。
+    // 词云快照：种子需求 → 手动生成一次，河系中心有真词。
     const refresh = await fetch(`${BASE}/api/admin/keyword-cloud`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -368,132 +439,236 @@ async function main() {
     const cloud = await (await fetch(`${BASE}/api/admin/keyword-cloud`)).json();
     note("keyword-words", cloud?.snapshot?.words?.length ?? 0);
 
+    /* ---------- 1. 桌面入口：第一入口就是河系，且没有第二列 ---------- */
     await page.setViewport({ width: 1440, height: 1000 });
-    await page.goto(`${BASE}/admin/media`);
-    if (!(await page.waitFor(`document.querySelector(".og-switch-bar") !== null`))) {
-      throw new Error("运营页没有渲染视图切换");
-    }
-    note("default-view", await page.evaluate(`document.querySelector(".og-view:not([hidden])")?.querySelector(".media-quickline") ? "list" : "other"`));
-
     await openGalaxy(page);
+
+    note("entry-url", await page.evaluate(`location.pathname`));
+    note("no-second-column", await page.evaluate(`document.querySelector(".directory") === null`));
     note("river-nodes", await page.evaluate(`document.querySelectorAll(".og-node").length`));
     note("river-words", await page.evaluate(`document.querySelectorAll(".og-word").length`));
-    note("node-overlaps-1440", parseRects(await page.evaluate(`
+    const riverWords = await page.evaluate(`document.querySelectorAll(".og-word").length`);
+    if (riverWords < 60 || riverWords > 80) fail(`词云数量应在 60–80：${riverWords}`);
+    const sceneMode = await page.evaluate(`document.querySelector(".og-3d")?.dataset.mode`);
+    note("scene-mode", sceneMode);
+    if (sceneMode !== "webgl") fail("3D 河系没有进入 webgl 模式（swiftshader 下也应可用）");
+
+    const stats = await page.evaluate(`window.__operationsGalaxyStats`);
+    note("scene-stats", stats);
+    if (stats?.dpr > 2) fail(`DPR 超过上限 2：${stats.dpr}`);
+    if (stats?.animate === false) fail("普通桌面下场景没有开动画");
+
+    const radar = await rectOf(page, ".og-radar");
+    const canvas = await rectOf(page, ".og-canvas");
+    note("radar-rect", radar);
+    note("canvas-rect", canvas);
+    const radarTopRight = Boolean(
+      radar && canvas
+      && radar.top < canvas.top + canvas.height * 0.25
+      && radar.right > canvas.left + canvas.width * 0.75,
+    );
+    note("radar-top-right", radarTopRight);
+    if (!radarTopRight) fail("雷达不在画布右上角");
+
+    const overlaps1440 = parseRects(await page.evaluate(`
       Array.from(document.querySelectorAll(".og-node")).map((node) => {
         const rect = node.getBoundingClientRect();
         return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
       })
-    `)));
-    await page.shot("operations-galaxy-river-1440");
+    `));
+    note("node-overlaps-1440", overlaps1440);
+    if (overlaps1440 > 0) fail("1440 下六个节点重叠");
 
-    // 位置雷达：直接跳到「需求主题」。
-    await page.evaluate(`document.querySelector('.og-radar-dot[aria-label="跳到需求主题"]')?.click()`);
-    if (!(await page.waitFor(`document.querySelector(".og-stage-system .og-core")?.textContent?.includes("需求主题")`))) {
-      fail("位置雷达没有跳到需求主题");
-    }
-    note("radar-jump", "需求主题");
-    await page.shot("operations-galaxy-radar-1440");
-    await clickByText(page, ".og-tool-button.is-primary", "白洞");
-    if (!(await page.waitFor(`document.querySelector(".og-stage-river") !== null`))) {
-      fail("白洞没有回到河系");
-    }
+    note("fps-1440", await measureFps(page));
+    await page.shot("operations-galaxy-v2-river-1440");
 
-    // 星系：交付与经营。
-    await clickByText(page, ".og-node", "交付与经营");
-    if (!(await page.waitFor(`document.querySelectorAll(".og-planet").length >= 7`))) {
-      fail("交付与经营没有渲染七颗行星");
-    }
-    note("delivery-planets", await page.evaluate(`document.querySelectorAll(".og-planet").length`));
-    await page.shot("operations-galaxy-system-delivery-1440");
+    // 与首页同一套星系并排对比。
+    await page.goto(`${BASE}/`);
+    await page.waitFor(`document.querySelector(".galaxy-canvas") !== null`);
+    await sleep(1800);
+    note("home-stats", await page.evaluate(`window.__galaxyStats`));
+    await page.shot("home-galaxy-compare-1440");
 
-    // 地月：花费。
-    await clickByText(page, ".og-planet", "花费");
-    if (!(await page.waitFor(`document.querySelectorAll(".og-satellite").length === 3`))) {
-      fail("花费没有渲染余额 / 今日消耗 / 近 7 天");
-    }
-    note("cost-satellites", await page.evaluate(`Array.from(document.querySelectorAll(".og-satellite strong")).map((node) => node.textContent)`));
-    await page.shot("operations-galaxy-moon-cost-1440");
-
-    // 抽屉：余额。
-    await clickByText(page, ".og-satellite", "余额");
-    await page.waitFor(`document.querySelector(".og-drawer-summary-text") && !document.querySelector(".og-drawer-summary-text").textContent.includes("正在读取")`);
-    note("drawer-title", await page.evaluate(`document.querySelector(".og-drawer-title")?.textContent`));
-    note("drawer-summary", await page.evaluate(`document.querySelector(".og-drawer-summary-text")?.textContent`));
-    await page.shot("operations-galaxy-drawer-cost-1440");
-
-    // ESC 先关抽屉，再返回上一层。
-    await pressEscape(page);
-    if (!(await page.waitFor(`document.querySelector(".og-drawer") === null`))) fail("ESC 没有关闭抽屉");
-    await pressEscape(page);
-    if (!(await page.waitFor(`document.querySelector(".og-stage-system") !== null`))) fail("ESC 没有从地月返回星系");
-    note("esc-back", "抽屉 → 星系");
-
-    // 快捷审核抽屉：需求队列 → 待审核。
-    await clickByText(page, ".og-tool-button.is-primary", "白洞");
-    await clickByText(page, ".og-node", "需求主题");
-    await clickByText(page, ".og-planet", "需求队列");
-    await clickByText(page, ".og-satellite", "待审核");
-    if (!(await page.waitFor(`document.querySelectorAll(".og-review-row").length > 0`))) {
-      fail("需求审核抽屉没有列出待审核条目");
-    } else {
-      note("review-rows", await page.evaluate(`document.querySelectorAll(".og-review-row").length`));
-    }
-    await page.shot("operations-galaxy-drawer-review-1440");
-    await pressEscape(page);
-
-    // 大字号下节点不重叠。
-    await page.evaluate(`document.documentElement.dataset.fontSize = "xl"`);
-    await sleep(300);
-    const xlOverlaps = parseRects(await page.evaluate(`
-      Array.from(document.querySelectorAll(".og-planet")).map((node) => {
+    /* ---------- 2. 1920 宽屏 ---------- */
+    await page.setViewport({ width: 1920, height: 1080 });
+    await openGalaxy(page);
+    const overlaps1920 = parseRects(await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-node")).map((node) => {
         const rect = node.getBoundingClientRect();
         return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
       })
     `));
-    note("planet-overlaps-xl", xlOverlaps);
-    if (xlOverlaps > 0) fail("xl 字号下行星标签重叠");
-    await page.evaluate(`document.documentElement.dataset.fontSize = "md"`);
+    note("node-overlaps-1920", overlaps1920);
+    if (overlaps1920 > 0) fail("1920 下六个节点重叠");
+    await page.shot("operations-galaxy-v2-river-1920");
 
-    // 减少动效：装饰动画应为 none。
+    /* ---------- 2.5 高 DPR：画布上限仍锁在 2 ---------- */
+    await page.setViewport({ width: 1440, height: 1000, dpr: 3 });
+    await openGalaxy(page);
+    const cappedDpr = await page.evaluate(`window.__operationsGalaxyStats?.dpr`);
+    note("dpr-at-device-3", cappedDpr);
+    if (cappedDpr !== 2) fail(`设备像素比 3 时场景 DPR 不是 2：${cappedDpr}`);
+    await page.setViewport({ width: 1440, height: 1000, dpr: 1 });
+
+    /* ---------- 3. 星系 / 地月 / 抽屉 ---------- */
+    await page.setViewport({ width: 1440, height: 1000 });
+    await openGalaxy(page);
+    await clickByText(page, ".og-node", "交付与经营");
+    if (!(await page.waitFor(`document.querySelectorAll(".og-planet").length >= 7`))) {
+      fail("交付与经营没有渲染七颗行星");
+    }
+    await sleep(900);
+    note("delivery-planets", await page.evaluate(`document.querySelectorAll(".og-planet").length`));
+    await page.shot("operations-galaxy-v2-system-1440");
+
+    await clickByText(page, ".og-planet", "花费");
+    if (!(await page.waitFor(`document.querySelectorAll(".og-satellite").length === 3`))) {
+      fail("花费没有渲染余额 / 今日消耗 / 近 7 天");
+    }
+    await sleep(700);
+    await page.shot("operations-galaxy-v2-moon-1440");
+
+    await clickByText(page, ".og-satellite", "余额");
+    await page.waitFor(`document.querySelector(".og-drawer-summary-text") && !document.querySelector(".og-drawer-summary-text").textContent.includes("正在读取")`);
+    note("drawer-title", await page.evaluate(`document.querySelector(".og-drawer-title")?.textContent`));
+    note("drawer-summary", await page.evaluate(`document.querySelector(".og-drawer-summary-text")?.textContent`));
+    await page.shot("operations-galaxy-v2-drawer-1440");
+
+    await pressEscape(page);
+    if (!(await page.waitFor(`document.querySelector(".og-drawer") === null`))) fail("ESC 没有关闭抽屉");
+    await pressEscape(page);
+    if (!(await page.waitFor(`document.querySelector(".og-stage-system") !== null`))) fail("ESC 没有从地月返回星系");
+
+    // 雷达直达需求主题。
+    await clickByText(page, ".og-tool-button.is-primary", "白洞");
+    await page.waitFor(`document.querySelectorAll(".og-node").length === 6`);
+    await page.evaluate(`document.querySelector('.og-radar-dot[aria-label="跳到需求主题"]')?.click()`);
+    if (!(await page.waitFor(`document.querySelector(".og-stage-system .og-core")?.textContent?.includes("需求主题")`))) {
+      fail("位置雷达没有跳到需求主题");
+    }
+    await sleep(800);
+    await page.shot("operations-galaxy-v2-radar-1440");
+    await clickByText(page, ".og-tool-button.is-primary", "白洞");
+
+    /* ---------- 4. 入口行为：列表 ↔ 河系，统一存储键 ---------- */
+    await clickByText(page, ".og-switch-button", "列表");
+    if (!(await page.waitFor(`location.pathname === "/admin/demand-topics"`))) {
+      fail(`河系的「列表」没有回到默认列表页：${await page.evaluate(`location.pathname`)}`);
+    }
+    note("list-default-path", await page.evaluate(`location.pathname`));
+    note("list-has-directory", await page.evaluate(`document.querySelector(".directory") !== null`));
+    note("list-view-key", await page.evaluate(`localStorage.getItem("pakp.operations-view")`));
+    await page.shot("operations-galaxy-v2-list-1440");
+
+    await clickByText(page, ".og-switch-button", "河系");
+    if (!(await page.waitFor(`location.pathname === "/admin/operations" && document.querySelectorAll(".og-node").length === 6`))) {
+      fail("列表的「河系」没有回到 /admin/operations");
+    }
+    note("galaxy-last-href", await page.evaluate(`localStorage.getItem("pakp.operations-last-href")`));
+    note("galaxy-view-key", await page.evaluate(`localStorage.getItem("pakp.operations-view")`));
+
+    // 图标栏的「运营」也落河系。
+    await page.goto(`${BASE}/admin/media`);
+    await page.waitFor(`document.querySelector(".og-switch-bar") !== null`);
+    await page.evaluate(`
+      Array.from(document.querySelectorAll(".rail-item"))
+        .find((item) => (item.textContent || "").includes("运营"))?.click()
+    `);
+    if (!(await page.waitFor(`location.pathname === "/admin/operations" && document.querySelectorAll(".og-node").length === 6`))) {
+      fail("图标栏「运营」没有落河系");
+    }
+    note("rail-entry-path", await page.evaluate(`location.pathname`));
+
+    // 旧深链仍是列表。
+    await page.goto(`${BASE}/admin/media#media-data`);
+    await page.waitFor(`document.querySelector(".directory") !== null`);
+    note("deeplink-path", await page.evaluate(`location.pathname + location.hash`));
+    note("deeplink-has-directory", await page.evaluate(`document.querySelector(".directory") !== null`));
+    await sleep(300);
+    await clickByText(page, ".og-switch-button", "河系");
+    await page.waitFor(`location.pathname === "/admin/operations"`);
+    await sleep(500);
+    note("deeplink-last-href", await page.evaluate(`localStorage.getItem("pakp.operations-last-href")`));
+    await clickByText(page, ".og-switch-button", "列表");
+    if (!(await page.waitFor(`location.hash === "#media-data"`))) {
+      fail("列表没有回到最近访问的深链锚点");
+    }
+    note("deeplink-return", await page.evaluate(`location.pathname + location.hash`));
+
+    /* ---------- 5. 主题切换：3D 画布跟着重建，文字仍可读 ---------- */
+    await openGalaxy(page);
+    await page.evaluate(`document.documentElement.dataset.theme = "pine"`);
+    await sleep(1600);
+    note("pine-node-color", await page.evaluate(`getComputedStyle(document.querySelector(".og-node strong")).color`));
+    note("pine-canvas-mode", await page.evaluate(`document.querySelector(".og-3d")?.dataset.mode`));
+    await page.shot("operations-galaxy-v2-theme-pine-1440");
+    await page.evaluate(`document.documentElement.dataset.theme = "galaxy"`);
+    await sleep(800);
+
+    /* ---------- 5.5 无 WebGL：降级为静态星河，不建场景 ---------- */
+    await page.evaluate(`localStorage.setItem("pakp.operations-view", "galaxy")`);
+    const { identifier: blockWebGl } = await page.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(() => {
+        const original = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+          if (typeof type === "string" && type.toLowerCase().includes("webgl")) return null;
+          return original.call(this, type, ...rest);
+        };
+      })();`,
+    });
+    await page.goto(`${BASE}/admin/operations`);
+    await page.waitFor(`document.querySelectorAll(".og-node").length === 6`);
+    await sleep(700);
+    note("static-mode", await page.evaluate(`document.querySelector(".og-3d")?.dataset.mode`));
+    note("static-bh-visible", await page.evaluate(`document.querySelector(".og-bh") !== null`));
+    note("static-stats", await page.evaluate(`window.__operationsGalaxyStats ?? null`));
+    if ((await page.evaluate(`document.querySelector(".og-3d")?.dataset.mode`)) !== "static") {
+      fail("无 WebGL 时没有降级到静态星河");
+    }
+    await page.shot("operations-galaxy-v2-static-fallback-1440");
+    await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: blockWebGl });
+
+    /* ---------- 6. 减弱动效：只渲染静态一帧 ---------- */
     await page.send("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value: "reduce" }],
     });
-    await page.evaluate(`document.querySelector('.og-tool-button.is-primary')?.click()`);
-    await page.waitFor(`document.querySelector(".og-blackhole-ring") !== null`);
+    await openGalaxy(page);
+    note("reduced-stats", await page.evaluate(`window.__operationsGalaxyStats`));
     note(
-      "reduced-motion-animation",
-      await page.evaluate(`getComputedStyle(document.querySelector(".og-blackhole-ring")).animationName`),
+      "reduced-sweep-animation",
+      await page.evaluate(`getComputedStyle(document.querySelector(".og-radar-sweep")).animationName`),
     );
+    await page.shot("operations-galaxy-v2-reduced-1440");
     await page.send("Emulation.setEmulatedMedia", { features: [] });
 
-    // 移动端：默认列表 + 提示 + 可切河系。
+    /* ---------- 7. 移动端：默认列表，主动切河系可用 ---------- */
     await page.setViewport({ width: 390, height: 844, mobile: true });
-    await page.goto(`${BASE}/admin/media`);
-    await page.waitFor(`document.querySelector(".og-switch-bar") !== null`);
-    const mobileList = await page.evaluate(`
-      Boolean(document.querySelector(".og-view:not([hidden]) .media-quickline"))
-    `);
-    const hintDisplay = await page.evaluate(`
-      getComputedStyle(document.querySelector(".og-mobile-hint")).display
-    `);
-    note("mobile-default-list", mobileList);
-    note("mobile-hint-display", hintDisplay);
-    if (!mobileList) fail("移动端没有默认列表");
-    if (hintDisplay === "none") fail("移动端没有显示可切河系提示");
-    await page.shot("operations-galaxy-mobile-list-390");
-
-    await clickByText(page, ".og-mobile-hint-action", "切到河系");
-    if (!(await page.waitFor(`document.querySelectorAll(".og-node").length === 6`))) {
-      fail("移动端无法切到河系");
+    // 真正的首次进入：在文档脚本之前清空偏好与最近地址，等价于新设备。
+    const { identifier: clearStorage } = await page.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `try { localStorage.clear(); } catch {}`,
+    });
+    await page.goto(`${BASE}/admin/operations`);
+    if (!(await page.waitFor(`location.pathname === "/admin/demand-topics"`, 15000))) {
+      fail(`移动端首次进入河系页没有回列表：${await page.evaluate(`location.pathname + location.hash`)}`);
     }
-    note(
-      "mobile-horizontal-overflow",
-      await page.evaluate(`document.documentElement.scrollWidth - window.innerWidth`),
-    );
-    await page.shot("operations-galaxy-mobile-river-390");
+    await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: clearStorage });
+    note("mobile-default-path", await page.evaluate(`location.pathname + location.hash`));
+    note("mobile-has-directory", await page.evaluate(`document.querySelector(".directory") !== null`));
+    await page.shot("operations-galaxy-v2-mobile-list-390");
+
+    await clickByText(page, ".og-switch-button", "河系");
+    if (!(await page.waitFor(`location.pathname === "/admin/operations" && document.querySelectorAll(".og-node").length === 6`))) {
+      fail("移动端无法显式切到河系");
+    }
+    await sleep(1200);
+    note("mobile-horizontal-overflow", await page.evaluate(`document.documentElement.scrollWidth - window.innerWidth`));
+    note("mobile-words-visible", await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-word")).filter((word) => getComputedStyle(word).display !== "none").length
+    `));
+    await page.shot("operations-galaxy-v2-mobile-river-390");
 
     if (page.consoleErrors.length > 0) {
-      note("console-errors", page.consoleErrors.slice(0, 5));
+      note("console-errors", page.consoleErrors.slice(0, 8));
     } else {
       note("console-errors", 0);
     }

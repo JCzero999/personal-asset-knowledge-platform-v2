@@ -1,148 +1,77 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import {
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect } from "react";
 
 import {
-  OPERATIONS_MOBILE_QUERY,
-  readStoredOperationsView,
-  resolveInitialOperationsView,
+  readOperationsLastHref,
+  writeOperationsLastHref,
   writeStoredOperationsView,
   type OperationsView,
 } from "@/lib/operations-galaxy";
 
 import { Icon } from "./icon";
 
-/** 河系组件点到才加载，首屏不为它付 JS 与接口请求。 */
-const OperationsGalaxy = dynamic(
-  () => import("./operations-galaxy").then((module) => module.OperationsGalaxy),
-  {
-    ssr: false,
-    loading: () => <p className="og-galaxy-loading">正在展开河系…</p>,
-  },
-);
-
-/** 同标签页内的偏好变更通知（storage 事件只在其他标签页触发）。 */
-const VIEW_EVENT = "pakp:operations-view";
-
-function viewSnapshot(): OperationsView {
-  return resolveInitialOperationsView({
-    stored: readStoredOperationsView(window.localStorage),
-    isMobile: window.matchMedia(OPERATIONS_MOBILE_QUERY).matches,
-    hash: window.location.hash,
-  });
-}
-
-function subscribeView(onChange: () => void): () => void {
-  window.addEventListener("storage", onChange);
-  window.addEventListener(VIEW_EVENT, onChange);
-  return () => {
-    window.removeEventListener("storage", onChange);
-    window.removeEventListener(VIEW_EVENT, onChange);
-  };
-}
-
-/** 服务端与首帧都按列表渲染，客户端挂载后再读取本地偏好。 */
-function serverViewSnapshot(): OperationsView {
-  return "list";
-}
-
 /**
- * 运营首页的「列表 / 河系」视图切换（ADR-110）。
+ * 运营「列表 / 河系」入口切换（ADR-111）。
  *
- * 列表视图在服务端就已经渲染好，这里只负责显隐，保证三 Tab、表单状态与
- * 旧锚点都不丢。河系视图点到才挂载，避免给首屏加不必要的请求。
- * 选择记在 localStorage；移动端首次仍落列表，并给一句可切河系的提示。
+ * 两个视图现在是两个 URL：
+ * - 列表：六个运营页（`/admin/media` 等），保留第二列目录与页内目录；
+ * - 河系：`/admin/operations`，全宽、没有第二列。
+ *
+ * 偏好只有一个存储键 `pakp.operations-view`；最近访问的列表页单独记在
+ * `pakp.operations-last-href`，河系的「列表」按钮回到那里。列表页挂载时
+ * 也会刷新这个地址，所以「运营 → 河系 → 列表」能回到原页面。
  */
-export function OperationsViewSwitch({
-  list,
-  canWrite,
-}: {
-  list: ReactNode;
-  canWrite: boolean;
-}) {
-  const stored = useSyncExternalStore(subscribeView, viewSnapshot, serverViewSnapshot);
-  // 本次会话里的显式选择优先于本地存储；哈希跳转时由下面的 effect 拉回列表。
-  const [override, setOverride] = useState<OperationsView | null>(null);
-  const view = override ?? stored;
+export function OperationsViewToggle({ current }: { current: OperationsView }) {
+  const router = useRouter();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (current !== "list") return;
+    const href = `${pathname}${window.location.hash}`;
+    writeOperationsLastHref(window.localStorage, href);
+  }, [current, pathname]);
 
   function select(next: OperationsView) {
-    setOverride(next);
+    if (next === current) return;
+
     writeStoredOperationsView(window.localStorage, next);
-    window.dispatchEvent(new Event(VIEW_EVENT));
+
+    if (next === "list") {
+      // 带锚点的地址交给浏览器整页跳转：Next 的 router.push 在跨路由
+      // 带上已有 hash 时会重复拼接（实测 /admin/media#x → #x#x）。
+      window.location.assign(readOperationsLastHref(window.localStorage));
+      return;
+    }
+
+    writeOperationsLastHref(
+      window.localStorage,
+      `${pathname}${window.location.hash}`,
+    );
+    router.push("/admin/operations");
   }
 
-  // 在河系里点页内目录 / 旧锚点时，先切回列表，锚点才能落位。
-  useEffect(() => {
-    if (view !== "galaxy") return;
-
-    function toList() {
-      select("list");
-    }
-
-    function onHashChange() {
-      if (window.location.hash) toList();
-    }
-
-    function onClick(event: MouseEvent) {
-      const element = event.target as HTMLElement | null;
-      const anchor = element?.closest?.('a[href^="#"]');
-      if (!anchor) return;
-      toList();
-    }
-
-    window.addEventListener("hashchange", onHashChange);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("hashchange", onHashChange);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [view]);
-
   return (
-    <div className="og-switch">
-      <div className="og-switch-bar" role="group" aria-label="运营视图切换">
-        <button
-          type="button"
-          className={`og-switch-button${view === "list" ? " is-active" : ""}`}
-          aria-pressed={view === "list"}
-          onClick={() => select("list")}
-        >
-          <Icon name="grid" size={15} />
-          <span>列表视图</span>
-        </button>
-        <button
-          type="button"
-          className={`og-switch-button${view === "galaxy" ? " is-active" : ""}`}
-          aria-pressed={view === "galaxy"}
-          onClick={() => select("galaxy")}
-        >
-          <Icon name="galaxy" size={15} />
-          <span>河系视图</span>
-        </button>
-      </div>
-
-      {view === "list" ? (
-        <p className="og-mobile-hint">
-          移动端默认列表；也可以切到河系视图慢慢逛。
-          <button type="button" className="og-mobile-hint-action" onClick={() => select("galaxy")}>
-            切到河系
-          </button>
-        </p>
-      ) : null}
-
-      <div className="og-view" hidden={view !== "list"}>
-        {list}
-      </div>
-
-      <div className="og-view" hidden={view !== "galaxy"}>
-        {view === "galaxy" ? <OperationsGalaxy canWrite={canWrite} /> : null}
-      </div>
+    <div className="og-switch-bar" role="group" aria-label="运营视图切换">
+      <button
+        type="button"
+        className={`og-switch-button${current === "list" ? " is-active" : ""}`}
+        aria-pressed={current === "list"}
+        onClick={() => select("list")}
+      >
+        <Icon name="grid" size={15} />
+        <span>列表</span>
+      </button>
+      <button
+        type="button"
+        className={`og-switch-button${current === "galaxy" ? " is-active" : ""}`}
+        aria-pressed={current === "galaxy"}
+        onClick={() => select("galaxy")}
+      >
+        <Icon name="galaxy" size={15} />
+        <span>河系</span>
+      </button>
     </div>
   );
 }

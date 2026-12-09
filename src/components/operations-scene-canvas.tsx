@@ -1,0 +1,312 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import { galaxyPaletteFor, galaxyPosterFor, GALAXY_CONFIG } from "@/lib/galaxy-config";
+import {
+  effectivePixelRatio,
+  isLowPerformanceDevice,
+  resolveGalaxyQuality,
+  type GalaxyQuality,
+} from "@/lib/galaxy";
+import type { OperationsFrame, OperationsScene } from "@/lib/operations-scene";
+import { useThemeId } from "@/lib/use-theme";
+
+/**
+ * 运营河系的 3D 画布（ADR-111）。
+ *
+ * 与首页共用 `resolveGalaxyQuality` / `effectivePixelRatio` 与同一套降级链：
+ * 1. 低性能设备或没有 WebGL → 静态海报 + CSS 星点，不建场景；
+ * 2. `prefers-reduced-motion` → 建场景但只渲染一帧，不挂 rAF；
+ * 3. 正常 → 先显示海报，场景就绪后淡入并开始自转 / 视差。
+ *
+ * 容器尺寸由 ResizeObserver 驱动，节点与词云的屏幕坐标通过 `onFrame`
+ * 交回覆层；这些坐标只写 DOM transform，不触发 React 渲染。
+ */
+export interface OperationsRuntimeStats {
+  mode: "pending" | "webgl" | "static";
+  tier: "high" | "balanced";
+  particles: number;
+  dpr: number;
+  fpsCap: number;
+  frames: number;
+  avgFrameMs: number;
+  firstFrameMs: number;
+  paused: boolean;
+  animate: boolean;
+}
+
+export function supportsWebGl(): boolean {
+  try {
+    const probe = document.createElement("canvas");
+    return Boolean(
+      probe.getContext("webgl2")
+      || probe.getContext("webgl")
+      || probe.getContext("experimental-webgl"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 是否应该直接走静态星河（低性能或无 WebGL）。 */
+export function shouldUseStaticStage(input: {
+  webgl: boolean;
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+}): boolean {
+  if (!input.webgl) return true;
+  return isLowPerformanceDevice({
+    hardwareConcurrency: input.hardwareConcurrency,
+    deviceMemory: input.deviceMemory,
+  });
+}
+
+export function OperationsSceneCanvas({
+  mode,
+  wordCount,
+  focusIndex,
+  onFrame,
+}: {
+  /** `static` 只画海报；其余挂 Three.js 场景。 */
+  mode: "webgl" | "static";
+  wordCount: number;
+  focusIndex: number | null;
+  onFrame: (frame: OperationsFrame) => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const themeId = useThemeId();
+  const [dataMode, setDataMode] = useState<"pending" | "webgl" | "static">(
+    mode === "static" ? "static" : "pending",
+  );
+  const onFrameRef = useRef(onFrame);
+  const wordCountRef = useRef(wordCount);
+  const focusRef = useRef(focusIndex);
+  const sceneRef = useRef<OperationsScene | null>(null);
+  const animateRef = useRef(true);
+
+  useEffect(() => {
+    onFrameRef.current = onFrame;
+  }, [onFrame]);
+
+  useEffect(() => {
+    wordCountRef.current = wordCount;
+  }, [wordCount]);
+
+  useEffect(() => {
+    focusRef.current = focusIndex;
+  }, [focusIndex]);
+
+  const poster = galaxyPosterFor(themeId);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas || mode !== "webgl") return;
+
+    const wrapElement: HTMLDivElement = wrap;
+    const palette = galaxyPaletteFor(themeId);
+    const canvasElement: HTMLCanvasElement = canvas;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let disposed = false;
+    let scene: OperationsScene | null = null;
+    let rafId = 0;
+    let lastDrawAt = 0;
+    let startedAt = 0;
+    let frames = 0;
+    let frameTotal = 0;
+    let observer: ResizeObserver | null = null;
+
+    const quality: GalaxyQuality = resolveGalaxyQuality({
+      viewportWidth: Math.max(320, wrapElement.clientWidth),
+      reducedMotion: motionQuery.matches,
+      lowPerformance: false,
+    });
+    animateRef.current = quality.animate;
+
+    const stats: OperationsRuntimeStats = {
+      mode: "pending",
+      tier: quality.tier,
+      particles: quality.particleCount,
+      dpr: 1,
+      fpsCap: quality.fpsCap,
+      frames: 0,
+      avgFrameMs: 0,
+      firstFrameMs: 0,
+      paused: false,
+      animate: quality.animate,
+    };
+
+    function publish(partial: Partial<OperationsRuntimeStats> = {}) {
+      Object.assign(stats, partial, {
+        frames,
+        avgFrameMs: frames > 0 ? frameTotal / Math.min(frames, GALAXY_CONFIG.frameSampleFrames) : 0,
+      });
+      (window as Window & { __operationsGalaxyStats?: OperationsRuntimeStats })
+        .__operationsGalaxyStats = stats;
+    }
+
+    function readSize() {
+      const rect = wrapElement.getBoundingClientRect();
+      return {
+        width: Math.max(320, Math.round(rect.width)),
+        height: Math.max(320, Math.round(rect.height)),
+      };
+    }
+
+    function frame(timestamp: number) {
+      if (disposed || !scene) return;
+      rafId = window.requestAnimationFrame(frame);
+      if (document.hidden) {
+        stats.paused = true;
+        return;
+      }
+
+      const minInterval = 1000 / quality.fpsCap;
+      if (lastDrawAt && timestamp - lastDrawAt < minInterval - 1.5) return;
+
+      const delta = lastDrawAt ? timestamp - lastDrawAt : 16;
+      lastDrawAt = timestamp;
+
+      const drawStart = performance.now();
+      scene.render(timestamp - startedAt, delta);
+      const cost = performance.now() - drawStart;
+
+      frames += 1;
+      if (frames <= GALAXY_CONFIG.frameSampleFrames) frameTotal += cost;
+      if (frames % 30 === 0) publish({ mode: "webgl", paused: false });
+    }
+
+    function startLoop() {
+      if (disposed || rafId || !scene || !quality.animate || document.hidden) return;
+      startedAt = performance.now() - frames * 16;
+      lastDrawAt = 0;
+      rafId = window.requestAnimationFrame(frame);
+    }
+
+    function stopLoop() {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
+
+    const size = readSize();
+    const dpr = effectivePixelRatio(quality, window.devicePixelRatio || 1);
+
+    void import("@/lib/operations-scene")
+      .then(({ createOperationsScene }) => {
+        if (disposed) return null;
+        const created = createOperationsScene({
+          canvas: canvasElement,
+          quality,
+          width: size.width,
+          height: size.height,
+          dpr,
+          palette,
+          onFrame: (next) => onFrameRef.current(next),
+        });
+        if (!created) return null;
+
+        scene = created;
+        sceneRef.current = created;
+        created.setWordCount(wordCountRef.current);
+        created.setFocus(focusRef.current);
+
+        const drawStart = performance.now();
+        created.render(0, 16, !quality.animate);
+        stats.dpr = dpr;
+        stats.firstFrameMs = performance.now() - drawStart;
+        frames = 1;
+        frameTotal = stats.firstFrameMs;
+        publish({ mode: "webgl" });
+        setDataMode("webgl");
+
+        if (quality.animate) startLoop();
+
+        return created;
+      })
+      .catch((error: unknown) => {
+        if (disposed) return;
+        console.error("[operations] 3D 场景启动失败", error);
+        scene?.dispose();
+        scene = null;
+        sceneRef.current = null;
+        animateRef.current = false;
+        setDataMode("static");
+      });
+
+    const onResize = () => {
+      if (!scene) return;
+      const next = readSize();
+      const nextDpr = effectivePixelRatio(quality, window.devicePixelRatio || 1);
+      stats.dpr = nextDpr;
+      scene.setViewport(next.width, next.height, nextDpr);
+      if (!quality.animate) scene.render(0, 16, true);
+    };
+    observer = new ResizeObserver(onResize);
+    observer.observe(wrap);
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const rect = wrapElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      const y = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+      scene?.setPointer(x, y);
+    };
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopLoop();
+        stats.paused = true;
+        publish({ mode: "webgl", paused: true });
+      } else {
+        stats.paused = false;
+        publish({ mode: "webgl", paused: false });
+        startLoop();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    publish({ mode: "pending", dpr });
+
+    return () => {
+      disposed = true;
+      stopLoop();
+      observer?.disconnect();
+      window.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("visibilitychange", onVisibility);
+      scene?.dispose();
+      scene = null;
+      sceneRef.current = null;
+    };
+  }, [mode, themeId]);
+
+  useEffect(() => {
+    sceneRef.current?.setWordCount(wordCount);
+  }, [wordCount]);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    scene.setFocus(focusIndex);
+    if (!animateRef.current) scene.render(0, 16, true);
+  }, [focusIndex]);
+
+  return (
+    <div className="og-3d" data-mode={dataMode} ref={wrapRef} aria-hidden="true">
+      <picture className="og-3d-poster">
+        <source
+          media={`(max-width: ${GALAXY_CONFIG.mobileBreakpoint - 1}px)`}
+          srcSet={poster.mobile}
+        />
+        <img alt="" decoding="async" src={poster.desktop} />
+      </picture>
+      <canvas className="og-3d-canvas" ref={canvasRef} />
+      <div className="og-3d-stars" />
+    </div>
+  );
+}

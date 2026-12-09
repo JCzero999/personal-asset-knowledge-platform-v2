@@ -13,15 +13,15 @@ function homeNav(item: ModuleNavItem | undefined, id: string): ModuleNavItem {
 }
 
 /**
- * 「运营」不是独立业务模块，而是五个运营页（需求主题 / AI 热点 / 生成
- * 知识包 / 交付与经营 / 自媒体运营）在壳上的共同入口，所以直接写在布局层。
- * 点开先落到需求主题，第二列由 `OperationsDirectory` 给出五项。
+ * 「运营」不是独立业务模块，而是河系首页与六个运营页（需求主题 / AI 热点 /
+ * 内容抓取 / 生成知识包 / 交付与经营 / 自媒体运营）在壳上的共同入口，
+ * 所以直接写在布局层。点开先落到河系页，列表在右上角切换（ADR-111）。
  */
 const operationsNav: ModuleNavItem = {
   key: "operations",
   label: "运营",
   icon: "operations",
-  href: "/admin/demand-topics",
+  href: "/admin/operations",
   adminOnly: true,
 };
 

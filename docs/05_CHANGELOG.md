@@ -1619,3 +1619,15 @@
 - **性能与移动端**：河系组件 `next/dynamic`（`ssr: false`）点到才加载；动画只用 CSS transform，无 WebGL；`prefers-reduced-motion` 停掉旋转与淡入；移动端默认列表并提示可切河系，切入后隐藏词云、缩小节点，390px 横向溢出 0。
 - **测试与截图**：新增 `tests/lib/operations-galaxy.test.ts` 17 条；新增 `scripts/verify-operations-galaxy.mjs`（临时库 + `AUTH_MODE=mock` + 3145），实测河系 → 星系 → 地月 → 抽屉、位置雷达、白洞、ESC、快捷审核 4 条、xl 字号不重叠、减弱动效与移动端；截图 `docs/screenshots/operations-galaxy-*.png`。全量 154 文件 / 1671 条通过，`lint` 0 error、`tsc --noEmit`、`npm run build`、主题 / 对比度通过。见 ADR-110。
 - **未做**：不新增表或写接口、不改六项运营 URL 与页面内容、不删三 Tab、不做 WebGL / 拖拽缩放、不在抽屉里复制表单；截图里的数字来自临时库夹具，不是真实运营数据。
+
+## 2026-12-09（运营河系视图 2.0：独立全宽入口 + 首页同源 3D）
+
+- **入口**：新增 `/admin/operations` 作为运营第一入口，全宽、不渲染第二列目录；六个列表页（需求主题 / AI 热点 / 内容抓取 / 生成知识包 / 交付与经营 / 自媒体运营）仍是原 `AdminPageShell` + 第二列 + 页内目录，URL、锚点与深链全部不变。图标栏「运营」与目录第一条「河系视图」都指向新页。
+- **偏好与回位**：`pakp.operations-view` 是唯一视图偏好；`pakp.operations-last-href` 记录最近访问的列表页与锚点。列表页挂载时刷新 last-href；河系的「列表」用整页跳转回到原页面与锚点（规避 Next 跨路由带 hash 重复拼接），「河系」写 last-href 后回 `/admin/operations`。带锚点、显式选过列表、或移动端首次进入都会落列表；服务端与首帧渲染等待页，避免水合不一致。
+- **渲染复用**：从 `galaxy-three.ts` 导出粒子 shader、光晕纹理与 `createPointsLayer`；`operations-scene.ts` 复用首页的螺旋臂 / 尘埃带 / 星场 / 核球生成器、画质分档与调色板。高画质档 58,600 粒子、DPR 上限 2（窄屏 1.5）、60fps 上限；低性能或无 WebGL 走海报 + CSS 星点静态降级，不建场景；没有新增依赖或付费库。
+- **3D 河系**：倾斜有厚度的银河盘、约 90 秒慢转、指针阻尼视差；六个轨道节点带轨道环、光晕、箭头与近大远小；中心黑洞由不透光黑球、canvas 吸积盘纹理（椭圆环 / 渐变 / 加色）、光子环与 sprite 光晕组成；60–80 词按黄金角撒在环绕黑洞的扁平环带，字号按权重、深度调透明度，中心留空。
+- **屏幕覆层**：节点与词的位置每帧用 `Vector3.project(camera)` 投影，经 `onFrame` 直接写 DOM `transform`，不触发 React 渲染；静态降级用百分比坐标。`hasFrame` 为真时隐藏 CSS 黑洞。
+- **雷达与镜头**：位置雷达从右下移到画布右上，圆形外圈 + 内环 + 24 个方位刻度 + 扫描扇形 + 六节点圆点（当前高亮）+ 层级标题，点圆点进入节点星系；点节点时相机推进、返回时回拉，`prefers-reduced-motion` 下只渲染一帧且扫描动画停止。
+- **测试与验收**：`tests/lib/operations-galaxy.test.ts` 扩到 19 条（视图解析、last-href 清洗、3D 轨道与词云环带），`nav-items` 6 条改为新入口；全量 154 文件 / 1673 条通过，3 文件 / 5 条跳过；`lint` 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 8 块与对比度 41/41 通过。`scripts/verify-operations-galaxy.mjs` 用 40 条 7 天内需求夹具生成 67 词，实测 1440 / 1920 节点重叠 0、雷达在右上、DPR 3→2、无 WebGL 静态降级、减弱动效 1 帧、移动端默认列表且 390px 溢出 0、深链 `/admin/media#media-data` 往返回到原锚点，console error 0。
+- **截图**：`docs/screenshots/operations-galaxy-v2-{river-1440,river-1920,system-1440,moon-1440,drawer-1440,radar-1440,list-1440,theme-pine-1440,static-fallback-1440,reduced-1440,mobile-list-390,mobile-river-390}.png` 与 `home-galaxy-compare-1440.png`。性能（无头 SwiftShader）：首帧约 78ms、平均绘制约 2.1ms。
+- **未做**：不改六个列表页的 URL / 内容 / 第二列；不删三层放大、抽屉、快捷审核与白洞 / ESC；词云仍是标签，不做点击筛选；移动端不默认进河系；不做节点拖拽 / 缩放；真实 GPU 的帧率体感未量化；不新增后端表或写接口；不推送远程仓库。见 ADR-111。

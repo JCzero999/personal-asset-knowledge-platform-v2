@@ -254,10 +254,19 @@ export const ADMIN_OPERATIONS = [
   { label: "自媒体运营", href: "/admin/media" },
 ] as const;
 
-/** 当前路径是否属于「运营」六项（含生成知识包详情）。 */
+/** 运营的第一入口：全宽河系页（ADR-111）。 */
+export const OPERATIONS_HOME = {
+  label: "河系视图",
+  href: "/admin/operations",
+} as const;
+
+/** 当前路径是否属于「运营」（河系首页 + 六项，含生成知识包详情）。 */
 export function isAdminOperationsPath(path: string): boolean {
-  return ADMIN_OPERATIONS.some(
-    (item) => path === item.href || path.startsWith(`${item.href}/`),
+  return (
+    path === OPERATIONS_HOME.href
+    || ADMIN_OPERATIONS.some(
+      (item) => path === item.href || path.startsWith(`${item.href}/`),
+    )
   );
 }
 
@@ -275,11 +284,18 @@ export function OperationsDirectory({
 }) {
   if (!hasPermission(session, "system:read")) return null;
 
-  const items: DirItem[] = ADMIN_OPERATIONS.map((item) => ({
-    label: item.label,
-    href: item.href,
-    active: active === item.href || active.startsWith(`${item.href}/`),
-  }));
+  const items: DirItem[] = [
+    {
+      label: OPERATIONS_HOME.label,
+      href: OPERATIONS_HOME.href,
+      active: active === OPERATIONS_HOME.href,
+    },
+    ...ADMIN_OPERATIONS.map((item) => ({
+      label: item.label,
+      href: item.href,
+      active: active === item.href || active.startsWith(`${item.href}/`),
+    })),
+  ];
 
   return (
     <aside className="directory" aria-label="运营目录">
