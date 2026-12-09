@@ -109,6 +109,138 @@ function probeCommand(command: string, args: string[]): { ok: boolean; out: stri
   return { ok: !result.error && result.status === 0, out };
 }
 
+interface LocatedCommand {
+  ok: boolean;
+  path: string | null;
+  version: string | null;
+  out: string;
+}
+
+/**
+ * 已知安装位置（不依赖 PATH）。
+ * cua-driver 的 Windows 安装器默认放在 LOCALAPPDATA\Programs\Cua\...，
+ * 用户不把它加进 PATH 也能被 doctor 找到。
+ */
+function knownCommandPaths(command: string): string[] {
+  const exe = process.platform === "win32" ? `${command}.exe` : command;
+  const candidates: string[] = [];
+  if (process.platform === "win32") {
+    const local = process.env.LOCALAPPDATA;
+    const profile = process.env.USERPROFILE;
+    if (local) {
+      candidates.push(path.join(local, "Programs", "Cua", "cua-driver", "bin", exe));
+      candidates.push(path.join(local, "Programs", "cua-driver", "bin", exe));
+      candidates.push(path.join(local, "Cua", "cua-driver", "bin", exe));
+    }
+    if (profile) {
+      candidates.push(path.join(profile, ".local", "bin", exe));
+      candidates.push(path.join(profile, ".cargo", "bin", exe));
+    }
+    for (const base of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]]) {
+      if (base) candidates.push(path.join(base, "Cua", "cua-driver", "bin", exe));
+    }
+  } else {
+    candidates.push(
+      `/usr/local/bin/${command}`,
+      `/opt/homebrew/bin/${command}`,
+      path.join(os.homedir(), ".local", "bin", command),
+    );
+  }
+  return [...new Set(candidates)];
+}
+
+/** PATH 里命中时尽量解析成绝对路径；解析失败就保留命令名。 */
+function resolveOnPath(command: string): string | null {
+  const tool = process.platform === "win32" ? "where" : "which";
+  const result = spawnSync(tool, [command], {
+    encoding: "utf8",
+    timeout: 5_000,
+    windowsHide: true,
+  });
+  if (result.error || result.status !== 0) return null;
+  return (
+    `${result.stdout ?? ""}`
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean) ?? null
+  );
+}
+
+/** 先查 PATH，找不到再查已知安装路径；文件存在但 --version 失败也算找到。 */
+function locateCommand(command: string, args: string[]): LocatedCommand {
+  const fromPath = probeCommand(command, args);
+  if (fromPath.ok) {
+    return {
+      ok: true,
+      path: resolveOnPath(command) ?? command,
+      version: firstLine(fromPath.out) || null,
+      out: fromPath.out,
+    };
+  }
+  for (const candidate of knownCommandPaths(command)) {
+    if (!existsSync(candidate)) continue;
+    const direct = probeCommand(candidate, args);
+    return {
+      ok: true,
+      path: candidate,
+      version: direct.ok ? firstLine(direct.out) || null : null,
+      out: direct.out,
+    };
+  }
+  return { ok: false, path: null, version: null, out: fromPath.out };
+}
+
+/**
+ * 只读检查 Claude Code 的 MCP 列表里是否注册了某个服务。
+ * 这是可选项：claude CLI 不在或列表失败只记「跳过 / 警告」，不影响退出码。
+ */
+function probeClaudeMcp(name: string): { status: Status; detail: string } {
+  const result = spawnSync("claude", ["mcp", "list"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    windowsHide: true,
+    // Windows 上 claude 通常是 .cmd / .ps1 shim，不带 shell 会 ENOENT。
+    shell: process.platform === "win32",
+  });
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      return {
+        status: "skip",
+        detail: `未安装 claude CLI，跳过 MCP 注册检查（可选）。${manual("4.8", "cua-driver 探测方式")}`,
+      };
+    }
+    return {
+      status: "warn",
+      detail: `claude mcp list 执行失败（${errText(result.error)}），跳过可选检查。${manual("4.8", "cua-driver 探测方式")}`,
+    };
+  }
+  if (result.status !== 0) {
+    return {
+      status: "warn",
+      detail: `claude mcp list 返回码 ${result.status}，无法确认 MCP 注册（可选）。${manual("4.8", "cua-driver 探测方式")}`,
+    };
+  }
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  const line = output
+    .split(/\r?\n/)
+    .map((item) => item.replace(/\u001b\[[0-9;]*m/g, "").trim())
+    .find((item) => item.toLowerCase().includes(name.toLowerCase()));
+  if (!line) {
+    return {
+      status: "warn",
+      detail: `claude mcp list 未发现 ${name} 注册（可选；不影响 doctor 的 cua-driver 可用性判定）。${manual("4.8", "cua-driver 探测方式")}`,
+    };
+  }
+  if (/fail|error|✖/i.test(line)) {
+    return {
+      status: "warn",
+      detail: `claude mcp list: ${line}。${manual("4.8", "cua-driver 探测方式")}`,
+    };
+  }
+  return { status: "pass", detail: `claude mcp list: ${line}` };
+}
+
 async function portOpen(port: number, timeoutMs = 1_500): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect({ host: "127.0.0.1", port });
@@ -275,15 +407,18 @@ async function checkEnvironment(): Promise<void> {
       : `未找到 ego-browser（${egoBin}）；发布、登录态与只读采集都不可用。${manual("3.3", "安装并登录 ego lite")}`,
   );
 
-  const cua = probeCommand("cua-driver", ["--version"]);
+  const cua = locateCommand("cua-driver", ["--version"]);
   add(
     "环境",
     "cua-driver",
     cua.ok ? "pass" : "skip",
     cua.ok
-      ? `${firstLine(cua.out)}（可选 GUI 自动化）`
-      : "未发现 cua-driver（可选，不影响主流程）",
+      ? `${cua.version ?? "版本未知（--version 无输出）"}（${cua.path}）`
+      : `未发现 cua-driver（已查 PATH、%LOCALAPPDATA%\\Programs\\Cua\\cua-driver\\bin 等已知路径；可选，不影响主流程）。${manual("4.8", "cua-driver 探测方式")}`,
   );
+
+  const mcp = probeClaudeMcp("cua-driver");
+  add("环境", "cua-driver MCP", mcp.status, mcp.detail);
 }
 
 /* ───────────────────────── 2. 配置 ───────────────────────── */

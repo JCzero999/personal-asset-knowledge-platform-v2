@@ -5772,6 +5772,7 @@ ADR-116 让词云随盘旋转、远侧降透明并避开黑洞，但词云本身
 - 发现的真实缺口（已写入手册，不当作通过）：换机会丢的三类东西是 `data/`（SQLite、token、上传与成片）、`.env.local`（全部本机密钥）和 Docker 命名卷（RAGFlow / Logto）；ego 平台登录态、闲鱼 token、公众号人工发表都不会跟着代码走。
 - 手册的 §4.2 与 §4.1 用本机日志里的真实错误串做症状，不靠猜测；如果以后 Next.js 不再用 `Jest worker` 文案，doctor 与手册需要同步更新。
 - 不新增迁移、不改业务表、不改页面与 API；`npm run doctor` 在没有 `.env.local` 或数据库时也能运行并给出失败原因。
+- 补充（2026-12-10）：`cua-driver` 已安装但不在 PATH 时，doctor 会按已知安装路径探测（`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin` 等），找到后输出版本与完整路径；另只读执行 `claude mcp list`，把 MCP 注册 / 连接状态作为可选检查（未注册或失败只警告，claude CLI 缺失只跳过，不改变 cua-driver 可用性判定与退出码）。手册 §2.1、§4.8、§7 同步。
 
 ### 不做
 

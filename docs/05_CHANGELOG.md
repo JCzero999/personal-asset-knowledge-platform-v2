@@ -1,3 +1,11 @@
+## 2026-12-10（doctor：cua-driver 支持已知安装路径与 MCP 注册检查）
+
+- 问题：cua-driver 已安装在 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`，未加入 PATH；doctor 只查 PATH，所以显示「跳过：未发现」，但 Claude Code 的 `claude mcp list` 已显示 `cua-driver Connected`。
+- 修复：`scripts/doctor.mts` 新增 `locateCommand`，先查 PATH，找不到再按已知安装路径探测（`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin`、`%LOCALAPPDATA%\Programs\cua-driver\bin`、`%USERPROFILE%\.local\bin`、`%USERPROFILE%\.cargo\bin`、`%ProgramFiles%\Cua\cua-driver\bin`，非 Windows 查 `/usr/local/bin`、`/opt/homebrew/bin`、`~/.local/bin`）；找到后运行 `cua-driver --version`，输出完整路径与版本。PATH 命中时用 `where` / `which` 解析成绝对路径。
+- MCP：新增只读「cua-driver MCP」行，执行 `claude mcp list`；出现 `cua-driver ... Connected` 为通过，未注册 / 连接失败为警告，claude CLI 缺失为跳过。Windows 上 claude 是 `.cmd` shim，spawn 带 `shell` 才能解析。该项不影响 cua-driver 可用性判定与退出码。
+- 手册：`docs/ONBOARDING_AGENT.md` §2.1、§4.8、§7 同步探测方式与判定。
+- 验证：本机正常 PATH 与剥离 Cua 路径两种跑法，`npm run doctor` 都是 29 项通过、0 警告、0 跳过、退出码 0；cua-driver 行显示 `0.73.7（C:\Users\...\cua-driver.exe）`，MCP 行显示 `✔ Connected`。不 push。
+
 ## 2026-12-10（迁移与 AI 快速上手包：ONBOARDING 手册 + doctor 自检）
 
 - 问题：换电脑时，服务启动顺序、`.env.local` 键名、本机登录态、迁移到哪一步、哪些错误是环境问题，散在多个文档与本机日志里；新接手的 AI 很难在短时间内判断这台机器能不能跑。见 ADR-118。

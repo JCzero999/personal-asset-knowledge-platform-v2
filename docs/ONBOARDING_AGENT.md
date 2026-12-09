@@ -105,7 +105,7 @@ npm install
 npm run doctor
 ```
 
-`环境` 一栏全通过或只有 ffmpeg / edge-tts / cua-driver 的警告，就可以继续。
+`环境` 一栏全通过，或只有 ffmpeg / edge-tts 的警告、cua-driver 的跳过 / 警告，就可以继续。
 
 ### 2.2 配置 `.env.local`
 
@@ -533,7 +533,8 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 - `ffmpeg`：装好并加入 PATH，`ffmpeg -version` 能输出。
 - `edge-tts`：按 edge-tts 官方说明安装（Python 包），`edge-tts --version` 能输出；缺失时视频仍可用 SAPI 回退。
 - `ego lite`：安装后在 `.env.local` 写 `EGO_BROWSER_BIN=<ego-browser.exe 完整路径>`，或确保 `ego-browser` 在 PATH。
-- `cua-driver`：可选，只影响 GUI 自动化；没有就保持「跳过」。
+- `cua-driver`：可选。doctor 先查 `PATH`；找不到时按已知安装路径探测：`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`、`%LOCALAPPDATA%\Programs\cua-driver\bin`、`%USERPROFILE%\.local\bin`、`%USERPROFILE%\.cargo\bin`、`%ProgramFiles%\Cua\cua-driver\bin`（macOS / Linux 还会查 `/usr/local/bin`、`/opt/homebrew/bin`、`~/.local/bin`）。找到后输出版本与完整路径，所以**不加 PATH 也能被识别**。
+- `cua-driver MCP`：doctor 只读执行 `claude mcp list`。出现 `cua-driver ... Connected` 为通过；未注册或连接失败只给警告；没装 claude CLI 给跳过。这一项不影响 cua-driver 可用性判定，也不改变退出码。
 
 ### 4.9 运营循环 / 看门狗没在跑
 
@@ -613,7 +614,8 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 | 环境 → ffmpeg | 缺失为警告 | §4.8 |
 | 环境 → edge-tts | 缺失为警告 | §4.8 |
 | 环境 → ego lite | 缺失为失败（发布与采集不可用） | §3.3、§4.8 |
-| 环境 → cua-driver | 缺失为跳过（可选） | §4.8 |
+| 环境 → cua-driver | PATH 与已知安装路径都找不到为跳过（可选） | §4.8 |
+| 环境 → cua-driver MCP | 未注册 / 连接失败为警告，claude CLI 缺失为跳过；不影响 cua-driver 可用性 | §4.8 |
 | 配置 → `.env.local` | 缺失为失败 | §2.2 |
 | 配置 → AUTH_MODE | 非 mock / logto 为失败 | §2.2 |
 | 配置 → 必需键 | 只查存在性；缺键为失败 | §2.2 |
