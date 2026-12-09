@@ -13,11 +13,14 @@
  */
 
 import { testBaseUrl } from "@/lib/llm-settings";
+import type { MediaDivergence } from "@/lib/media";
 import type { AppDatabase } from "@/server/db/client";
 import {
   resolveLlmConfigWithSource,
   type LlmConfig,
 } from "@/server/services/llm-settings-service";
+
+import { inspectPolishOutput, POLISH_RULES } from "./divergence";
 
 export interface DouyinCopyInput {
   title: string;
@@ -27,6 +30,8 @@ export interface DouyinCopyInput {
   fallbackBody: string;
   /** 平台结构模板的组织要求（ADR-091）；空串或不传表示没有 active 模板。 */
   structurePrompt?: string;
+  /** 内容发散度（ADR-119）：faithful 不调用本生成器；polish 走轻润色。 */
+  divergence?: MediaDivergence;
 }
 
 export interface DouyinCopyResult {
@@ -70,6 +75,15 @@ const SYSTEM_PROMPT = [
   "",
   "长度：正文 200–500 字。",
   `格式：正文之后另起一行，写“话题：”加 3–${MAX_TAGS} 个话题词，词之间用空格分隔，不带 #。`,
+  "只输出正文和最后一行话题，不解释你做了什么。",
+].join("\n");
+
+/** 轻度润色（ADR-119）：保留原稿全部句子与顺序，只修错别字和标点。 */
+const POLISH_SYSTEM_PROMPT = [
+  "你是给抖音图文做轻度润色的中文编辑。",
+  POLISH_RULES,
+  "",
+  "格式：保留原稿的段落结构；不要 Markdown；正文之后另起一行写“话题：”加 3–5 个不带 # 的词。",
   "只输出正文和最后一行话题，不解释你做了什么。",
 ].join("\n");
 
@@ -177,6 +191,7 @@ async function callModel(
   source: string,
   fetchImpl: typeof fetch,
   issues: string[] = [],
+  options: { systemPrompt?: string; temperature?: number } = {},
 ): Promise<string> {
   const url = `${testBaseUrl(config.provider, config.baseUrl)}/chat/completions`;
   const response = await fetchImpl(url, {
@@ -188,10 +203,10 @@ async function callModel(
     body: JSON.stringify({
       model: config.model,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: options.systemPrompt ?? SYSTEM_PROMPT },
         { role: "user", content: buildUserMessage(input, source, issues) },
       ],
-      temperature: 0.8,
+      temperature: options.temperature ?? 0.8,
       max_tokens: MAX_OUTPUT_TOKENS,
       stream: false,
     }),
@@ -241,6 +256,34 @@ export async function generateDouyinCopy(
 
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
+    if (input.divergence === "polish") {
+      const limits = {
+        minChars: Math.max(MIN_BODY_CHARS, Math.floor(source.length * 0.5)),
+        maxChars: MAX_BODY_CHARS,
+      };
+      const first = await callModel(config, input, source, fetchImpl, [], {
+        systemPrompt: POLISH_SYSTEM_PROMPT,
+        temperature: 0.3,
+      });
+      const parsed = parseDouyinTags(first);
+      const clean = sanitizeDouyinBody(parsed.body, input.title);
+      const issues = inspectPolishOutput(clean, source, limits);
+      if (issues.length === 0) {
+        return { body: clean, tags: parsed.tags, source: "llm", note: null };
+      }
+      const repaired = await callModel(config, input, source, fetchImpl, issues, {
+        systemPrompt: POLISH_SYSTEM_PROMPT,
+        temperature: 0.3,
+      });
+      const parsedAgain = parseDouyinTags(repaired);
+      const cleanAgain = sanitizeDouyinBody(parsedAgain.body, input.title);
+      const stillWrong = inspectPolishOutput(cleanAgain, source, limits);
+      if (stillWrong.length === 0) {
+        return { body: cleanAgain, tags: parsedAgain.tags, source: "llm", note: null };
+      }
+      return fallback(input, `轻度润色没通过检查：${stillWrong.join("；")}`);
+    }
+
     const first = await callModel(config, input, source, fetchImpl);
     const parsed = parseDouyinTags(first);
     const clean = sanitizeDouyinBody(parsed.body, input.title);

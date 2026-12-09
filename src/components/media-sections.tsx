@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Icon } from "./icon";
 import { LoginStatusRefresh } from "./login-status-refresh";
 import { MediaAssetPublishForm } from "./media-asset-publish-form";
+import { MediaRecentPublishPanel } from "./media-recent-publish";
 import {
   MediaCommentSyncPanel,
   MediaCopyActions,
@@ -212,18 +213,16 @@ export function MediaAssetPublishSection({
 
   return (
     <section
-      className="admin-zone admin-anchor"
+      className="admin-zone admin-anchor media-publish-zone"
       id="media-asset-publish"
-      aria-label="选资产发布"
+      aria-label="发布记录与选资产发布"
       data-media-group="publish"
     >
-      <div className="admin-zone-head">
-        <h2>选资产发布</h2>
-        <p>
-          从内库或外库直接挑资产，选平台后立即发或排期。每条资产各出一期、各发一篇，
-          不合并；仍走现有文案、配图、桥接与每平台每日上限。
-        </p>
-      </div>
+      <MediaRecentPublishPanel
+        initialItems={recentAssetPublishes}
+        canWrite={canWrite}
+        onChanged={onChanged}
+      />
 
       {canWrite ? (
         <MediaAssetPublishForm
@@ -233,61 +232,10 @@ export function MediaAssetPublishSection({
           onChanged={onChanged}
         />
       ) : (
-        <p>当前账号只能看资产与发布记录，不能直接发布。</p>
+        <p className="panel media-publish-readonly">
+          当前账号只能看资产与发布记录，不能直接发布。
+        </p>
       )}
-
-      <section className="panel admin-table-panel" aria-label="最近提交的资产发布">
-        <div className="panel-heading">
-          <div>
-            <h2>最近提交</h2>
-            <p>
-              来自现有发布记录。每条资产在每个平台各一行；状态与链接就是发布时写入的
-              copy 状态，不另记一份。
-            </p>
-          </div>
-        </div>
-        {recentAssetPublishes.length === 0 ? (
-          <p className="form-hint">还没有从资产直接提交的发布记录。</p>
-        ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">资产</th>
-                  <th scope="col">平台</th>
-                  <th scope="col">状态</th>
-                  <th scope="col">链接</th>
-                  <th scope="col">最近更新</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentAssetPublishes.map((item) => (
-                  <tr key={item.copyId}>
-                    <td>{item.assetTitle}</td>
-                    <td>{MEDIA_PLATFORM_LABEL[item.platform]}</td>
-                    <td>
-                      {copyStatusLabel(item.status)}
-                      {item.error ? (
-                        <span className="form-error"> {item.error}</span>
-                      ) : null}
-                    </td>
-                    <td>
-                      {item.externalUrl ? (
-                        <a href={item.externalUrl} target="_blank" rel="noreferrer">
-                          打开
-                        </a>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>{new Date(item.updatedAt).toLocaleString("zh-CN")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
     </section>
   );
 }

@@ -9,14 +9,14 @@
 2026-12-09 起 `/admin/media` 按操作阶段分三段（ADR-109），首屏只有一行待办 / 待发 / 异常和三个 Tab，默认「生产」：
 
 - **生产**：结构模板、视频工位、内容与发布、线索与需求；
-- **发布**：选资产发布、登录状态、运行状态、运营规则、平台；
+- **发布**：登录状态、最近发布记录与选资产发布、运行状态、运营规则、平台；
 - **数据**：今日概览、作品数据、数据反馈。
 
 Tab 只是显示分组，所有区块仍在同一页并保留原锚点（`#media-structures`、`#media-data` 等），旧深链会自动切到对应组；切换不丢表单与展开状态。页内目录按三段加小标题，右侧第二列导航不变。原有区块：
 
 1. **今日概览**：今日发布 / 阅读 / 互动 / 待处理线索，以及桥接与运营循环心跳；
-2. **选资产发布**（ADR-089）：内外库资产搜索与勾选、目标平台、立即发 / 排期，以及最近提交记录；
-3. **登录状态**（ADR-109）：七个平台 / 服务的登录或可用状态、上次检测、检测方式与去登录指引，见下节；
+2. **登录状态**（ADR-109）：七个平台 / 服务的登录或可用状态、上次检测、检测方式与去登录指引，见下节；
+3. **选资产发布与最近发布记录**（ADR-089 / ADR-119）：先显示最近发布记录（平台、发散度、状态、链接、最近更新、按渠道重发），再显示资产搜索、目标平台、发散度与立即发 / 排期；
 4. **运行状态**：保活检查、当前故障与最近告警；
 5. **内容与发布**：公众号待发表清单、起一期表单、内容期列表。每期的多平台文案表可折叠，已发布期默认收起；
 6. **作品数据**：登记作品数据、近 7 天记录与合计、自动采集记录；
@@ -26,6 +26,14 @@ Tab 只是显示分组，所有区块仍在同一页并保留原锚点（`#media
 10. **平台**：平台能力与状态表。
 
 目录在桌面 ≥1400px 常驻右侧，窄屏收成顶部横向条；只做页内定位，不改查询、发布、采集、审核与权限判断。
+
+## 发布页改版与内容发散度（ADR-119）
+
+- **顺序与布局**：发布 Tab 固定为登录状态 → 最近发布记录 → 选资产发布，复用原 `media-asset-publish` 锚点，不新增锚点或河系卫星。最近记录是 7 列表格（资产 / 平台 / 发散度 / 状态 / 链接 / 最近更新 / 操作），平台列 74px 且不换行；长错误默认 2 行截断、可展开；状态用彩色徽标；1440 桌面完整放下、不横向滚动；≤800px 每条记录变卡片，字段名由 `data-label` 提供，重发按钮保留。
+- **自动刷新**：`GET /api/admin/media/asset-publish/recent?limit=` 只读现有 `media_copies`。有排队中 / 发布中时 5 秒轮询，空闲 20 秒；页面隐藏暂停、回来立即补一次；显示「x 秒前更新」；提交发布或重发后派发 `media-publish-changed` 立即刷新。
+- **按渠道重发**：`POST /api/admin/media/asset-publish/republish` 支持单条 `{ copyId, channel }` 与 `{ allFailed: true }`（一批最多 20 条）。只接受 `failed / paused / manual`；先置 `queued` 并写审计 `media.copy.republish`，再用 `publishEpisode` 的 `copyIds` 只尝试这一条，登录预检、每日上限、配图与桥接降级规则不变；不新建期、不重新生成文案、不动其他渠道。
+- **内容发散度**：`faithful` 忠实整理（选资产发布默认）/ `polish` 轻度润色 / `creative` 发散创作，持久化在 `media_copies.divergence`（可空 + CHECK，迁移 `0052`）。`faithful` 完全不调用模型：公众号保留 Markdown、只去掉与标题重复的首行 H1 并补配图占位；小红书 / 抖音用完整纯文本，生成阶段不截断。`polish` 共用 `POLISH_RULES` 并检查原句、段落、数字、步骤，不合格重试一次后回退原文；`creative` 沿用原模型路径。
+- **边界**：重发只重试现有文案，不改档位、不重新生成；平台登录态不可用时仍按原规则降级 `manual`，不伪造平台成功。
 
 ## 登录状态与发布前预检（ADR-109）
 
@@ -43,7 +51,7 @@ Tab 只是显示分组，所有区块仍在同一页并保留原锚点（`#media
 
 ## 能力
 
-- **直接选资产发布（ADR-089）**：`/admin/media` 顶部的「选资产发布」可搜索并勾选内库 / 外库资产，选小红书 / 公众号 / 抖音图文，选择立即发或排期。适配层把每条资产按现有 `createEpisode({ sourceKind: 'asset' })` 建一期，再走 `prepareCopies` / `publishEpisode` / `publishAt` 原链路：多选资产 = 多条各出一期、各发一篇，不合并；每个选中平台各生成一份文案。立即发按当前运营规则执行（`auto` 才交给桥接，`manual` / 没桥接停在发布前），失败仍降级 `manual`、不伪造成功；排期只写现有 `publishAt`，文案转 `queued`、期转 `scheduled`，到点由 `dispatchDueEpisodes` 处理。单条资产失败只记在该条结果里，不中断整批；每平台每日上限、公众号停在发表前、不点多账号等规则不变。下方「最近提交」直接读 `media_copies` 的资产来源记录（资产、平台、状态、链接），不另建提交表。
+- **直接选资产发布（ADR-089 / ADR-119）**：`/admin/media`「选资产发布」可搜索并勾选内库 / 外库资产，选小红书 / 公众号 / 抖音图文与内容发散度（默认忠实整理），选择立即发或排期。适配层把每条资产按现有 `createEpisode({ sourceKind: 'asset' })` 建一期，再走 `prepareCopies` / `publishEpisode` / `publishAt` 原链路：多选资产 = 多条各出一期、各发一篇，不合并；每个选中平台各生成一份文案。立即发按当前运营规则执行（`auto` 才交给桥接，`manual` / 没桥接停在发布前），失败仍降级 `manual`、不伪造成功；排期只写现有 `publishAt`，文案转 `queued`、期转 `scheduled`，到点由 `dispatchDueEpisodes` 处理。单条资产失败只记在该条结果里，不中断整批；每平台每日上限、公众号停在发表前、不点多账号等规则不变。最近发布记录直接读 `media_copies` 的资产来源记录，可自动刷新并按渠道重发（见上节）。
 - 从生成知识包、外库资产或手写内容起一期。
 - 起一期时勾选目标平台（当前为小红书 / 公众号 / 抖音图文），提交后一次生成这些平台的文案；不用先建期再逐平台生成。
 - 按平台规则生成文案：小红书截断标题、去 Markdown、抽标签；公众号正文先由已配置模型按真人语气改写，保留全部步骤、自查项和数字，失败退回原稿，再渲染成内联样式 HTML。抖音图文走同一套去 AI 味规则，改成口语化正文、短标题和 3–5 个话题，模型不可用或输出不合格时退回纯文本。全篇最多 2 个色条小标题，多出来的标题并进自然段；列表、自查项、引用块和分隔线都不画符号与方框。公众号默认带 1 张 6 步流程图和至少 1 张重点图：生成侧自动补 `{{flow}}` / `{{data}}` 占位，并由仓库内配图管线生成本地图片、替换成真实路径；图片由发布侧上传到编辑器，不在正文里留占位词。重新生成沿用这一期已有文案的平台，不把未选的平台建出来。
@@ -195,10 +203,10 @@ Tab 只是显示分组，所有区块仍在同一页并保留原锚点（`#media
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`、`login_status_snapshots`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql`、`drizzle/0032_metrics_auto.sql`、`drizzle/0038_douyin_metrics.sql` 与 `drizzle/0050_login_status.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`、`login_status_snapshots`。`media_copies.divergence` 记录内容发散度（`0052`）。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql`、`drizzle/0032_metrics_auto.sql`、`drizzle/0038_douyin_metrics.sql`、`drizzle/0050_login_status.sql` 与 `drizzle/0052_publish_divergence.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082、ADR-084、ADR-085、ADR-094、ADR-096、ADR-101、ADR-109。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082、ADR-084、ADR-085、ADR-094、ADR-096、ADR-101、ADR-109、ADR-119。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。

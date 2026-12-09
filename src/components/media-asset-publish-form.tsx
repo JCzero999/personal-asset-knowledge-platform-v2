@@ -4,13 +4,21 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { callJson } from "@/lib/api-fetch";
+import {
+  MEDIA_DIVERGENCES,
+  MEDIA_DIVERGENCE_HINT,
+  MEDIA_DIVERGENCE_LABEL,
+  type MediaDivergence,
+} from "@/lib/media";
 import type { AssetPublishResult, PublishableAsset } from "@/modules/media";
 
 /**
- * 选资产发布：多选资产、选平台、立即或排期。
+ * 选资产发布：多选资产、选平台、选发散度、立即或排期。
  *
  * 立即发仍按运营规则执行：`auto` 才交给桥接，`manual` 停在发布前；
  * 排期只写现有 `publishAt`，到点由运营循环按同一套规则发。
+ *
+ * 发散度默认「忠实整理」：知识型内容不改写原文，只做排版（ADR-119）。
  */
 
 const ASSET_LIBRARY_LABEL: Record<PublishableAsset["library"], string> = {
@@ -38,6 +46,7 @@ export function MediaAssetPublishForm({
     platforms.map((item) => item.id),
   );
   const [timing, setTiming] = useState<"now" | "schedule">("now");
+  const [divergence, setDivergence] = useState<MediaDivergence>("faithful");
   const [publishAt, setPublishAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -98,6 +107,7 @@ export function MediaAssetPublishForm({
         assetIds: selected,
         platforms: selectedPlatforms,
         timing,
+        divergence,
         publishAt:
           timing === "schedule" ? new Date(publishAt).toISOString() : undefined,
       }),
@@ -130,12 +140,14 @@ export function MediaAssetPublishForm({
     }
     setSelected([]);
     router.refresh();
+    // 通知同一页的「最近发布记录」立即刷新，不必等下一个轮询周期。
+    window.dispatchEvent(new Event("media-publish-changed"));
     onChanged?.();
   }
 
   return (
     <form
-      className="panel"
+      className="panel media-asset-publish-form"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -203,7 +215,7 @@ export function MediaAssetPublishForm({
       {assets.length === 0 ? (
         <p className="form-hint">没有匹配的资产。换个关键字，或先去资产工作台建一条。</p>
       ) : (
-        <ul className="form-hint" aria-label="可发布资产">
+        <ul className="form-hint media-asset-list" aria-label="可发布资产">
           {assets.map((asset) => (
             <li key={asset.id}>
               <label className="check-row">
@@ -235,6 +247,31 @@ export function MediaAssetPublishForm({
           </label>
         ))}
       </div>
+
+      <fieldset className="media-divergence">
+        <legend className="field-label">内容发散度</legend>
+        <div className="media-divergence-options">
+          {MEDIA_DIVERGENCES.map((option) => (
+            <label
+              key={option}
+              className={`media-divergence-option${
+                divergence === option ? " is-active" : ""
+              }`}
+            >
+              <input
+                type="radio"
+                name="asset-publish-divergence"
+                value={option}
+                checked={divergence === option}
+                onChange={() => setDivergence(option)}
+              />
+              <strong>{MEDIA_DIVERGENCE_LABEL[option]}</strong>
+              {option === "faithful" ? <span>默认</span> : null}
+            </label>
+          ))}
+        </div>
+        <p className="form-hint">{MEDIA_DIVERGENCE_HINT[divergence]}</p>
+      </fieldset>
 
       <div className="llm-fields">
         <label className="check-row">

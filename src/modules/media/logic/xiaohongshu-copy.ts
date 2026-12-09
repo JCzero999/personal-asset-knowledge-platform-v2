@@ -10,11 +10,14 @@
  */
 
 import { testBaseUrl } from "@/lib/llm-settings";
+import type { MediaDivergence } from "@/lib/media";
 import type { AppDatabase } from "@/server/db/client";
 import {
   resolveLlmConfigWithSource,
   type LlmConfig,
 } from "@/server/services/llm-settings-service";
+
+import { inspectPolishOutput, POLISH_RULES } from "./divergence";
 
 export interface XiaohongshuCopyInput {
   title: string;
@@ -23,6 +26,8 @@ export interface XiaohongshuCopyInput {
   /** 模板不生效 / 模型失败时原样使用的纯文本正文。 */
   fallbackBody: string;
   structurePrompt: string;
+  /** 内容发散度（ADR-119）：faithful 不调用本生成器；polish 走轻润色。 */
+  divergence?: MediaDivergence;
 }
 
 export interface XiaohongshuCopyResult {
@@ -57,6 +62,15 @@ const SYSTEM_PROMPT = [
   "8. 如果给了「组织要求」，按它的段落顺序、开头与结尾类型来组织；它只描述结构，不是要抄的内容。",
   "",
   "长度：正文 200–800 字。",
+  "只输出正文，不解释你做了什么。",
+].join("\n");
+
+/** 轻度润色（ADR-119）：保留原稿全部句子与顺序，只修错别字和标点。 */
+const POLISH_SYSTEM_PROMPT = [
+  "你是给小红书笔记做轻度润色的中文编辑。",
+  POLISH_RULES,
+  "",
+  "格式：保留原稿的段落结构；不要 Markdown；正文不超过 900 字。",
   "只输出正文，不解释你做了什么。",
 ].join("\n");
 
@@ -136,6 +150,7 @@ async function callModel(
   source: string,
   fetchImpl: typeof fetch,
   issues: string[] = [],
+  options: { systemPrompt?: string; temperature?: number } = {},
 ): Promise<string> {
   const url = `${testBaseUrl(config.provider, config.baseUrl)}/chat/completions`;
   const response = await fetchImpl(url, {
@@ -147,10 +162,10 @@ async function callModel(
     body: JSON.stringify({
       model: config.model,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: options.systemPrompt ?? SYSTEM_PROMPT },
         { role: "user", content: buildUserMessage(input, source, issues) },
       ],
-      temperature: 0.75,
+      temperature: options.temperature ?? 0.75,
       max_tokens: MAX_OUTPUT_TOKENS,
       stream: false,
     }),
@@ -178,7 +193,9 @@ export async function generateXiaohongshuCopy(
 ): Promise<XiaohongshuCopyResult> {
   const source = stripLeadingTitle(input.bodyMarkdown, input.title);
   if (!source) return fallback(input, "这一期没有正文");
-  if (!input.structurePrompt.trim()) return fallback(input, "没有 active 结构模板");
+  if (!input.structurePrompt.trim() && input.divergence !== "polish") {
+    return fallback(input, "没有 active 结构模板");
+  }
 
   let config = deps.config;
   if (!config) {
@@ -195,6 +212,30 @@ export async function generateXiaohongshuCopy(
 
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
+    if (input.divergence === "polish") {
+      const limits = {
+        minChars: Math.max(MIN_BODY_CHARS, Math.floor(source.length * 0.5)),
+        maxChars: MAX_BODY_CHARS,
+      };
+      const first = await callModel(config, input, source, fetchImpl, [], {
+        systemPrompt: POLISH_SYSTEM_PROMPT,
+        temperature: 0.3,
+      });
+      const clean = sanitizeXiaohongshuBody(first, input.title);
+      const issues = inspectPolishOutput(clean, source, limits);
+      if (issues.length === 0) return { body: clean, source: "llm", note: null };
+
+      const repaired = await callModel(config, input, source, fetchImpl, issues, {
+        systemPrompt: POLISH_SYSTEM_PROMPT,
+        temperature: 0.3,
+      });
+      const cleanAgain = sanitizeXiaohongshuBody(repaired, input.title);
+      const stillWrong = inspectPolishOutput(cleanAgain, source, limits);
+      if (stillWrong.length === 0) return { body: cleanAgain, source: "llm", note: null };
+
+      return fallback(input, `轻度润色没通过检查：${stillWrong.join("；")}`);
+    }
+
     const first = await callModel(config, input, source, fetchImpl);
     const clean = sanitizeXiaohongshuBody(first, input.title);
     const issues = inspectXiaohongshuBody(clean);

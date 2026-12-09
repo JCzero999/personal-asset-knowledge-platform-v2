@@ -358,6 +358,13 @@
       "when": 1797908400000,
       "tag": "0050_login_status",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1797994800000,
+      "tag": "0052_publish_divergence",
+      "breakpoints": true
     }
   ]
 }

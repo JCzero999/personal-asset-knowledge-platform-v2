@@ -5534,3 +5534,37 @@ ADR-111 把河系层做成了与首页同源的 3D 银河，但点进节点后�
 ### 不做
 
 不改列表视图结构、六个列表页与 `/admin/operations` 的入口、路由、面包屑、白洞、雷达或 ESC；不改评分、收入、发布与需求规则；不新增后端表、迁移或接口；不引入付费库或远程贴图；不 push 远程仓库。
+
+## ADR-119｜发布页改版：自动刷新、按渠道重发与内容发散度
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 60；ADR-068（发布链路）、ADR-089（选资产发布）、ADR-109（分段与登录状态）。相关文件：`src/lib/media.ts`、`src/server/db/schema.ts`、`drizzle/0052_publish_divergence.sql`、`src/modules/media/logic/divergence.ts`、`src/modules/media/logic/copy-service.ts`、`src/modules/media/logic/asset-publish.ts`、`src/modules/media/logic/publish-service.ts`、`src/components/media-recent-publish.tsx`、`src/components/media-asset-publish-form.tsx`、`src/components/media-sections.tsx`、`src/app/globals.css`、`tests/modules/media-asset-publish.test.ts`、`scripts/verify-media-publish.mjs`
+
+### 背景
+
+主人 2026-12-09 把「AI-Native 个人全栈开发哲学 V7.1」分别发到抖音、公众号、小红书后反馈：最近提交表把所有状态混在一张表里，抖音列名被挤成竖排；提交后页面不自动更新，要手动刷新；失败的渠道不能只重发这一条；发布区顺序应该是「登录状态 → 最近发布记录 → 选资产发布」；知识型内容被整段改写、「改得乱七八糟」，这类内容应默认忠实整理，不新增观点。
+
+### 决策
+
+1. **发布顺序。** 发布 Tab 内固定为登录状态 → 最近发布记录 → 选资产发布；「最近发布记录」并入原有 `media-asset-publish` 锚点，不新增锚点或河系卫星，旧深链不变。
+2. **最近发布记录表。** 列固定为资产 / 平台 / 发散度 / 状态 / 链接 / 最近更新时间 / 操作；平台列 `min-width: 74px` 且 `nowrap`，不再竖排；长错误默认 2 行截断，点「展开 / 收起」；状态用彩色徽标（等你点发布 / 发布中 / 成功 / 失败 / 已暂停）；1440 桌面完整放下、不横向滚动；≤800px 改成卡片布局，字段名由 `data-label` 提供，操作与重发按钮保留。
+3. **自动刷新。** 新增只读 `GET /api/admin/media/asset-publish/recent?limit=`，读现有 `media_copies`，不另建提交表。页面有排队中 / 发布中时 5 秒轮询，空闲 20 秒；标签页隐藏时暂停请求，回到页面立即补一次；显示「x 秒前更新 / 页面不可见，已暂停自动刷新」；提交发布或重发后派发 `media-publish-changed`，同一页立即刷新。
+4. **按渠道重发。** 新增 `POST /api/admin/media/asset-publish/republish`：`{ copyId, channel }` 重发一条，或 `{ allFailed: true }` 重发当前使用者全部失败记录（一批最多 20 条）。只接受 `failed / paused / manual`；已发布提示无需重发、发布中提示等本轮结束。重发不新建期、不重新生成文案、不改其他渠道；先把该条置 `queued` 并写审计 `media.copy.republish`（平台、期、发散度、单条 / 批量），再复用 `publishEpisode` 的 `copyIds` 只尝试这一条，登录预检、每日上限、配图、桥接降级规则全部不变。
+5. **内容发散度三档。** `faithful` 忠实整理（默认）/ `polish` 轻度润色 / `creative` 发散创作；选资产发布默认 `faithful`，档位随发布记录持久化到新列 `media_copies.divergence`（可空 + CHECK，迁移 `0052`；`0051` 留给并行分支，不占用）。旧记录或非资产路径没有显式选择时为 NULL，不猜。
+6. **忠实模式走原文直通，不调用模型。** `contentForPlatform` 在 `divergence === "faithful"` 时直接返回原文：公众号保留 Markdown、只去掉与标题重复的首行 H1 并补齐配图占位；小红书 / 抖音用完整纯文本，不在生成阶段按平台字数截断（截断只在发布时由 `fitCopyBody` 处理），因此不会在生成时悄悄删掉原文后半段。
+7. **轻度润色可检查、可回退。** 三平台共用 `POLISH_RULES`：保留全部句子、段落、顺序、观点、数字、列表与自查项，只修错别字和标点，不加新细节、不对仗、不加总结；输出经 `inspectPolishOutput` 检查长度、数字、步骤数与代码围栏，不合格重试一次，再不合格退回原文。`creative` 沿用原有模型改写路径，行为不变。
+8. **合并而不是新流程。** 重发与首发共用同一条发布服务；发散度只作为 `prepareCopies` 的入参，文案、配图、排期、登录状态与审计都走既有实现，不引入第二套业务规则。
+
+### 后果
+
+- `src/lib/media.ts` 增加 `MEDIA_DIVERGENCES / MEDIA_DIVERGENCE_LABEL / MEDIA_DIVERGENCE_HINT / isMediaDivergence`；`CopyView` 与 `RecentAssetPublish` 带 `divergence`。
+- `prepareCopies` 只在显式传档位时刷新，重新生成 draft 不会把旧档位清空；资产发布请求体新增 `divergence`，缺省 `faithful`。
+- 迁移 `0052_publish_divergence.sql` 已按 `openDatabase` 路径应用到真实库（`VACUUM INTO` 备份 `data/app.db.bak-2026-12-09T15-32-43-385Z`，`__drizzle_migrations=52`，`media_copies.divergence` 存在）；迁移计数断言由 51 更新为 52。
+- 测试：`tests/modules/media-asset-publish.test.ts` 13 条，覆盖「忠实整理默认不调用模型、原文要点齐全、无新增观点」「润色 / 创作把档位传进生成器并持久化」「按渠道重发只动选中的记录并留审计」「重发全部失败逐条复用原链路」；全量 155 文件 / 1695 条通过、5 跳过。
+- 验收（`scripts/verify-media-publish.mjs`，真实库副本 + mock 身份 + 独立端口 + 空桥接）：顺序 `111 < 833 < 1213`；平台列 74px `nowrap`；1440 表格不横向滚动；发布中 → 已发布两帧之间没有手动刷新；重发点击后数据库 `failed → manual`、审计 `media.copy.republish`；忠实模式 4/4 原文要点、无新增连接词、`divergence=faithful`；移动端卡片 7 个字段标签齐全、页面无横向溢出；console error 0。
+- 截图：`docs/screenshots/media-publish-order-1440.png`、`media-publish-layout-1440.png`、`media-publish-refresh-before-1440.png`、`media-publish-refresh-after-1440.png`、`media-publish-republish-after-1440.png`、`media-publish-divergence-1440.png`、`media-publish-layout-390.png`、`media-publish-form-390.png`。
+- 已知取舍：重发只重试现有文案，不会因为档位改变而重新生成；要换档位需重新起一期或重新生成文案。平台登录态不在验收环境里，验收只做到真实队列 / 状态流转，不伪造平台成功。
+
+### 不做
+
+不改导航、首页入口、河系卫星数量或其他五个运营节点；不删发布页既有区块与锚点；不新增平台、发布器或调度器；不在重发时重新生成文案；不假造平台成功或外链；不开始阶段 6；不 push 远程仓库。

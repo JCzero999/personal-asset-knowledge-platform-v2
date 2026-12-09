@@ -1360,6 +1360,11 @@ export const mediaCopies = sqliteTable(
     images: text("images").notNull().default("[]"),
     /** 生成这份文案时实际注入的结构模板 id，JSON 字符串数组；未注入时为空数组（ADR-096）。 */
     structureTemplateIds: text("structure_template_ids").notNull().default("[]"),
+    /**
+     * 内容发散度（ADR-119）：faithful / polish / creative。
+     * 旧记录或非资产发布路径没有显式选择时为 NULL，不猜。
+     */
+    divergence: text("divergence"),
     collectionId: text("collection_id"),
     coverPath: text("cover_path"),
     mediaPath: text("media_path"),
@@ -1378,6 +1383,10 @@ export const mediaCopies = sqliteTable(
     check(
       "media_copies_status_check",
       sql`status in ('draft', 'queued', 'publishing', 'published', 'manual', 'failed', 'paused')`,
+    ),
+    check(
+      "media_copies_divergence_check",
+      sql`divergence IS NULL OR divergence in ('faithful', 'polish', 'creative')`,
     ),
     check("media_copies_title_check", sql`length(title) >= 1 AND length(title) <= 120`),
     check("media_copies_body_check", sql`length(body) > 0`),

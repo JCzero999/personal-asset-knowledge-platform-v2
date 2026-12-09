@@ -9277,6 +9277,401 @@ a.object-main:hover small {
   color: var(--danger-fg);
 }
 
+/* ============================================================
+   发布页（ADR-119）：登录状态 → 最近发布记录 → 选资产发布。
+   表格给平台 / 状态 / 操作最小列宽，长错误可展开；窄屏横向滚动。
+   ============================================================ */
+
+.media-publish-zone {
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.media-publish-recent {
+  min-width: 0;
+}
+
+.media-publish-recent-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.media-publish-recent-head > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.media-publish-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  justify-content: flex-end;
+}
+
+.media-publish-updated {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.media-publish-message {
+  margin: 0 var(--sp-5) var(--sp-3);
+}
+
+.media-publish-empty {
+  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+}
+
+.media-publish-table {
+  min-width: 820px;
+  table-layout: auto;
+  width: 100%;
+}
+
+/* 发布区在 1440 桌面要一屏放下，不留横向滚动；移动端仍由滚动容器兜底。 */
+.media-publish-table th,
+.media-publish-table td {
+  padding-left: var(--sp-3);
+  padding-right: var(--sp-3);
+  vertical-align: top;
+}
+
+.media-publish-table th:last-child,
+.media-publish-table td:last-child {
+  text-align: right;
+}
+
+.media-publish-asset-cell {
+  min-width: 200px;
+}
+
+.media-publish-asset-cell strong {
+  display: block;
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-ui);
+  overflow-wrap: anywhere;
+}
+
+.media-publish-sub {
+  color: var(--text-3);
+  display: block;
+  font-size: var(--fs-11);
+  margin-top: 2px;
+}
+
+.media-publish-platform {
+  min-width: 74px;
+  white-space: nowrap;
+}
+
+.media-publish-divergence {
+  color: var(--text-2);
+  min-width: 76px;
+  white-space: nowrap;
+}
+
+.media-publish-status-cell {
+  min-width: 108px;
+}
+
+.media-publish-badge {
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  font-size: var(--fs-12);
+  line-height: 1.7;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.media-publish-badge.is-ok {
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+}
+
+.media-publish-badge.is-error {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.media-publish-badge.is-warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.media-publish-badge.is-info {
+  background: var(--green-100);
+  color: var(--green-700);
+}
+
+.media-publish-badge.is-muted {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.media-publish-error {
+  margin-top: 4px;
+}
+
+.media-publish-error p {
+  color: var(--danger-fg);
+  font-size: var(--fs-11);
+  line-height: var(--lh-ui);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.media-publish-error p.is-clamped {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  overflow: hidden;
+}
+
+.media-publish-error .text-button {
+  font-size: var(--fs-11);
+  padding: 0;
+}
+
+.media-publish-link,
+.media-publish-time,
+.media-publish-actions {
+  white-space: nowrap;
+}
+
+.media-publish-link {
+  min-width: 40px;
+}
+
+.media-publish-time {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  min-width: 92px;
+}
+
+.media-publish-actions {
+  min-width: 64px;
+}
+
+.media-publish-actions .btn,
+.media-publish-retry {
+  font-size: var(--fs-12);
+  padding: 3px 10px;
+}
+
+.media-publish-readonly {
+  color: var(--text-2);
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.media-asset-publish-form {
+  min-width: 0;
+}
+
+.media-asset-publish-form > .llm-fields {
+  padding: var(--sp-2) var(--sp-6) 0;
+}
+
+.media-asset-publish-form > .llm-actions {
+  padding: var(--sp-3) var(--sp-6) var(--sp-5);
+}
+
+@media (max-width: 800px) {
+  .media-asset-publish-form > .llm-fields {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+
+  .media-asset-publish-form > .llm-actions {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+}
+
+.media-asset-list {
+  display: grid;
+  gap: 2px var(--sp-5);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 0 var(--sp-6);
+}
+
+.media-asset-list .check-row {
+  align-items: flex-start;
+}
+
+.media-asset-list .check-row span {
+  line-height: var(--lh-ui);
+  overflow-wrap: anywhere;
+}
+
+.media-divergence {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-6) var(--sp-4);
+}
+
+.media-divergence legend {
+  margin-bottom: var(--sp-2);
+  padding: 0;
+}
+
+.media-divergence-options {
+  display: grid;
+  gap: var(--sp-2);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.media-divergence-option {
+  align-items: center;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  display: flex;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px 11px;
+}
+
+.media-divergence-option.is-active {
+  background: var(--green-050);
+  border-color: var(--green-300);
+}
+
+.media-divergence-option strong {
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+}
+
+.media-divergence-option span {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.media-divergence .form-hint {
+  margin-top: var(--sp-2);
+}
+
+@media (max-width: 1100px) {
+  .media-asset-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 800px) {
+  /* 窄屏不再横向滚动：每条发布记录变成一张卡片，字段标签由 data-label 提供。 */
+  .admin-table.media-publish-table,
+  .admin-table.media-publish-table thead,
+  .admin-table.media-publish-table tbody,
+  .admin-table.media-publish-table tr,
+  .admin-table.media-publish-table th,
+  .admin-table.media-publish-table td {
+    display: block;
+  }
+
+  .admin-table.media-publish-table {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .admin-table.media-publish-table thead {
+    display: none;
+  }
+
+  .admin-table.media-publish-table tr {
+    border-top: 1px solid var(--line-1);
+    display: grid;
+    gap: 6px 14px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: var(--sp-3) var(--sp-4);
+  }
+
+  .admin-table.media-publish-table tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .admin-table.media-publish-table td {
+    align-items: baseline;
+    border-bottom: 0;
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+  }
+
+  /* 全局规则给首列加了 20px 左内边距；卡片里由行内边距统一控制。 */
+  .admin-table-panel .admin-table.media-publish-table td:first-child {
+    padding-left: 0;
+  }
+
+  .admin-table.media-publish-table td::before {
+    color: var(--text-3);
+    content: attr(data-label);
+    flex: 0 0 56px;
+    font-size: var(--fs-12);
+  }
+
+  .admin-table.media-publish-table .media-publish-asset-cell,
+  .admin-table.media-publish-table .media-publish-status-cell,
+  .admin-table.media-publish-table .media-publish-actions {
+    grid-column: 1 / -1;
+  }
+
+  .admin-table.media-publish-table .media-publish-asset-cell {
+    display: block;
+  }
+
+  .admin-table.media-publish-table .media-publish-asset-cell::before {
+    display: none;
+  }
+
+  .admin-table.media-publish-table .media-publish-status-cell {
+    display: block;
+    padding-left: 64px;
+    position: relative;
+  }
+
+  .admin-table.media-publish-table .media-publish-status-cell::before {
+    left: 0;
+    position: absolute;
+    top: 1px;
+  }
+
+  .admin-table.media-publish-table .media-publish-actions {
+    justify-content: space-between;
+  }
+
+  .media-publish-recent-head {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+
+  .media-publish-toolbar {
+    justify-content: flex-start;
+  }
+
+  .media-divergence-options {
+    grid-template-columns: 1fr;
+  }
+
+  .media-divergence {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+
+  .media-asset-list {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+}
+
 .login-status-chip {
   border-radius: var(--r-pill);
   display: inline-flex;

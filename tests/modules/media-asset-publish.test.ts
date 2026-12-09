@@ -8,11 +8,13 @@ import {
   listRecentAssetPublishes,
   parseAssetPublishInput,
   publishAssetsFromSelection,
+  republishAssetCopies,
   saveMediaSettings,
   type MediaBridge,
   type PublishJob,
   type PublishResult,
 } from "../../src/modules/media";
+import { listAuditEvents } from "../../src/server/services/audit-service";
 import { createObject } from "../../src/server/services/object-service";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
 
@@ -231,7 +233,12 @@ describe("选资产直接发布", () => {
       const result = await publishAssetsFromSelection(
         handle.db,
         actor,
-        { assetIds: [assetId], platforms: ["wechat_mp"], timing: "now" },
+        {
+          assetIds: [assetId],
+          platforms: ["wechat_mp"],
+          timing: "now",
+          divergence: "creative",
+        },
         { bridge, deps: { ...deps, wechatArticle: async () => "改写后的公众号正文" } },
       );
 
@@ -334,6 +341,185 @@ describe("选资产直接发布", () => {
       expect(recent[0].platform).toBe("xiaohongshu");
       expect(recent[0].status).toBe("published");
       expect(recent[0].externalUrl).toContain("https://example.com/xiaohongshu/");
+      expect(recent[0].divergence).toBe("faithful");
+    }),
+  );
+
+  it(
+    "忠实整理是默认：不调用模型，原文全部要点都在，不新增观点",
+    withDb(async (handle) => {
+      saveMediaSettings(handle.db, actor, { publishMode: "auto" });
+      const original = [
+        "要点一：先改最近一段经历，写清楚你做了什么。",
+        "要点二：再把格式收紧到一页。",
+        "要点三：最后核对数字，别把 8 条写成 6 条。",
+      ].join("\n\n");
+      const assetId = await seedAsset(handle, "知识型资产", "external", original);
+      const bridge = new FakeBridge();
+      const failIfCalled = async () => {
+        throw new Error("忠实整理不应调用模型");
+      };
+
+      const result = await publishAssetsFromSelection(
+        handle.db,
+        actor,
+        {
+          assetIds: [assetId],
+          platforms: ["xiaohongshu", "douyin", "wechat_mp"],
+          timing: "now",
+          // 不传 divergence：发布页默认必须是忠实整理。
+        },
+        {
+          bridge,
+          deps: {
+            wechatArticle: failIfCalled,
+            douyinCopy: failIfCalled,
+            xiaohongshuCopy: failIfCalled,
+            visuals: false,
+          },
+        },
+      );
+
+      expect(result.published).toBe(3);
+      const copies = listCopies(handle.db, result.items[0].episodeId as string);
+      expect(copies).toHaveLength(3);
+      for (const copy of copies) {
+        expect(copy.divergence).toBe("faithful");
+        // 原文三段全部保留，不因模型改写被合并或删掉。
+        for (const line of original.split("\n\n")) {
+          expect(copy.body).toContain(line);
+        }
+        // 不新增原稿没有的观点。
+        expect(copy.body).not.toContain("要点四");
+      }
+    }),
+  );
+
+  it(
+    "轻度润色与发散创作会把档位传进生成器，并持久化到发布记录",
+    withDb(async (handle) => {
+      saveMediaSettings(handle.db, actor, { publishMode: "auto" });
+      const assetId = await seedAsset(handle, "润色资产");
+      const seen: string[] = [];
+      const bridge = new FakeBridge();
+
+      await publishAssetsFromSelection(
+        handle.db,
+        actor,
+        {
+          assetIds: [assetId],
+          platforms: ["wechat_mp"],
+          timing: "now",
+          divergence: "polish",
+        },
+        {
+          bridge,
+          deps: {
+            wechatArticle: async (input) => {
+              seen.push(input.divergence ?? "none");
+              return "润色后的正文";
+            },
+            visuals: false,
+          },
+        },
+      );
+
+      const copies = listCopies(
+        handle.db,
+        listEpisodes(handle.db, actor.sub)[0].id,
+      );
+      expect(seen).toEqual(["polish"]);
+      expect(copies[0].divergence).toBe("polish");
+      expect(copies[0].body).toBe("润色后的正文");
+    }),
+  );
+
+  it(
+    "按渠道重发：只重试选中的发布记录，另一渠道不动，并留审计",
+    withDb(async (handle) => {
+      saveMediaSettings(handle.db, actor, { publishMode: "auto" });
+      const assetId = await seedAsset(handle, "重发资产");
+      const bridge = new FakeBridge();
+      bridge.fail = true;
+
+      const first = await publishAssetsFromSelection(
+        handle.db,
+        actor,
+        {
+          assetIds: [assetId],
+          platforms: ["xiaohongshu", "douyin"],
+          timing: "now",
+        },
+        { bridge, deps },
+      );
+      const episodeId = first.items[0].episodeId as string;
+      const before = listCopies(handle.db, episodeId);
+      const xhs = before.find((copy) => copy.platform === "xiaohongshu")!;
+      const douyin = before.find((copy) => copy.platform === "douyin")!;
+      expect(before.every((copy) => copy.status === "failed")).toBe(true);
+
+      bridge.fail = false;
+      const result = await republishAssetCopies(
+        handle.db,
+        actor,
+        { copyId: xhs.id, channel: "xiaohongshu" },
+        { bridge, deps },
+      );
+
+      expect(result.total).toBe(1);
+      expect(result.published).toBe(1);
+      const after = listCopies(handle.db, episodeId);
+      const xhsAfter = after.find((copy) => copy.id === xhs.id)!;
+      const douyinAfter = after.find((copy) => copy.id === douyin.id)!;
+      // 同一条记录、同一个发散度，不新建期也不重新生成文案。
+      expect(xhsAfter.id).toBe(xhs.id);
+      expect(xhsAfter.body).toBe(xhs.body);
+      expect(xhsAfter.divergence).toBe("faithful");
+      expect(xhsAfter.status).toBe("published");
+      expect(douyinAfter.status).toBe("failed");
+
+      const audit = listAuditEvents(handle.db, { action: "media.copy.republish" });
+      expect(audit.items.length).toBeGreaterThan(0);
+      expect(audit.items[0].targetId).toBe(xhs.id);
+    }),
+  );
+
+  it(
+    "重发全部失败：只收失败记录，逐条复用原发布链路",
+    withDb(async (handle) => {
+      saveMediaSettings(handle.db, actor, { publishMode: "auto" });
+      const assetId = await seedAsset(handle, "全部重发资产");
+      const bridge = new FakeBridge();
+      bridge.fail = true;
+
+      const first = await publishAssetsFromSelection(
+        handle.db,
+        actor,
+        {
+          assetIds: [assetId],
+          platforms: ["xiaohongshu", "wechat_mp"],
+          timing: "now",
+        },
+        { bridge, deps },
+      );
+      const episodeId = first.items[0].episodeId as string;
+      expect(listCopies(handle.db, episodeId).every((copy) => copy.status === "failed")).toBe(
+        true,
+      );
+
+      bridge.fail = false;
+      const result = await republishAssetCopies(
+        handle.db,
+        actor,
+        { allFailed: true },
+        { bridge, deps },
+      );
+
+      expect(result.total).toBe(2);
+      expect(result.published).toBe(2);
+      expect(
+        listCopies(handle.db, episodeId).every((copy) => copy.status === "published"),
+      ).toBe(true);
     }),
   );
 });

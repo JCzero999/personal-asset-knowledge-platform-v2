@@ -244,6 +244,11 @@ export async function publishEpisode(
     loginGuard?: PlatformLoginGuard | false;
     /** 未登录拦截通知渠道；不传按现有 OpsNotifier 链。 */
     notifiers?: OpsNotifier[];
+    /**
+     * 只尝试这几条文案（ADR-119 按渠道重发）。不传 = 整期全部文案。
+     * 其他业务规则（登录预检、每日上限、配图、桥接）完全复用。
+     */
+    copyIds?: string[];
   } = {},
 ): Promise<PublishOutcome> {
   const now = options.now ?? new Date();
@@ -264,6 +269,10 @@ export async function publishEpisode(
   // Chrome 缺失 / 失败会返回 manual 或 failed，下面把它降级成「等你点发布」。
   const visual = await runEpisodeVisuals(options.visuals, db, actor, episodeId, { now });
   copies = listCopies(db, episodeId);
+  const copyFilter = options.copyIds ? new Set(options.copyIds) : null;
+  const targets = copyFilter
+    ? copies.filter((copy) => copyFilter.has(copy.id))
+    : copies;
   const visualReason =
     visual && (visual.status === "manual" || visual.status === "failed")
       ? visual.reason
@@ -274,7 +283,7 @@ export async function publishEpisode(
     const displayReason = visualReason ?? reason;
     db.transaction((tx) => {
       const database = tx as unknown as AppDatabase;
-      for (const copy of copies) {
+      for (const copy of targets) {
         if (copy.status === "published" || copy.status === "publishing") continue;
         setCopyStatus(database, copy.id, {
           status: "manual",
@@ -296,8 +305,8 @@ export async function publishEpisode(
     return {
       episodeId,
       mode: "manual",
-      published: copies.filter((item) => item.status === "published").length,
-      manual: copies.filter((item) => item.status !== "published").length,
+      published: targets.filter((item) => item.status === "published").length,
+      manual: targets.filter((item) => item.status !== "published").length,
       failed: 0,
       skipped: 0,
       staleRetried: 0,
@@ -319,7 +328,7 @@ export async function publishEpisode(
       ? createPlatformLoginGuard(db, actor.sub, now)
       : options.loginGuard;
 
-  for (const copy of copies) {
+  for (const copy of targets) {
     if (copy.status === "published") {
       skipped += 1;
       continue;

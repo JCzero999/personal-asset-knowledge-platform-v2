@@ -30,8 +30,8 @@ const TOC: readonly AdminTocItem[] = [
   { id: "media-video", label: "视频工位", group: "生产" },
   { id: "media-episodes", label: "内容与发布", group: "生产" },
   { id: "media-leads", label: "线索与需求", group: "生产" },
-  { id: "media-asset-publish", label: "选资产发布", group: "发布" },
   { id: "media-login-status", label: "登录状态", group: "发布" },
+  { id: "media-asset-publish", label: "发布记录与选资产", group: "发布" },
   { id: "media-health", label: "运行状态", group: "发布" },
   { id: "media-rules", label: "运营规则", group: "发布" },
   { id: "media-platforms", label: "平台", group: "发布" },
@@ -105,8 +105,8 @@ export default async function MediaPage() {
 
       <MediaTabs groups={MEDIA_GROUPS}>
         <MediaOverviewSection data={data} />
-        <MediaAssetPublishSection data={data} canWrite={canWrite} />
         <MediaLoginStatusSection data={data} canWrite={canWrite} />
+        <MediaAssetPublishSection data={data} canWrite={canWrite} />
         <MediaHealthSection data={data} />
         <MediaEpisodesSection data={data} canWrite={canWrite} />
         <MediaVideoSection data={data} canWrite={canWrite} />

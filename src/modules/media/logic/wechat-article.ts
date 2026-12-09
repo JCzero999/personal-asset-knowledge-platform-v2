@@ -9,11 +9,13 @@
  */
 
 import { testBaseUrl } from "@/lib/llm-settings";
+import type { MediaDivergence } from "@/lib/media";
 import type { AppDatabase } from "@/server/db/client";
 import {
   resolveLlmConfigWithSource,
   type LlmConfig,
 } from "@/server/services/llm-settings-service";
+import { inspectPolishOutput, POLISH_RULES } from "./divergence";
 import { ensureWechatImageDirectives } from "./wechat-html";
 
 export interface WechatArticleInput {
@@ -22,6 +24,8 @@ export interface WechatArticleInput {
   bodyMarkdown: string;
   /** 平台结构模板的组织要求（ADR-091）；空串或不传表示没有 active 模板。 */
   structurePrompt?: string;
+  /** 内容发散度（ADR-119）：faithful 不调用本生成器；polish 走轻润色。 */
+  divergence?: MediaDivergence;
 }
 
 export interface WechatArticleDeps {
@@ -67,6 +71,15 @@ const SYSTEM_PROMPT = [
   "- 每篇至少 2 张图：1 张 6 步流程图放在开头步骤介绍之后，1 张关键数据或提醒卡放在自查之前。图片单独一行写 ![图里讲什么]({{flow}}) 和 ![图里讲什么]({{data}})，不要编造别的图片地址。",
   "- 全文 900-1600 字。",
   "",
+  "只输出文章正文，不解释你做了什么。",
+].join("\n");
+
+/** 轻度润色（ADR-119）：保留原稿全部句子、段落与 Markdown 结构，只修错别字。 */
+const POLISH_SYSTEM_PROMPT = [
+  "你是中文编辑，负责给公众号文章做轻度润色，不是重写。",
+  POLISH_RULES,
+  "",
+  "排版：保留原稿的 Markdown 结构（标题层级、自然段、清单、自查项都保留）；不要加代码块围栏。",
   "只输出文章正文，不解释你做了什么。",
 ].join("\n");
 
@@ -210,6 +223,7 @@ async function callModel(
   source: string,
   fetchImpl: typeof fetch,
   issues: string[] = [],
+  options: { systemPrompt?: string; temperature?: number } = {},
 ): Promise<string> {
   const url = `${testBaseUrl(config.provider, config.baseUrl)}/chat/completions`;
   const response = await fetchImpl(url, {
@@ -221,10 +235,10 @@ async function callModel(
     body: JSON.stringify({
       model: config.model,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: options.systemPrompt ?? SYSTEM_PROMPT },
         { role: "user", content: buildUserMessage(input, source, issues) },
       ],
-      temperature: 0.75,
+      temperature: options.temperature ?? 0.75,
       max_tokens: MAX_OUTPUT_TOKENS,
       stream: false,
     }),
@@ -276,6 +290,34 @@ export async function generateWechatArticle(
 
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
+    if (input.divergence === "polish") {
+      const limits = {
+        minChars: Math.max(MIN_BODY_CHARS, Math.floor(source.length * 0.5)),
+        maxChars: MAX_BODY_CHARS,
+      };
+      const first = await callModel(config, input, source, fetchImpl, [], {
+        systemPrompt: POLISH_SYSTEM_PROMPT,
+        temperature: 0.3,
+      });
+      const clean = sanitizeWechatArticle(first, input.title);
+      const issues = inspectPolishOutput(clean, source, limits);
+      if (issues.length === 0) {
+        return { body: ensureWechatImageDirectives(clean), source: "llm", note: null };
+      }
+
+      const repaired = await callModel(config, input, source, fetchImpl, issues, {
+        systemPrompt: POLISH_SYSTEM_PROMPT,
+        temperature: 0.3,
+      });
+      const cleanAgain = sanitizeWechatArticle(repaired, input.title);
+      const stillWrong = inspectPolishOutput(cleanAgain, source, limits);
+      if (stillWrong.length === 0) {
+        return { body: ensureWechatImageDirectives(cleanAgain), source: "llm", note: null };
+      }
+
+      return fallback(source, `轻度润色没通过检查：${stillWrong.join("；")}`);
+    }
+
     const first = await callModel(config, input, source, fetchImpl);
     const clean = sanitizeWechatArticle(first, input.title);
     const issues = inspectWechatArticle(clean, source);

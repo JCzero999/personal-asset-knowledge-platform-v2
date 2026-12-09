@@ -1,19 +1,22 @@
 import { and, desc, eq } from "drizzle-orm";
 
 import { ValidationError } from "@/domain/errors";
-import type { MediaCopyStatus, MediaPlatformId } from "@/lib/media";
+import type { MediaCopyStatus, MediaDivergence, MediaPlatformId } from "@/lib/media";
 import { getObject, listObjects } from "@/shared/contracts/object-service";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { mediaCopies, mediaEpisodes, objects } from "@/server/db/schema";
+import { writeAudit } from "@/server/services/audit-service";
 
 import {
+  getCopyOwned,
   listCopies,
   prepareCopies,
   readPreparePlatforms,
   type CopyView,
   type PrepareDeps,
 } from "./copy-service";
+import { readDivergence } from "./divergence";
 import { createEpisode, getEpisode } from "./episode-service";
 import { isRecord, readOptionalIso } from "./fields";
 import { publishEpisode, type MediaBridge, type PublishOutcome } from "./publish-service";
@@ -53,6 +56,8 @@ export interface AssetPublishInput {
   platforms: MediaPlatformId[];
   timing: AssetPublishTiming;
   publishAt: string | null;
+  /** 内容发散度（ADR-119），默认忠实整理。 */
+  divergence: MediaDivergence;
 }
 
 export interface AssetPublishItemResult {
@@ -136,6 +141,8 @@ export function parseAssetPublishInput(
 
   const timing = readTiming(raw.timing);
   const publishAt = readOptionalIso(raw.publishAt, "publishAt");
+  // 发布页默认「忠实整理」：知识型内容不需要发散（ADR-119）。
+  const divergence = readDivergence(raw.divergence) ?? "faithful";
 
   if (timing === "schedule") {
     if (!publishAt) {
@@ -144,13 +151,13 @@ export function parseAssetPublishInput(
     if (Date.parse(publishAt) <= now.getTime()) {
       throw new ValidationError("排期时间要晚于现在", { field: "publishAt" });
     }
-    return { assetIds, platforms, timing, publishAt };
+    return { assetIds, platforms, timing, publishAt, divergence };
   }
 
   if (publishAt) {
     throw new ValidationError("立即发不要再填排期时间", { field: "publishAt" });
   }
-  return { assetIds, platforms, timing, publishAt: null };
+  return { assetIds, platforms, timing, publishAt: null, divergence };
 }
 
 function readLibraryFilter(raw: unknown): "internal" | "external" | undefined {
@@ -272,6 +279,7 @@ export async function publishAssetsFromSelection(
 
       await prepareCopies(db, actor, episode.id, {
         platforms: input.platforms,
+        divergence: input.divergence,
         now,
         deps: options.deps,
       });
@@ -349,6 +357,7 @@ export interface RecentAssetPublish {
   episodeTitle: string;
   platform: MediaPlatformId;
   status: MediaCopyStatus;
+  divergence: MediaDivergence | null;
   externalUrl: string | null;
   error: string | null;
   publishAt: string | null;
@@ -372,6 +381,7 @@ export function listRecentAssetPublishes(
       episodeTitle: mediaEpisodes.title,
       platform: mediaCopies.platform,
       status: mediaCopies.status,
+      divergence: mediaCopies.divergence,
       externalUrl: mediaCopies.externalUrl,
       error: mediaCopies.error,
       publishAt: mediaEpisodes.publishAt,
@@ -395,6 +405,236 @@ export function listRecentAssetPublishes(
     assetTitle: row.assetTitle ?? row.episodeTitle,
     platform: row.platform as MediaPlatformId,
     status: row.status as MediaCopyStatus,
+    divergence: (row.divergence ?? null) as MediaDivergence | null,
     assetId: row.assetId,
   }));
+}
+
+export interface AssetRepublishInput {
+  copyId?: string;
+  channel?: MediaPlatformId;
+  allFailed?: boolean;
+}
+
+export interface AssetRepublishItem {
+  copyId: string;
+  episodeId: string;
+  assetId: string | null;
+  assetTitle: string;
+  platform: MediaPlatformId;
+  divergence: MediaDivergence | null;
+  status: MediaCopyStatus;
+  published: number;
+  manual: number;
+  failed: number;
+  reason: string | null;
+}
+
+export interface AssetRepublishResult {
+  total: number;
+  published: number;
+  manual: number;
+  failed: number;
+  items: AssetRepublishItem[];
+}
+
+/** 只有「失败 / 已暂停 / 等你点」的记录可以重发；已发布和发布中不再动。 */
+const REPUBLISHABLE_STATUSES: readonly MediaCopyStatus[] = [
+  "failed",
+  "paused",
+  "manual",
+];
+
+function readRepublishChannel(raw: unknown): MediaPlatformId | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (
+    raw === "xiaohongshu" ||
+    raw === "wechat_mp" ||
+    raw === "douyin" ||
+    raw === "wechat_channels"
+  ) {
+    return raw;
+  }
+  throw new ValidationError("渠道只能是已接入的平台", { field: "channel" });
+}
+
+function parseRepublishInput(raw: unknown): AssetRepublishInput {
+  if (!isRecord(raw)) throw new ValidationError("请求体不是对象");
+  const allFailed = raw.allFailed === true;
+  const channel = readRepublishChannel(raw.channel);
+  if (allFailed) return { allFailed: true, channel };
+  if (typeof raw.copyId !== "string" || !raw.copyId.trim()) {
+    throw new ValidationError("重发要指定发布记录 id", { field: "copyId" });
+  }
+  return { copyId: raw.copyId.trim(), channel };
+}
+
+interface RepublishTarget {
+  copyId: string;
+  episodeId: string;
+  assetId: string | null;
+  assetTitle: string;
+  platform: MediaPlatformId;
+  divergence: MediaDivergence | null;
+  status: MediaCopyStatus;
+}
+
+function republishTargets(
+  db: AppDatabase,
+  actor: ActorContext,
+  input: AssetRepublishInput,
+): RepublishTarget[] {
+  if (input.allFailed) {
+    const rows = db
+      .select({
+        copyId: mediaCopies.id,
+        episodeId: mediaCopies.episodeId,
+        platform: mediaCopies.platform,
+        divergence: mediaCopies.divergence,
+        status: mediaCopies.status,
+        assetId: mediaEpisodes.sourceId,
+        assetTitle: objects.title,
+        episodeTitle: mediaEpisodes.title,
+      })
+      .from(mediaCopies)
+      .innerJoin(mediaEpisodes, eq(mediaEpisodes.id, mediaCopies.episodeId))
+      .leftJoin(objects, eq(objects.id, mediaEpisodes.sourceId))
+      .where(
+        and(
+          eq(mediaEpisodes.ownerSub, actor.sub),
+          eq(mediaEpisodes.sourceKind, "asset"),
+          eq(mediaCopies.status, "failed"),
+        ),
+      )
+      .orderBy(desc(mediaCopies.updatedAt))
+      .limit(ASSET_PUBLISH_MAX_BATCH)
+      .all();
+
+    return rows.map((row) => ({
+      copyId: row.copyId,
+      episodeId: row.episodeId,
+      assetId: row.assetId,
+      assetTitle: row.assetTitle ?? row.episodeTitle,
+      platform: row.platform as MediaPlatformId,
+      divergence: (row.divergence ?? null) as MediaDivergence | null,
+      status: row.status as MediaCopyStatus,
+    }));
+  }
+
+  const copy = getCopyOwned(db, actor.sub, input.copyId!);
+  if (input.channel && input.channel !== copy.platform) {
+    throw new ValidationError("渠道和这条发布记录的平台不一致", {
+      field: "channel",
+    });
+  }
+  const episode = getEpisode(db, actor.sub, copy.episodeId);
+  return [
+    {
+      copyId: copy.id,
+      episodeId: copy.episodeId,
+      assetId: episode.sourceId,
+      assetTitle: episode.title,
+      platform: copy.platform,
+      divergence: copy.divergence,
+      status: copy.status,
+    },
+  ];
+}
+
+/**
+ * 按渠道重发（ADR-119）。
+ *
+ * 只改这条发布记录的状态，不新建期、不重新生成文案：同一条 `media_copies`
+ * 记录沿用原资产、原文案、原发散度，交给现有 `publishEpisode` 走一遍发布
+ * 规则（登录预检、每日上限、配图、桥接降级）。`copyIds` 让它只尝试这一条；
+ * 其他渠道的记录不动。
+ */
+export async function republishAssetCopies(
+  db: AppDatabase,
+  actor: ActorContext,
+  body: unknown,
+  options: AssetPublishOptions = {},
+): Promise<AssetRepublishResult> {
+  const input = parseRepublishInput(body);
+  const targets = republishTargets(db, actor, input);
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const items: AssetRepublishItem[] = [];
+
+  for (const target of targets) {
+    if (!REPUBLISHABLE_STATUSES.includes(target.status)) {
+      items.push({
+        ...target,
+        status: target.status,
+        published: 0,
+        manual: 0,
+        failed: 0,
+        reason:
+          target.status === "published"
+            ? "这条已经发布，不需要重发"
+            : "这条正在发布中，等这一轮结束再重发",
+      });
+      continue;
+    }
+
+    // 先落「排队中」并留审计，页面轮询能立刻看到状态变化；
+    // 发布结果随后由 publishEpisode 回写同一条记录。
+    db.transaction((tx) => {
+      const database = tx as unknown as AppDatabase;
+      database
+        .update(mediaCopies)
+        .set({ status: "queued", error: null, updatedAt: nowIso })
+        .where(eq(mediaCopies.id, target.copyId))
+        .run();
+      writeAudit(database, {
+        actor,
+        action: "media.copy.republish",
+        targetType: "media_copy",
+        targetId: target.copyId,
+        detail: {
+          platform: target.platform,
+          episodeId: target.episodeId,
+          divergence: target.divergence,
+          scope: input.allFailed ? "all-failed" : "single",
+        },
+        createdAt: nowIso,
+      });
+    });
+
+    try {
+      const outcome = await publishEpisode(db, actor, target.episodeId, {
+        bridge: options.bridge,
+        now,
+        visuals: options.deps?.visuals,
+        copyIds: [target.copyId],
+      });
+      const updated = getCopyOwned(db, actor.sub, target.copyId);
+      items.push({
+        ...target,
+        status: updated.status,
+        published: outcome.published,
+        manual: outcome.manual,
+        failed: outcome.failed,
+        reason: outcome.reason ?? updated.error ?? null,
+      });
+    } catch (error) {
+      const reason = safeError(error);
+      items.push({
+        ...target,
+        status: "failed",
+        published: 0,
+        manual: 0,
+        failed: 1,
+        reason,
+      });
+    }
+  }
+
+  return {
+    total: items.length,
+    published: items.reduce((sum, item) => sum + item.published, 0),
+    manual: items.reduce((sum, item) => sum + item.manual, 0),
+    failed: items.reduce((sum, item) => sum + item.failed, 0),
+    items,
+  };
 }

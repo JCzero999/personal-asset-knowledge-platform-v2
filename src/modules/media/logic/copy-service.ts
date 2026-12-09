@@ -4,6 +4,7 @@ import { DomainError, NotFoundError, ValidationError } from "@/domain/errors";
 import { sanitizePublicUrl } from "@/lib/identity";
 import type {
   MediaCopyStatus,
+  MediaDivergence,
   MediaEpisodeStatus,
   MediaPlatformId,
 } from "@/lib/media";
@@ -23,6 +24,7 @@ import { getEpisode } from "./episode-service";
 import { generateDouyinCopy, type DouyinCopyInput } from "./douyin-copy";
 import { isRecord, readBodyMarkdown, readTitle } from "./fields";
 import { activePlatforms, type MediaPlatform } from "./platforms";
+import { ensureWechatImageDirectives } from "./wechat-html";
 import {
   generateWechatArticle,
   type WechatArticleInput,
@@ -56,6 +58,8 @@ export interface CopyView {
   images: string[];
   /** 生成时实际注入的结构模板 id；未注入时为空数组（ADR-096）。 */
   structureTemplateIds: string[];
+  /** 实际使用的发散度；旧记录或非资产发布路径可以是 null（ADR-119）。 */
+  divergence: MediaDivergence | null;
   collectionId: string | null;
   coverPath: string | null;
   mediaPath: string | null;
@@ -119,6 +123,7 @@ function toView(row: typeof mediaCopies.$inferSelect): CopyView {
     tags: parseTags(row.tags),
     images: parseImages(row.images),
     structureTemplateIds: parseTags(row.structureTemplateIds),
+    divergence: (row.divergence ?? null) as MediaDivergence | null,
     collectionId: row.collectionId,
     coverPath: row.coverPath,
     mediaPath: row.mediaPath,
@@ -173,6 +178,7 @@ function buildCopy(
   collectionId: string | null,
   tagsOverride?: string[],
   structureTemplateIds: string[] = [],
+  divergence: MediaDivergence | undefined = undefined,
 ): typeof mediaCopies.$inferInsert {
   const title = truncateTitle(episode.title, platform.titleMax);
   const generatedTags = tagsOverride
@@ -202,6 +208,7 @@ function buildCopy(
     tags: JSON.stringify(tags),
     images: "[]",
     structureTemplateIds: JSON.stringify(structureTemplateIds),
+    divergence: divergence ?? null,
     collectionId,
     coverPath: null,
     mediaPath: null,
@@ -307,8 +314,45 @@ export interface PrepareDeps {
 export interface PrepareOptions {
   /** 目标平台；不传时沿用已有文案的平台，没有文案时用全部已接入图文平台。 */
   platforms?: MediaPlatformId[];
+  /**
+   * 内容发散度（ADR-119）。不传表示沿用旧路径（有模板 / 公众号才走模型改写），
+   * 传 `faithful` 时完全不调用模型，只做排版。
+   */
+  divergence?: MediaDivergence;
   now?: Date;
   deps?: PrepareDeps;
+}
+
+/** 去掉正文第一行的 H1 标题，避免公众号正文重复标题；与生成器同一口径。 */
+function stripLeadingTitle(markdown: string, title: string): string {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const firstIndex = lines.findIndex((line) => line.trim() !== "");
+  if (firstIndex === -1) return markdown;
+  const first = lines[firstIndex].trim();
+  if (/^#\s+/.test(first) && first.replace(/^#\s+/, "").trim() === title.trim()) {
+    lines.splice(firstIndex, 1);
+    return lines.join("\n").trim();
+  }
+  return markdown.trim();
+}
+
+/**
+ * 忠实整理：不调用模型，不增删原文观点与段落。
+ *
+ * 公众号保留 Markdown 原文，只去掉重复标题并补齐配图占位（排版）；
+ * 小红书 / 抖音去掉 Markdown 记号，正文不按平台字数截断——截断留给
+ * 发布时的 `fitCopyBody`，避免在生成阶段就悄悄删掉原文后半段。
+ */
+function faithfulBody(
+  episode: { title: string; bodyMarkdown: string },
+  platform: MediaPlatform,
+  plain: string,
+): string {
+  if (platform.id === "wechat_mp") {
+    const source = stripLeadingTitle(episode.bodyMarkdown, episode.title);
+    return ensureWechatImageDirectives(source) || episode.bodyMarkdown;
+  }
+  return plain;
 }
 
 async function contentForPlatform(
@@ -316,9 +360,20 @@ async function contentForPlatform(
   episode: { title: string; topicText: string; bodyMarkdown: string },
   platform: MediaPlatform,
   structurePrompt: string,
+  divergence: MediaDivergence | undefined,
   deps: PrepareDeps | undefined,
 ): Promise<{ body: string; tags?: string[]; usedStructure: boolean }> {
-  const plain = markdownToPlain(episode.bodyMarkdown).slice(0, platform.bodyMax);
+  const plainFull = markdownToPlain(episode.bodyMarkdown);
+
+  // 忠实整理：不调用模型，不做任何改写。
+  if (divergence === "faithful") {
+    return {
+      body: faithfulBody(episode, platform, plainFull),
+      usedStructure: false,
+    };
+  }
+
+  const plain = plainFull.slice(0, platform.bodyMax);
 
   if (platform.id === "douyin") {
     const input: DouyinCopyInput = {
@@ -327,6 +382,7 @@ async function contentForPlatform(
       bodyMarkdown: episode.bodyMarkdown,
       fallbackBody: plain,
       structurePrompt,
+      divergence,
     };
     const generated = deps?.douyinCopy
       ? await deps.douyinCopy(input)
@@ -338,13 +394,17 @@ async function contentForPlatform(
     };
   }
 
-  if (platform.id === "xiaohongshu" && structurePrompt.trim()) {
+  if (
+    platform.id === "xiaohongshu" &&
+    (structurePrompt.trim() || divergence === "polish")
+  ) {
     const input: XiaohongshuCopyInput = {
       title: episode.title,
       topicText: episode.topicText,
       bodyMarkdown: episode.bodyMarkdown,
       fallbackBody: plain,
       structurePrompt,
+      divergence,
     };
     const generated = deps?.xiaohongshuCopy
       ? await deps.xiaohongshuCopy(input)
@@ -364,6 +424,7 @@ async function contentForPlatform(
     topicText: episode.topicText,
     bodyMarkdown: episode.bodyMarkdown,
     structurePrompt,
+    divergence,
   };
   if (deps?.wechatArticle) {
     const generated = await deps.wechatArticle(input);
@@ -460,6 +521,7 @@ export async function prepareCopies(
       episode,
       platform,
       structure?.prompt ?? "",
+      options.divergence,
       options.deps,
     );
     // 只有最终正文确实由模型按模板生成时才记归属；模型失败退回原文时不记。
@@ -476,6 +538,7 @@ export async function prepareCopies(
         platform.id === "wechat_mp" ? wechatDefaultCollection?.id ?? null : null,
         content.tags,
         structureTemplateIds,
+        options.divergence,
       ),
     );
   }
@@ -521,6 +584,8 @@ export async function prepareCopies(
             body: fresh.body,
             tags: fresh.tags,
             structureTemplateIds: fresh.structureTemplateIds,
+            // 没显式传新档位时保留这条记录原来的档位，不要刷新一次就清空。
+            divergence: options.divergence ?? existing.divergence,
             status: queuedStatus,
             updatedAt: nowIso,
             ...(collectionId ? { collectionId } : {}),

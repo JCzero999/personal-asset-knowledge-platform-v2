@@ -27,10 +27,10 @@ export const MEDIA_GROUPS: readonly MediaGroupDef[] = [
   {
     id: "publish",
     label: "发布",
-    summary: "选资产、登录状态、排期与发布记录",
+    summary: "登录状态、发布记录、选资产与运营规则",
     anchors: [
-      "media-asset-publish",
       "media-login-status",
+      "media-asset-publish",
       "media-health",
       "media-rules",
       "media-platforms",

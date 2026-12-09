@@ -1,3 +1,14 @@
+## 2026-12-09（发布页改版：自动刷新、按渠道重发与内容发散度）
+
+- 问题：V7.1 发到抖音 / 公众号 / 小红书后，最近提交表状态混排、抖音列名被挤成竖排；提交后页面不自动更新；失败渠道不能单条重发；知识型内容被整段改写。见 ADR-119。
+- 布局：发布 Tab 固定为登录状态 → 最近发布记录 → 选资产发布，复用原 `media-asset-publish` 锚点，不新增卫星；平台列 74px 不换行，长错误 2 行截断可展开，状态彩色徽标；1440 表格不横向滚动，≤800px 改卡片布局并用 `data-label` 保留字段名与重发按钮。
+- 自动刷新：新增只读 `GET /api/admin/media/asset-publish/recent`；排队 / 发布中 5 秒、空闲 20 秒轮询，页面隐藏暂停，显示「x 秒前更新」；提交或重发后即时刷新。
+- 按渠道重发：新增 `POST /api/admin/media/asset-publish/republish`，支持单条 `{copyId, channel}` 与 `{allFailed: true}`（≤20 条）；只接受失败 / 暂停 / 等你点；先置 `queued` 并写审计 `media.copy.republish`，再用 `publishEpisode` 的 `copyIds` 走原规则，不新建期、不重新生成、不动其他渠道。
+- 发散度：新增 `faithful` 忠实整理（资产发布默认）/ `polish` 轻度润色 / `creative` 发散创作，持久化到 `media_copies.divergence`（迁移 `0052`，`0051` 留给并行分支）。忠实模式完全不调用模型，公众号保留原文去重复标题，小红书 / 抖音用完整纯文本、生成阶段不截断；润色走共用规则并检查原句 / 段落 / 数字 / 步骤，不合格回退；创作路径不变。
+- 真实库：`0052` 已应用（备份 `data/app.db.bak-2026-12-09T15-32-43-385Z`，`__drizzle_migrations=52`）。
+- 验证：`scripts/verify-media-publish.mjs` 用真实库副本 + mock 身份 + 独立端口 + 空桥接；顺序 111 < 833 < 1213、平台列 74px nowrap、1440 不横向滚动、发布中 → 已发布自动刷新、重发后数据库 `failed → manual` 且审计存在、忠实模式 4/4 要点且无新增词、移动端 7 个字段标签齐全、console error 0；截图 `docs/screenshots/media-publish-*.png`。
+- 测试：全量 155 文件 / 1695 条通过、5 跳过；lint 0 error（24 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度通过。不 push。
+
 ## 2026-12-09（运营河系：自媒体卫星抽屉变成可操作功能面板）
 
 - 问题：地月视角点开自媒体卫星，抽屉只有标题、一句描述和只读摘要，「进入功能」「打开所属页面」两个按钮都跳回列表，等于在抽屉里什么都做不了。见 ADR-115。
