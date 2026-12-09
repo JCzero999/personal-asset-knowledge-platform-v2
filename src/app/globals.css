@@ -15820,3 +15820,905 @@ a.import-extract-item-name:hover {
   flex-wrap: wrap;
   gap: var(--sp-3);
 }
+
+/* ============================================================
+   运营河系视图（ADR-110）
+   ------------------------------------------------------------
+   列表 / 河系切换 + 河系 → 星系 → 地月 → 抽屉四层。
+   只用静态 DOM、CSS transform 与主题 token；没有 WebGL。
+   ============================================================ */
+
+.og-switch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  position: relative;
+}
+
+.og-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.og-view[hidden] {
+  display: none;
+}
+
+.og-switch-bar {
+  align-self: flex-end;
+  background: var(--glass);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  box-shadow: var(--shadow-card);
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  position: sticky;
+  top: var(--sp-3);
+  z-index: 24;
+}
+
+.og-switch-button {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: var(--r-pill);
+  color: var(--text-3);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--fs-12);
+  gap: 6px;
+  padding: 7px 13px;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.og-switch-button:hover {
+  color: var(--text-1);
+}
+
+.og-switch-button.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: var(--fw-semibold);
+}
+
+.og-switch-button:focus-visible,
+.og-mobile-hint-action:focus-visible,
+.og-tool-button:focus-visible,
+.og-breadcrumb-link:focus-visible,
+.og-node:focus-visible,
+.og-planet:focus-visible,
+.og-satellite:focus-visible,
+.og-radar-dot:focus-visible,
+.og-drawer-close:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.og-mobile-hint {
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  display: none;
+  flex-wrap: wrap;
+  font-size: var(--fs-12);
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.og-mobile-hint-action {
+  background: none;
+  border: 0;
+  color: var(--accent-text);
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.og-galaxy {
+  background:
+    radial-gradient(circle at 50% 45%, var(--accent-soft), transparent 62%),
+    radial-gradient(circle at 16% 18%, var(--surface-2), transparent 40%),
+    var(--void-deep);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  min-height: 640px;
+  overflow: hidden;
+  padding: var(--sp-4);
+  position: relative;
+}
+
+.og-galaxy-loading {
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  margin: 0;
+  padding: var(--sp-10) var(--sp-4);
+  text-align: center;
+}
+
+.og-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  justify-content: space-between;
+  position: relative;
+  z-index: 6;
+}
+
+.og-breadcrumb {
+  align-items: center;
+  color: var(--text-3);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--fs-12);
+  gap: 2px;
+  min-width: 0;
+}
+
+.og-breadcrumb-item {
+  align-items: center;
+  display: inline-flex;
+  gap: 2px;
+}
+
+.og-breadcrumb-sep {
+  color: var(--text-3);
+  margin: 0 2px;
+  opacity: 0.7;
+}
+
+.og-breadcrumb-link {
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  cursor: pointer;
+  font: inherit;
+  padding: 2px 5px;
+}
+
+.og-breadcrumb-link:hover {
+  background: var(--hover);
+  color: var(--accent-text);
+}
+
+.og-breadcrumb-current {
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+  padding: 2px 3px;
+}
+
+.og-level-chip {
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.06em;
+  margin-left: var(--sp-2);
+  padding: 2px 9px;
+}
+
+.og-toolbar-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.og-tool-button {
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--fs-12);
+  gap: 6px;
+  padding: 6px 12px;
+}
+
+.og-tool-button:hover {
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+.og-tool-button.is-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-contrast);
+  font-weight: var(--fw-semibold);
+}
+
+.og-canvas {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-4) 0 var(--sp-10);
+  position: relative;
+}
+
+.og-stage {
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+  position: relative;
+  width: min(100%, 760px);
+}
+
+.og-arrows {
+  height: 100%;
+  inset: 0;
+  overflow: visible;
+  position: absolute;
+  width: 100%;
+}
+
+.og-arc {
+  fill: none;
+  opacity: 0.9;
+  stroke: var(--line-strong);
+  stroke-width: 0.45;
+}
+
+.og-chord {
+  fill: none;
+  opacity: 0.45;
+  stroke: var(--accent);
+  stroke-dasharray: 1.4 1.2;
+  stroke-width: 0.4;
+}
+
+.og-arrow-head {
+  fill: var(--accent);
+}
+
+/* ---- 河系：中心黑洞与词云 ---- */
+.og-blackhole {
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  isolation: isolate;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 52%;
+  z-index: 1;
+}
+
+.og-blackhole-ring {
+  animation: og-spin 52s linear infinite;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0 52%,
+    var(--accent) 70%,
+    var(--accent-strong) 80%,
+    transparent 92%
+  );
+  border-radius: 50%;
+  inset: 2%;
+  opacity: 0.32;
+  position: absolute;
+  -webkit-mask: radial-gradient(circle, transparent 0 60%, black 66% 78%, transparent 80%);
+  mask: radial-gradient(circle, transparent 0 60%, black 66% 78%, transparent 80%);
+}
+
+.og-blackhole-disc {
+  background: radial-gradient(
+    circle at 50% 46%,
+    var(--void-deep) 0 40%,
+    var(--surface-3) 52%,
+    var(--surface-2) 62%,
+    transparent 74%
+  );
+  border-radius: 50%;
+  box-shadow: 0 0 70px var(--accent-soft), inset 0 0 60px var(--accent-soft);
+  inset: 0;
+  position: absolute;
+}
+
+.og-wordcloud {
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: 2;
+}
+
+.og-word {
+  color: var(--text-2);
+  font-weight: 600;
+  line-height: 1.2;
+  max-width: 40%;
+  overflow-wrap: anywhere;
+  position: absolute;
+  text-align: center;
+  text-shadow: 0 1px 8px var(--void-deep);
+  transform: translate(-50%, -50%);
+}
+
+.og-word[data-category="hot"] { color: var(--danger-fg); }
+.og-word[data-category="tool"] { color: var(--accent-text); }
+.og-word[data-category="policy"] { color: var(--warn-fg); }
+.og-word[data-category="frontier"] { color: var(--info-fg); }
+.og-word[data-category="career"] { color: var(--green-600); }
+
+.og-blackhole-state {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  left: 50%;
+  margin: 0;
+  position: absolute;
+  text-align: center;
+  top: calc(50% + 46px);
+  transform: translateX(-50%);
+  z-index: 3;
+}
+
+.og-blackhole-link {
+  bottom: 18%;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  left: 50%;
+  letter-spacing: 0.08em;
+  position: absolute;
+  text-decoration: none;
+  transform: translateX(-50%);
+  z-index: 3;
+}
+
+.og-blackhole-link:hover {
+  color: var(--accent-text);
+}
+
+/* ---- 河系：六个节点 ---- */
+.og-node {
+  align-items: center;
+  backdrop-filter: blur(var(--glass-blur));
+  background: var(--glass);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  color: var(--text-1);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 4px;
+  padding: var(--sp-3) var(--sp-2);
+  position: absolute;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+  width: clamp(84px, 14%, 118px);
+  z-index: 3;
+}
+
+.og-node:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft), var(--shadow-lift);
+  transform: translate(-50%, -50%) scale(1.05);
+}
+
+.og-node strong {
+  font-size: var(--fs-13);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.og-node-icon {
+  align-items: center;
+  background: var(--accent-soft);
+  border-radius: 50%;
+  color: var(--accent-text);
+  display: inline-flex;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+
+.og-node-tagline {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1.35;
+}
+
+/* ---- 星系 / 地月：核心与轨道 ---- */
+.og-orbit {
+  border: 1px dashed var(--line);
+  border-radius: 50%;
+  left: 50%;
+  opacity: 0.45;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.og-orbit-outer {
+  aspect-ratio: 1 / 1;
+  width: 66%;
+}
+
+.og-orbit-inner {
+  animation: og-spin 64s linear infinite;
+  aspect-ratio: 1 / 1;
+  border-style: solid;
+  opacity: 0.22;
+  width: 44%;
+}
+
+.og-core {
+  align-items: center;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+  left: 50%;
+  max-width: 240px;
+  min-width: 140px;
+  padding: 8%;
+  position: absolute;
+  text-align: center;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 32%;
+  z-index: 2;
+}
+
+.og-core.is-star,
+.og-core.is-planet {
+  background: radial-gradient(circle at 50% 45%, var(--accent-soft), var(--surface) 64%, transparent 76%);
+  box-shadow: 0 0 48px var(--accent-soft), inset 0 0 0 1px var(--line-strong);
+}
+
+.og-core-icon {
+  align-items: center;
+  color: var(--accent-text);
+  display: inline-flex;
+  justify-content: center;
+}
+
+.og-core strong {
+  font-size: var(--fs-16);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.og-core span {
+  color: var(--text-3);
+  display: -webkit-box;
+  font-size: var(--fs-11);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.og-planet,
+.og-satellite {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  color: var(--text-1);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 3px;
+  padding: var(--sp-2);
+  position: absolute;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  width: clamp(74px, 13%, 110px);
+  z-index: 3;
+}
+
+.og-planet:hover,
+.og-satellite:hover {
+  background: var(--hover);
+}
+
+.og-planet-dot,
+.og-satellite-dot {
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 14px var(--accent);
+  height: 12px;
+  width: 12px;
+}
+
+.og-satellite-dot {
+  height: 8px;
+  width: 8px;
+}
+
+.og-planet strong,
+.og-satellite strong {
+  font-size: var(--fs-12);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.og-planet-meta,
+.og-satellite-meta {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.04em;
+}
+
+/* ---- 位置雷达 ---- */
+.og-radar {
+  align-items: center;
+  background: var(--glass);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  bottom: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--sp-2);
+  position: absolute;
+  right: var(--sp-2);
+  z-index: 5;
+}
+
+.og-radar-title {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.08em;
+}
+
+.og-radar-level {
+  color: var(--accent-text);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+}
+
+.og-radar-disk {
+  aspect-ratio: 1 / 1;
+  position: relative;
+  width: 96px;
+}
+
+.og-radar-ring {
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  inset: 12%;
+  position: absolute;
+}
+
+.og-radar-center {
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 10px var(--accent);
+  height: 8px;
+  left: 50%;
+  margin: -4px 0 0 -4px;
+  position: absolute;
+  top: 50%;
+  width: 8px;
+}
+
+.og-radar-dot {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 20px;
+}
+
+.og-radar-dot span {
+  background: var(--line-strong);
+  border-radius: 50%;
+  display: block;
+  height: 7px;
+  margin: 6.5px;
+  width: 7px;
+}
+
+.og-radar-dot:hover span {
+  background: var(--accent-text);
+}
+
+.og-radar-dot.is-current span {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+/* ---- 右侧抽屉 ---- */
+.og-drawer {
+  animation: og-drawer-in 180ms ease-out;
+  background: var(--surface);
+  border-left: 1px solid var(--line-strong);
+  bottom: 0;
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  overflow-y: auto;
+  padding: var(--sp-5);
+  position: fixed;
+  right: 0;
+  top: 0;
+  width: min(420px, 92vw);
+  z-index: 80;
+}
+
+.og-drawer-head {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--sp-3);
+  justify-content: space-between;
+}
+
+.og-drawer-kicker {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.08em;
+  margin: 0;
+}
+
+.og-drawer-close {
+  align-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--text-2);
+  cursor: pointer;
+  display: inline-flex;
+  height: 30px;
+  justify-content: center;
+  width: 30px;
+}
+
+.og-drawer-close:hover {
+  color: var(--text-1);
+}
+
+.og-drawer-title {
+  font-size: var(--fs-20);
+  line-height: 1.25;
+  margin: 0;
+}
+
+.og-drawer-desc {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-body);
+  margin: 0;
+}
+
+.og-drawer-summary {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--sp-3);
+}
+
+.og-drawer-summary-label {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.08em;
+  margin: 0 0 var(--sp-1);
+}
+
+.og-drawer-summary-text {
+  color: var(--text-1);
+  font-size: var(--fs-13);
+  line-height: var(--lh-ui);
+  margin: 0;
+}
+
+.og-drawer-summary-text.is-error {
+  color: var(--danger-fg);
+}
+
+.og-drawer-summary-text.is-empty {
+  color: var(--text-3);
+}
+
+.og-drawer-summary-source {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  margin: var(--sp-2) 0 0;
+}
+
+.og-drawer-review {
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-top: var(--sp-3);
+}
+
+.og-drawer-empty,
+.og-drawer-notice {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  margin: 0;
+}
+
+.og-drawer-notice {
+  color: var(--accent-text);
+}
+
+.og-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.og-review-row {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.og-review-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.og-review-copy strong {
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.og-review-copy span {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.og-review-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.og-review-button {
+  font-size: var(--fs-11);
+  height: 28px;
+  padding: 0 10px;
+}
+
+.og-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: auto;
+  padding-top: var(--sp-3);
+}
+
+@keyframes og-spin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes og-drawer-in {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@media (max-width: 720px) {
+  .og-mobile-hint {
+    display: flex;
+  }
+
+  .og-galaxy {
+    min-height: 0;
+    padding: var(--sp-3);
+  }
+
+  .og-canvas {
+    padding-bottom: var(--sp-16);
+  }
+
+  .og-stage {
+    width: 100%;
+  }
+
+  .og-node {
+    gap: 2px;
+    padding: 6px 4px;
+    width: 84px;
+  }
+
+  .og-node strong {
+    font-size: var(--fs-12);
+  }
+
+  .og-node-tagline {
+    display: none;
+  }
+
+  .og-node-icon {
+    height: 24px;
+    width: 24px;
+  }
+
+  .og-core {
+    min-width: 120px;
+    width: 34%;
+  }
+
+  .og-core span {
+    -webkit-line-clamp: 2;
+  }
+
+  .og-planet,
+  .og-satellite {
+    padding: 4px;
+    width: 68px;
+  }
+
+  .og-planet-meta,
+  .og-satellite-meta {
+    display: none;
+  }
+
+  .og-radar {
+    padding: 6px;
+  }
+
+  .og-radar-disk {
+    width: 72px;
+  }
+
+  .og-wordcloud .og-word:nth-child(n + 9) {
+    display: none;
+  }
+
+  /* 移动端节点间距小，词云会压住节点标签；保留黑洞与入口，不铺词。 */
+  .og-wordcloud {
+    display: none;
+  }
+
+  .og-blackhole-state {
+    top: 52%;
+  }
+
+  .og-drawer {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .og-blackhole-ring,
+  .og-orbit-inner {
+    animation: none;
+  }
+
+  .og-drawer {
+    animation: none;
+  }
+
+  .og-node,
+  .og-switch-button {
+    transition: none;
+  }
+}

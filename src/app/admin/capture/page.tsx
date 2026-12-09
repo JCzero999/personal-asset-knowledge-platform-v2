@@ -108,10 +108,16 @@ export default async function CapturePage() {
         </div>
       </section>
 
-      {canWrite ? <CaptureWechatForm /> : null}
+      <div className="admin-anchor" id="capture-wechat">
+        {canWrite ? <CaptureWechatForm /> : null}
+      </div>
       {canWrite ? <CaptureFetchForm /> : null}
 
-      <section className="panel admin-table-panel" aria-labelledby="capture-list-heading">
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="capture-list"
+        aria-labelledby="capture-list-heading"
+      >
         <div className="panel-heading">
           <div>
             <h2 id="capture-list-heading">待处理素材</h2>
@@ -190,7 +196,11 @@ export default async function CapturePage() {
         )}
       </section>
 
-      <section className="panel admin-table-panel" aria-labelledby="capture-runs-heading">
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="capture-runs"
+        aria-labelledby="capture-runs-heading"
+      >
         <div className="panel-heading">
           <div>
             <h2 id="capture-runs-heading">最近抓取记录</h2>
@@ -241,7 +251,11 @@ export default async function CapturePage() {
         )}
       </section>
 
-      <section className="panel admin-table-panel" aria-labelledby="capture-platform-heading">
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="capture-platform"
+        aria-labelledby="capture-platform-heading"
+      >
         <div className="panel-heading">
           <div>
             <h2 id="capture-platform-heading">平台能力与边界</h2>

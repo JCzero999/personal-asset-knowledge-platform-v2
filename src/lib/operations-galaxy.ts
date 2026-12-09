@@ -1,0 +1,943 @@
+/**
+ * 运营「河系视图」的配置与纯函数（ADR-110）。
+ *
+ * 六个运营环节 = 河系里的六个大节点；每个节点有若干行星（子区域），
+ * 每颗行星有若干卫星（功能块）。列表视图（`/admin/media` 的三段 Tab）
+ * 与河系视图共用 `MEDIA_GROUPS`，不另写一套分区。
+ *
+ * 这里只放数据与纯计算：坐标、面包屑、视图偏好、摘要提取。
+ * 组件不自己写死节点，新增节点 / 行星 / 卫星只改这个文件。
+ */
+import { MEDIA_GROUPS } from "@/lib/media-groups";
+
+export const OPERATIONS_VIEW_STORAGE_KEY = "pakp.operations-view";
+export const OPERATIONS_VIEWS = ["list", "galaxy"] as const;
+export type OperationsView = (typeof OPERATIONS_VIEWS)[number];
+export const DEFAULT_OPERATIONS_VIEW: OperationsView = "list";
+
+export function normalizeOperationsView(value: unknown): OperationsView {
+  return value === "galaxy" ? "galaxy" : "list";
+}
+
+export function readStoredOperationsView(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+): OperationsView {
+  if (!storage) return DEFAULT_OPERATIONS_VIEW;
+  try {
+    return normalizeOperationsView(storage.getItem(OPERATIONS_VIEW_STORAGE_KEY));
+  } catch {
+    return DEFAULT_OPERATIONS_VIEW;
+  }
+}
+
+export function writeStoredOperationsView(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  view: OperationsView,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(OPERATIONS_VIEW_STORAGE_KEY, view);
+  } catch {
+    // 隐私模式 / 配额满：记不住选择不影响当前会话。
+  }
+}
+
+/**
+ * 首屏选哪个视图：
+ * - 带锚点进入（旧深链）→ 列表，保证锚点能落位；
+ * - 移动端 → 列表，并提示可切河系；
+ * - 其余按上次选择，默认列表。
+ */
+export function resolveInitialOperationsView(input: {
+  stored: OperationsView;
+  isMobile: boolean;
+  hash: string;
+}): OperationsView {
+  if (input.hash.trim() !== "") return "list";
+  if (input.isMobile) return "list";
+  return input.stored;
+}
+
+/** 河系节点顺序（顺时针）。闭环流向按这个顺序画弧。 */
+export const OPERATIONS_NODE_IDS = [
+  "ai-news",
+  "demand",
+  "packs",
+  "media",
+  "delivery",
+  "capture",
+] as const;
+export type OperationsNodeId = (typeof OPERATIONS_NODE_IDS)[number];
+
+/** 「AI 热点 / 内容抓取 → 需求主题 → 生成知识包 → 自媒体运营 → 交付与经营 → 回到采集」。 */
+export const OPERATIONS_FLOW_EDGES = [
+  ["ai-news", "demand"],
+  ["capture", "demand"],
+  ["demand", "packs"],
+  ["packs", "media"],
+  ["media", "delivery"],
+  ["delivery", "capture"],
+] as const satisfies readonly (readonly [OperationsNodeId, OperationsNodeId])[];
+
+/** 只读摘要：打开卫星抽屉时按需请求现有接口，不再新增数据表。 */
+export interface GalaxySummary {
+  path: string;
+  describe: (data: unknown) => string | null;
+}
+
+export type GalaxyQuickActionKind = "demand-review" | "radar-review";
+
+export interface GalaxyQuickAction {
+  kind: GalaxyQuickActionKind;
+  /** 待审列表接口。 */
+  listPath: string;
+  /** 单条动作接口。 */
+  actionPath: (id: string) => string;
+  /** 动作请求体；`dismiss` 在需求里表示拒绝。 */
+  body: (action: "approve" | "dismiss") => Record<string, unknown>;
+  labels: { approve: string; dismiss: string };
+}
+
+export interface GalaxySatellite {
+  id: string;
+  label: string;
+  description: string;
+  /** 跳到现有页面 / 锚点，不复制功能。 */
+  href: string;
+  summary?: GalaxySummary;
+  quickAction?: GalaxyQuickAction;
+}
+
+export interface GalaxyPlanet {
+  id: string;
+  label: string;
+  summary: string;
+  satellites: readonly GalaxySatellite[];
+  /** 未单独指定摘要的卫星沿用行星摘要。 */
+  summarySource?: GalaxySummary;
+}
+
+export type GalaxyIcon =
+  | "operations"
+  | "sparkles"
+  | "search"
+  | "file"
+  | "archive"
+  | "inbox"
+  | "grid"
+  | "workflow";
+
+export interface GalaxyNode {
+  id: OperationsNodeId;
+  label: string;
+  shortLabel: string;
+  tagline: string;
+  href: string;
+  icon: GalaxyIcon;
+  summary: GalaxySummary;
+  planets: readonly GalaxyPlanet[];
+}
+
+/* ------------------------------------------------------------------ */
+/* 摘要提取：只读、宽容，接口缺字段时返回 null，不抛错。               */
+/* ------------------------------------------------------------------ */
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function asArray(value: unknown): unknown[] | null {
+  return Array.isArray(value) ? value : null;
+}
+
+function yuan(fen: number | null): string {
+  if (fen === null) return "—";
+  return `¥${(fen / 100).toFixed(2)}`;
+}
+
+const describeDemand: GalaxySummary = {
+  path: "/api/admin/demand-topics",
+  describe(data) {
+    const counts = asRecord(asRecord(data)?.counts);
+    const pending = asNumber(counts?.pending);
+    const approved = asNumber(counts?.approved);
+    const rejected = asNumber(counts?.rejected);
+    if (pending === null && approved === null && rejected === null) return null;
+    return `待审核 ${pending ?? 0} · 已通过 ${approved ?? 0} · 已拒绝 ${rejected ?? 0}`;
+  },
+};
+
+const describeRadar: GalaxySummary = {
+  path: "/api/admin/radar",
+  describe(data) {
+    const counts = asRecord(asRecord(data)?.counts);
+    const pending = asNumber(counts?.pending);
+    const promoted = asNumber(counts?.promoted);
+    if (pending === null && promoted === null) return null;
+    return `待审候选 ${pending ?? 0} · 已转需求 ${promoted ?? 0}`;
+  },
+};
+
+const describeKeywordCloud: GalaxySummary = {
+  path: "/api/admin/keyword-cloud",
+  describe(data) {
+    const snapshot = asRecord(asRecord(data)?.snapshot);
+    const words = asArray(snapshot?.words);
+    if (!words) return null;
+    const date = typeof snapshot?.date === "string" ? snapshot.date : null;
+    const stale = snapshot?.stale === true ? " · 沿用上一份" : "";
+    return `${words.length} 个词${date ? ` · 快照 ${date}` : ""}${stale}`;
+  },
+};
+
+const describeAiNews: GalaxySummary = {
+  path: "/api/admin/ai-news?limit=50",
+  describe(data) {
+    const record = asRecord(data);
+    const summary = asRecord(record?.summary);
+    const today = asNumber(summary?.todayCount);
+    const items = asArray(record?.items);
+    if (today === null && !items) return null;
+    return `今日抓取 ${today ?? 0} 条 · 列表 ${items?.length ?? 0} 条`;
+  },
+};
+
+const describeCapture: GalaxySummary = {
+  path: "/api/admin/capture?limit=50",
+  describe(data) {
+    const summary = asRecord(asRecord(data)?.summary);
+    const total = asNumber(summary?.total);
+    const today = asNumber(summary?.todayFetched);
+    if (total === null && today === null) return null;
+    return `素材 ${total ?? 0} 条 · 今日新增 ${today ?? 0} 条`;
+  },
+};
+
+const describePacks: GalaxySummary = {
+  path: "/api/admin/generated-packs",
+  describe(data) {
+    const items = asArray(asRecord(data)?.items);
+    if (!items) return null;
+    return `已生成 ${items.length} 份知识包`;
+  },
+};
+
+const describeDelivery: GalaxySummary = {
+  path: "/api/admin/delivery",
+  describe(data) {
+    const analysis = asRecord(asRecord(data)?.analysis);
+    const revenue = asNumber(analysis?.revenueFen);
+    const cost = asNumber(analysis?.costFen);
+    const net = asNumber(analysis?.netFen);
+    if (revenue === null && cost === null && net === null) return null;
+    return `本月收入 ${yuan(revenue)} · 开支 ${yuan(cost)} · 净额 ${yuan(net)}`;
+  },
+};
+
+const describeCosts: GalaxySummary = {
+  path: "/api/admin/costs",
+  describe(data) {
+    const channels = asArray(asRecord(data)?.channels);
+    const first = asRecord(channels?.[0]);
+    if (!first) return null;
+    const name = typeof first.name === "string" ? first.name : "模型余额";
+    const balance = asNumber(first.balanceFen);
+    const today = asNumber(first.todayConsumptionFen);
+    const seven = asNumber(first.sevenDayConsumptionFen);
+    return `${name} 余额 ${yuan(balance)} · 今日 ${yuan(today)} · 近 7 天 ${yuan(seven)}`;
+  },
+};
+
+const describeMedia: GalaxySummary = {
+  path: "/api/admin/media",
+  describe(data) {
+    const record = asRecord(data);
+    const today = asRecord(record?.today);
+    const leadCounts = asRecord(record?.leadCounts);
+    const views = asNumber(today?.views);
+    const likes = asNumber(today?.likes);
+    const comments = asNumber(today?.comments);
+    const collects = asNumber(today?.collects);
+    const shares = asNumber(today?.shares);
+    const pending = asNumber(leadCounts?.pending);
+    if (views === null && likes === null && pending === null) return null;
+    const interactions = (likes ?? 0) + (comments ?? 0) + (collects ?? 0) + (shares ?? 0);
+    return `今日阅读 ${views ?? 0} · 互动 ${interactions} · 待处理线索 ${pending ?? 0}`;
+  },
+};
+
+const demandReview: GalaxyQuickAction = {
+  kind: "demand-review",
+  listPath: "/api/admin/demand-topics?status=pending",
+  actionPath: (id) => `/api/admin/demand-topics/${encodeURIComponent(id)}`,
+  body: (action) => ({ status: action === "approve" ? "approved" : "rejected" }),
+  labels: { approve: "通过", dismiss: "拒绝" },
+};
+
+const radarReview: GalaxyQuickAction = {
+  kind: "radar-review",
+  listPath: "/api/admin/radar",
+  actionPath: (id) => `/api/admin/radar/candidates/${encodeURIComponent(id)}`,
+  body: (action) => ({ action }),
+  labels: { approve: "通过", dismiss: "忽略" },
+};
+
+/* ------------------------------------------------------------------ */
+/* 六个节点                                                           */
+/* ------------------------------------------------------------------ */
+
+const DEMAND_NODE: GalaxyNode = {
+  id: "demand",
+  label: "需求主题",
+  shortLabel: "需求",
+  tagline: "题目从哪来、先审哪一条",
+  href: "/admin/demand-topics",
+  icon: "inbox",
+  summary: describeDemand,
+  planets: [
+    {
+      id: "radar",
+      label: "选题雷达",
+      summary: "公开信号里筛出来的候选；通过后变成待审核需求。",
+      summarySource: describeRadar,
+      satellites: [
+        {
+          id: "radar-candidates",
+          label: "待审候选",
+          description: "最近一轮雷达收集到的候选，可通过或忽略；通过只生成待审核需求。",
+          href: "/admin/demand-topics#demand-radar",
+          summary: describeRadar,
+          quickAction: radarReview,
+        },
+        {
+          id: "radar-keywords",
+          label: "关键词设置",
+          description: "决定雷达盯哪些词；词云里点词也能加到雷达关键词。",
+          href: "/admin/demand-topics#demand-radar",
+        },
+      ],
+    },
+    {
+      id: "queue",
+      label: "需求队列",
+      summary: "所有题目按收集时间排队，未通过的不当成确定需求。",
+      satellites: [
+        {
+          id: "demand-pending",
+          label: "待审核",
+          description: "只列出待审核题目；通过 / 拒绝都会写审核人与时间。",
+          href: "/admin/demand-topics#demand-queue",
+          summary: describeDemand,
+          quickAction: demandReview,
+        },
+        {
+          id: "demand-history",
+          label: "审核记录",
+          description: "已通过、已拒绝的题目仍留在队列里，可按状态切换查看。",
+          href: "/admin/demand-topics#demand-queue",
+        },
+      ],
+    },
+    {
+      id: "keywords",
+      label: "关键词云",
+      summary: "AIHOT、雷达、需求与手动关键词合成的一张词云。",
+      summarySource: describeKeywordCloud,
+      satellites: [
+        {
+          id: "keyword-cloud",
+          label: "领域词云",
+          description: "点词加入雷达关键词，再点取消；字号随权重，颜色分五类。",
+          href: "/admin/demand-topics#demand-keyword-cloud",
+          summary: describeKeywordCloud,
+        },
+        {
+          id: "keyword-refresh",
+          label: "刷新快照",
+          description: "词云每日生成一次；手动刷新有冷却，失败不会写假快照。",
+          href: "/admin/demand-topics#demand-keyword-cloud",
+        },
+      ],
+    },
+    {
+      id: "collect",
+      label: "收集状态",
+      summary: "每天自动收一次，也可自己补一条题目。",
+      satellites: [
+        {
+          id: "demand-collect",
+          label: "每日收集",
+          description: "抖音官方热点词与 X 近期搜索；没有合规入口的平台先不接。",
+          href: "/admin/demand-topics#demand-collect",
+          summary: describeDemand,
+        },
+        {
+          id: "demand-manual",
+          label: "自己补一条",
+          description: "手动补一条题目，仍要经过审核才算确定需求。",
+          href: "/admin/demand-topics#demand-form",
+        },
+      ],
+    },
+  ],
+};
+
+const AI_NEWS_NODE: GalaxyNode = {
+  id: "ai-news",
+  label: "AI 热点",
+  shortLabel: "热点",
+  tagline: "今天的素材池",
+  href: "/admin/ai-news",
+  icon: "sparkles",
+  summary: describeAiNews,
+  planets: [
+    {
+      id: "featured",
+      label: "精选",
+      summary: "AIHOT 今日精选，按时间倒序。",
+      satellites: [
+        {
+          id: "ai-news-featured",
+          label: "今日精选",
+          description: "标题在新窗口打开原文；只做素材池，不自动写成需求。",
+          href: "/admin/ai-news#ai-news-list",
+          summary: describeAiNews,
+        },
+      ],
+    },
+    {
+      id: "hot",
+      label: "热榜",
+      summary: "按站点分类的热榜条目与热度信号。",
+      satellites: [
+        {
+          id: "ai-news-hot",
+          label: "分类热榜",
+          description: "热榜名次与信号数在列表里可见；抓取失败只记原因。",
+          href: "/admin/ai-news#ai-news-list",
+          summary: describeAiNews,
+        },
+      ],
+    },
+    {
+      id: "candidates",
+      label: "候选",
+      summary: "觉得值得做时，把热点转成待审核需求。",
+      satellites: [
+        {
+          id: "ai-news-candidates",
+          label: "候选转需求",
+          description: "在需求主题页的「AI 热点候选」里逐条通过，不自动通过。",
+          href: "/admin/demand-topics#demand-ai-news",
+          summary: describeDemand,
+        },
+        {
+          id: "ai-news-refresh",
+          label: "立即刷新",
+          description: "手动刷新抓取，最短间隔 5 分钟；失败不写假条目。",
+          href: "/admin/ai-news#ai-news-list",
+        },
+      ],
+    },
+  ],
+};
+
+const CAPTURE_NODE: GalaxyNode = {
+  id: "capture",
+  label: "内容抓取",
+  shortLabel: "抓取",
+  tagline: "把公开内容收进素材池",
+  href: "/admin/capture",
+  icon: "search",
+  summary: describeCapture,
+  planets: [
+    {
+      id: "items",
+      label: "素材列表",
+      summary: "抓到的公开内容，可转成草稿。",
+      satellites: [
+        {
+          id: "capture-items",
+          label: "待处理素材",
+          description: "B站与公众号单篇都在这里；标题在新窗口打开原文。",
+          href: "/admin/capture#capture-list",
+          summary: describeCapture,
+        },
+        {
+          id: "capture-wechat",
+          label: "粘贴公众号链接",
+          description: "一次只打开一篇，由本机 ego 浏览器按真实登录态读取。",
+          href: "/admin/capture#capture-wechat",
+        },
+      ],
+    },
+    {
+      id: "runs",
+      label: "最近运行",
+      summary: "每轮抓取的平台、条数与失败原因。",
+      satellites: [
+        {
+          id: "capture-runs",
+          label: "抓取记录",
+          description: "失败按规则停止并留原因，不换 UA、不绕验证码。",
+          href: "/admin/capture#capture-runs",
+          summary: describeCapture,
+        },
+      ],
+    },
+    {
+      id: "platforms",
+      label: "平台能力",
+      summary: "哪些平台能搜、哪些只能单篇读取。",
+      satellites: [
+        {
+          id: "capture-platforms",
+          label: "边界说明",
+          description: "平台能力是声明式配置；不可用时页面与运行记录都写原因。",
+          href: "/admin/capture#capture-platform",
+          summary: describeCapture,
+        },
+      ],
+    },
+  ],
+};
+
+const PACKS_NODE: GalaxyNode = {
+  id: "packs",
+  label: "生成知识包",
+  shortLabel: "生成",
+  tagline: "把通过的题目变成可卖的包",
+  href: "/admin/generated-packs",
+  icon: "file",
+  summary: describePacks,
+  planets: [
+    {
+      id: "approved",
+      label: "已通过需求",
+      summary: "审核通过的题目在这里排队生成。",
+      satellites: [
+        {
+          id: "packs-approved",
+          label: "可生成题目",
+          description: "每行点一次「生成知识包」，每次追加一版，不覆盖旧结果。",
+          href: "/admin/generated-packs#pack-approved",
+          summary: describeDemand,
+        },
+      ],
+    },
+    {
+      id: "generated",
+      label: "生成记录",
+      summary: "已经生成的知识包与依据。",
+      satellites: [
+        {
+          id: "packs-list",
+          label: "生成列表",
+          description: "带「生成内容」标记，不自动打分、不自动进内库。",
+          href: "/admin/generated-packs#pack-list",
+          summary: describePacks,
+        },
+        {
+          id: "packs-howto",
+          label: "使用说明",
+          description: "要变成个人资产，仍需走原有的上传、解析、打分与实践结算。",
+          href: "/admin/generated-packs#pack-howto",
+        },
+      ],
+    },
+    {
+      id: "external",
+      label: "外库草稿",
+      summary: "把知识包存进知识库后，成为外库资产。",
+      satellites: [
+        {
+          id: "packs-external",
+          label: "外库资产",
+          description: "人工点「存进知识库」才入库；入库后不打分、不送六维评估。",
+          href: "/workspace?type=asset&library=external&view=list",
+          summary: describePacks,
+        },
+      ],
+    },
+  ],
+};
+
+const DELIVERY_NODE: GalaxyNode = {
+  id: "delivery",
+  label: "交付与经营",
+  shortLabel: "交付",
+  tagline: "卖什么、怎么交付、有没有回本",
+  href: "/admin/delivery",
+  icon: "archive",
+  summary: describeDelivery,
+  planets: [
+    {
+      id: "overview",
+      label: "本月概览",
+      summary: "本月收入、开支、净额与回本进度。",
+      satellites: [
+        {
+          id: "delivery-overview",
+          label: "收支概览",
+          description: "先看净额和还差几单够本；月目标按现有口径算。",
+          href: "/admin/delivery#delivery-overview",
+          summary: describeDelivery,
+        },
+        {
+          id: "delivery-daily",
+          label: "每日收支",
+          description: "本月每天的收支折线，按记账数据生成。",
+          href: "/admin/delivery#delivery-daily",
+          summary: describeDelivery,
+        },
+      ],
+    },
+    {
+      id: "channels",
+      label: "销售渠道",
+      summary: "现在靠哪个渠道卖、哪些渠道还在计划里。",
+      satellites: [
+        {
+          id: "delivery-channels",
+          label: "渠道登记",
+          description: "渠道是声明式登记，不抓网页、不存账号密码。",
+          href: "/admin/delivery#delivery-channels",
+          summary: describeDelivery,
+        },
+      ],
+    },
+    {
+      id: "mediums",
+      label: "交付方式",
+      summary: "数字下载、网盘链接等交付形态。",
+      satellites: [
+        {
+          id: "delivery-mediums",
+          label: "交付形态",
+          description: "官方没有无物流发货接口，交付用稳定下载链接。",
+          href: "/admin/delivery#delivery-mediums",
+          summary: describeDelivery,
+        },
+      ],
+    },
+    {
+      id: "orders",
+      label: "订单归因",
+      summary: "订单对回商品与资产，避免只记一个总数。",
+      satellites: [
+        {
+          id: "delivery-orders",
+          label: "订单列表",
+          description: "订单按标题匹配商品；匹配不上时保留原文，不硬猜。",
+          href: "/admin/delivery#delivery-orders",
+          summary: describeDelivery,
+        },
+      ],
+    },
+    {
+      id: "listing-assets",
+      label: "商品 ↔ 资产",
+      summary: "一件商品对应哪份知识包 / 资产。",
+      satellites: [
+        {
+          id: "delivery-listing-assets",
+          label: "关联关系",
+          description: "从商品回看资产；关系只读，改资产仍回工作台。",
+          href: "/admin/delivery#delivery-listing-assets",
+          summary: describeDelivery,
+        },
+      ],
+    },
+    {
+      id: "costs",
+      label: "经营开支",
+      summary: "渠道费、工具费等经营开支。",
+      satellites: [
+        {
+          id: "delivery-operating-costs",
+          label: "开支记录",
+          description: "开支按分类记，回本分析读同一份数据。",
+          href: "/admin/delivery#delivery-costs",
+          summary: describeDelivery,
+        },
+      ],
+    },
+    {
+      id: "model-cost",
+      label: "花费",
+      summary: "模型余额与消耗，按渠道轮询。",
+      summarySource: describeCosts,
+      satellites: [
+        {
+          id: "cost-balance",
+          label: "余额",
+          description: "最近一次成功快照的余额；超过 30 分钟标数据滞后。",
+          href: "/admin/delivery#delivery-model-cost",
+          summary: describeCosts,
+        },
+        {
+          id: "cost-today",
+          label: "今日消耗",
+          description: "按当天余额差计算；充值单独计，不冲减消耗。",
+          href: "/admin/delivery#delivery-model-cost",
+          summary: describeCosts,
+        },
+        {
+          id: "cost-seven-day",
+          label: "近 7 天",
+          description: "近 7 天每日消耗与充值；跨天重置，不累计到无限长。",
+          href: "/admin/delivery#delivery-model-cost",
+          summary: describeCosts,
+        },
+      ],
+    },
+  ],
+};
+
+/** 自媒体运营页的锚点说明。行星来自 `MEDIA_GROUPS`，不另写分组。 */
+const MEDIA_SATELLITE_COPY: Record<string, { label: string; description: string }> = {
+  "media-structures": {
+    label: "结构模板",
+    description: "公开样本只拆结构、不搬正文；激活模板按平台注入文案生成。",
+  },
+  "media-video": {
+    label: "视频工位",
+    description: "脚本、字幕与分镜在工位里生成；真实发布仍未验证。",
+  },
+  "media-episodes": {
+    label: "内容与发布",
+    description: "一期内容的目标平台、文案、配图与发布记录都在这里。",
+  },
+  "media-leads": {
+    label: "线索与需求",
+    description: "评论线索匿名保存，转成待审核需求后才算题目。",
+  },
+  "media-asset-publish": {
+    label: "选资产发布",
+    description: "从资产起一期，一次生成多个平台的文案。",
+  },
+  "media-login-status": {
+    label: "登录状态",
+    description: "只读探活；拿不到就记未知，不猜成未登录。",
+  },
+  "media-health": {
+    label: "运行状态",
+    description: "桥接、运营循环与看门狗的心跳；失败不拖垮页面。",
+  },
+  "media-rules": {
+    label: "运营规则",
+    description: "自动发布与需求自动通过默认关闭，打开与撤回都留痕。",
+  },
+  "media-platforms": {
+    label: "平台",
+    description: "小红书、公众号、抖音图文可用；视频号视频只登记。",
+  },
+  "media-overview": {
+    label: "今日概览",
+    description: "今天的发布、阅读、互动与待处理线索。",
+  },
+  "media-data": {
+    label: "作品数据",
+    description: "近 7 天作品指标；自动采集不覆盖人工登记。",
+  },
+  "media-feedback": {
+    label: "数据反馈",
+    description: "阅读与互动用来复盘选题，不直接给资产打分。",
+  },
+};
+
+const MEDIA_NODE: GalaxyNode = {
+  id: "media",
+  label: "自媒体运营",
+  shortLabel: "自媒体",
+  tagline: "生产、发布、数据三段",
+  href: "/admin/media",
+  icon: "operations",
+  summary: describeMedia,
+  planets: MEDIA_GROUPS.map((group) => ({
+    id: group.id,
+    label: group.label,
+    summary: group.summary,
+    summarySource: describeMedia,
+    satellites: group.anchors.map((anchor) => {
+      const copy = MEDIA_SATELLITE_COPY[anchor] ?? {
+        label: anchor,
+        description: `跳到「${group.label}」里的对应区块。`,
+      };
+      return {
+        id: anchor,
+        label: copy.label,
+        description: copy.description,
+        href: `/admin/media#${anchor}`,
+        summary: describeMedia,
+      };
+    }),
+  })),
+};
+
+export const OPERATIONS_GALAXY: readonly GalaxyNode[] = [
+  AI_NEWS_NODE,
+  DEMAND_NODE,
+  PACKS_NODE,
+  MEDIA_NODE,
+  DELIVERY_NODE,
+  CAPTURE_NODE,
+];
+
+export function nodeById(id: string | null | undefined): GalaxyNode | null {
+  if (!id) return null;
+  return OPERATIONS_GALAXY.find((node) => node.id === id) ?? null;
+}
+
+export function planetById(
+  node: GalaxyNode | null | undefined,
+  id: string | null | undefined,
+): GalaxyPlanet | null {
+  if (!node || !id) return null;
+  return node.planets.find((planet) => planet.id === id) ?? null;
+}
+
+export function satelliteById(
+  planet: GalaxyPlanet | null | undefined,
+  id: string | null | undefined,
+): GalaxySatellite | null {
+  if (!planet || !id) return null;
+  return planet.satellites.find((satellite) => satellite.id === id) ?? null;
+}
+
+/** 卫星摘要：卫星 > 行星 > 节点。 */
+export function summaryFor(
+  node: GalaxyNode,
+  planet: GalaxyPlanet,
+  satellite: GalaxySatellite,
+): GalaxySummary | null {
+  return satellite.summary ?? planet.summarySource ?? node.summary ?? null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 布局与导航的纯计算                                                 */
+/* ------------------------------------------------------------------ */
+
+export interface RingPoint {
+  /** 百分比坐标（0–100），直接写进 inline style。 */
+  x: number;
+  y: number;
+  /** 弧度，0 = 正右，-90° = 正上。 */
+  angle: number;
+}
+
+const DEG = Math.PI / 180;
+
+export function ringAngle(index: number, count: number, startDeg = -90): number {
+  if (count <= 0) return startDeg * DEG;
+  return (startDeg + (360 / count) * index) * DEG;
+}
+
+export function ringPoint(
+  index: number,
+  count: number,
+  radius = 38,
+  startDeg = -90,
+): RingPoint {
+  const angle = ringAngle(index, count, startDeg);
+  return {
+    x: 50 + Math.cos(angle) * radius,
+    y: 50 + Math.sin(angle) * radius,
+    angle,
+  };
+}
+
+/** 相邻节点之间的顺时针圆弧路径（viewBox 0 0 100 100）。 */
+export function ringArcPath(
+  fromIndex: number,
+  toIndex: number,
+  count: number,
+  radius = 38,
+  shrinkDeg = 5,
+): string {
+  const from = ringAngle(fromIndex, count) + shrinkDeg * DEG;
+  const to = ringAngle(toIndex, count) - shrinkDeg * DEG;
+  const x0 = 50 + Math.cos(from) * radius;
+  const y0 = 50 + Math.sin(from) * radius;
+  const x1 = 50 + Math.cos(to) * radius;
+  const y1 = 50 + Math.sin(to) * radius;
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${radius} ${radius} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+/** 跨环弦（capture → demand）：直线，两端各留 4 个单位。 */
+export function chordPath(
+  from: RingPoint,
+  to: RingPoint,
+  shrink = 4,
+): string {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const ux = dx / length;
+  const uy = dy / length;
+  const x0 = from.x + ux * shrink;
+  const y0 = from.y + uy * shrink;
+  const x1 = to.x - ux * shrink;
+  const y1 = to.y - uy * shrink;
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} L ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+/**
+ * 词云落点：黄金角螺旋，确定性、无需测量。
+ * `index` 从 0 开始；越靠前的词越靠近圆心。
+ */
+export function cloudWordPoint(
+  index: number,
+  count: number,
+  maxRadius = 40,
+): RingPoint {
+  const golden = 137.508 * DEG;
+  const angle = index * golden - Math.PI / 2;
+  const step = count > 1 ? Math.sqrt(index / (count - 1)) * maxRadius : 0;
+  return {
+    x: 50 + Math.cos(angle) * step,
+    y: 50 + Math.sin(angle) * step,
+    angle,
+  };
+}
+
+export interface BreadcrumbItem {
+  label: string;
+  /** 可点返回的层级；`null` 表示当前层不可点。 */
+  target: "river" | "system" | "moon" | null;
+}
+
+export function buildBreadcrumb(input: {
+  level: "river" | "system" | "moon";
+  node: GalaxyNode | null;
+  planet: GalaxyPlanet | null;
+}): BreadcrumbItem[] {
+  const items: BreadcrumbItem[] = [{ label: "河系", target: "river" }];
+  if (input.node) {
+    items.push({
+      label: input.node.label,
+      target: input.level === "system" ? null : "system",
+    });
+  }
+  if (input.planet) {
+    items.push({
+      label: input.planet.label,
+      target: input.level === "moon" ? null : "moon",
+    });
+  }
+  return items;
+}
+
+/** 移动端断点：与 CSS 的 `max-width: 720px` 保持一致。 */
+export const OPERATIONS_MOBILE_QUERY = "(max-width: 720px)";
+export const OPERATIONS_MOBILE_MAX_WIDTH = 720;
+
+export function isMobileOperationsViewport(width: number): boolean {
+  return width <= OPERATIONS_MOBILE_MAX_WIDTH;
+}

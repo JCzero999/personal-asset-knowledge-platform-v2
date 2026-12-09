@@ -113,7 +113,11 @@ export default async function AiNewsPage() {
         </div>
       </section>
 
-      <section className="panel admin-table-panel" aria-labelledby="ai-news-heading">
+      <section
+        className="panel admin-table-panel admin-anchor"
+        id="ai-news-list"
+        aria-labelledby="ai-news-heading"
+      >
         <div className="panel-heading">
           <div>
             <h2 id="ai-news-heading">今日精选与热点</h2>

@@ -15,6 +15,7 @@ import {
 } from "@/components/media-controls";
 import { MediaAssetPublishForm } from "@/components/media-asset-publish-form";
 import { MediaTabs } from "@/components/media-tabs";
+import { OperationsViewSwitch } from "@/components/operations-view-switch";
 import { LoginStatusRefresh } from "@/components/login-status-refresh";
 import { StructureTemplatePanel } from "@/components/structure-controls";
 import { VideoWorkstation } from "@/components/video-workstation";
@@ -217,6 +218,9 @@ export default async function MediaPage() {
       }}
       toc={TOC}
     >
+      <OperationsViewSwitch
+        list={
+          <>
       <p className="media-quickline" aria-label="运营概况">
         <a href="#media-data">
           待办<strong>{quickline.todo}</strong>
@@ -1183,6 +1187,10 @@ export default async function MediaPage() {
         </div>
       </section>
       </MediaTabs>
+          </>
+        }
+        canWrite={hasPermission(session, "settings:write")}
+      />
     </AdminPageShell>
   );
 }

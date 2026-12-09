@@ -1,0 +1,284 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  DEFAULT_OPERATIONS_VIEW,
+  OPERATIONS_FLOW_EDGES,
+  OPERATIONS_GALAXY,
+  OPERATIONS_NODE_IDS,
+  OPERATIONS_VIEW_STORAGE_KEY,
+  buildBreadcrumb,
+  chordPath,
+  cloudWordPoint,
+  nodeById,
+  planetById,
+  readStoredOperationsView,
+  resolveInitialOperationsView,
+  ringArcPath,
+  ringPoint,
+  satelliteById,
+  summaryFor,
+  writeStoredOperationsView,
+  type GalaxyNode,
+} from "@/lib/operations-galaxy";
+import { MEDIA_GROUPS } from "@/lib/media-groups";
+
+function node(id: string): GalaxyNode {
+  const found = nodeById(id);
+  if (!found) throw new Error(`missing node ${id}`);
+  return found;
+}
+
+function satellite(nodeId: string, planetId: string, satelliteId: string) {
+  const found = satelliteById(planetById(node(nodeId), planetId), satelliteId);
+  if (!found) throw new Error(`missing satellite ${satelliteId}`);
+  return found;
+}
+
+function fakeStorage(initial: Record<string, string> = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+  };
+}
+
+describe("运营河系配置", () => {
+  it("六个节点齐全，顺序与闭环方向一致", () => {
+    expect(OPERATIONS_GALAXY.map((item) => item.id)).toEqual([...OPERATIONS_NODE_IDS]);
+    expect(OPERATIONS_GALAXY).toHaveLength(6);
+    for (const item of OPERATIONS_GALAXY) {
+      expect(item.href.startsWith("/")).toBe(true);
+      expect(item.planets.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("流向边只引用存在的节点", () => {
+    const ids = new Set(OPERATIONS_GALAXY.map((item) => item.id));
+    for (const [from, to] of OPERATIONS_FLOW_EDGES) {
+      expect(ids.has(from)).toBe(true);
+      expect(ids.has(to)).toBe(true);
+    }
+  });
+
+  it("行星与卫星 id 不重复，卫星都跳到现有页面", () => {
+    const planetIds = new Set<string>();
+    const satelliteIds = new Set<string>();
+    for (const item of OPERATIONS_GALAXY) {
+      for (const planet of item.planets) {
+        expect(planetIds.has(planet.id)).toBe(false);
+        planetIds.add(planet.id);
+        expect(planet.satellites.length).toBeGreaterThan(0);
+        for (const sat of planet.satellites) {
+          expect(satelliteIds.has(sat.id)).toBe(false);
+          satelliteIds.add(sat.id);
+          expect(sat.href.startsWith("/")).toBe(true);
+          expect(sat.description.length).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+
+  it("自媒体运营的行星来自 media-groups，旧锚点全部覆盖", () => {
+    const media = node("media");
+    expect(media.planets.map((planet) => planet.id)).toEqual(
+      MEDIA_GROUPS.map((group) => group.id),
+    );
+
+    const anchors = new Set(
+      media.planets.flatMap((planet) => planet.satellites.map((sat) => sat.id)),
+    );
+    for (const group of MEDIA_GROUPS) {
+      for (const anchor of group.anchors) {
+        expect(anchors.has(anchor)).toBe(true);
+        expect(
+          satellite("media", group.id, anchor).href,
+        ).toBe(`/admin/media#${anchor}`);
+      }
+    }
+  });
+});
+
+describe("视图偏好", () => {
+  it("读取时非法值回落列表", () => {
+    expect(readStoredOperationsView(fakeStorage())).toBe(DEFAULT_OPERATIONS_VIEW);
+    expect(
+      readStoredOperationsView(fakeStorage({ [OPERATIONS_VIEW_STORAGE_KEY]: "nope" })),
+    ).toBe("list");
+    expect(
+      readStoredOperationsView(fakeStorage({ [OPERATIONS_VIEW_STORAGE_KEY]: "galaxy" })),
+    ).toBe("galaxy");
+    expect(readStoredOperationsView(null)).toBe("list");
+  });
+
+  it("写入失败不抛错", () => {
+    const broken = {
+      setItem() {
+        throw new Error("quota");
+      },
+    };
+    expect(() => writeStoredOperationsView(broken, "galaxy")).not.toThrow();
+    const storage = fakeStorage();
+    writeStoredOperationsView(storage, "galaxy");
+    expect(storage.getItem(OPERATIONS_VIEW_STORAGE_KEY)).toBe("galaxy");
+  });
+
+  it("带锚点或移动端首屏落列表，其余按上次选择", () => {
+    expect(
+      resolveInitialOperationsView({ stored: "galaxy", isMobile: false, hash: "" }),
+    ).toBe("galaxy");
+    expect(
+      resolveInitialOperationsView({ stored: "galaxy", isMobile: false, hash: "#media-data" }),
+    ).toBe("list");
+    expect(
+      resolveInitialOperationsView({ stored: "galaxy", isMobile: true, hash: "" }),
+    ).toBe("list");
+    expect(
+      resolveInitialOperationsView({ stored: "list", isMobile: false, hash: "" }),
+    ).toBe("list");
+  });
+});
+
+describe("布局与摘要纯函数", () => {
+  it("环形坐标从正上方开始，数量与半径稳定", () => {
+    const top = ringPoint(0, 6, 37);
+    expect(top.x).toBeCloseTo(50, 5);
+    expect(top.y).toBeCloseTo(13, 5);
+
+    const third = ringPoint(2, 6, 37);
+    expect(third.x).toBeCloseTo(50 + Math.cos(Math.PI / 6) * 37, 5);
+    expect(third.y).toBeCloseTo(50 + Math.sin(Math.PI / 6) * 37, 5);
+
+    expect(ringArcPath(0, 1, 6, 37)).toContain("A 37 37");
+    expect(chordPath(ringPoint(0, 6, 37), ringPoint(3, 6, 37))).toContain("L");
+  });
+
+  it("词云落点确定且在圆内", () => {
+    const first = cloudWordPoint(0, 12);
+    expect(first.x).toBeCloseTo(50, 5);
+    expect(first.y).toBeCloseTo(50, 5);
+    for (let index = 0; index < 12; index += 1) {
+      const point = cloudWordPoint(index, 12);
+      expect(point.x).toBeGreaterThanOrEqual(0);
+      expect(point.x).toBeLessThanOrEqual(100);
+      expect(point.y).toBeGreaterThanOrEqual(0);
+      expect(point.y).toBeLessThanOrEqual(100);
+    }
+    expect(cloudWordPoint(4, 12)).toEqual(cloudWordPoint(4, 12));
+  });
+
+  it("面包屑按层级给出可点目标", () => {
+    const demand = node("demand");
+    const planet = planetById(demand, "queue");
+    expect(buildBreadcrumb({ level: "river", node: null, planet: null })).toEqual([
+      { label: "河系", target: "river" },
+    ]);
+    expect(buildBreadcrumb({ level: "system", node: demand, planet: null })).toEqual([
+      { label: "河系", target: "river" },
+      { label: "需求主题", target: null },
+    ]);
+    expect(buildBreadcrumb({ level: "moon", node: demand, planet })).toEqual([
+      { label: "河系", target: "river" },
+      { label: "需求主题", target: "system" },
+      { label: "需求队列", target: null },
+    ]);
+  });
+
+  it("摘要优先级：卫星 > 行星 > 节点", () => {
+    const demand = node("demand");
+    const radar = planetById(demand, "radar");
+    const candidates = satelliteById(radar, "radar-candidates");
+    const keywords = satelliteById(radar, "radar-keywords");
+    expect(radar && candidates && keywords).toBeTruthy();
+    if (!radar || !candidates || !keywords) return;
+
+    expect(summaryFor(demand, radar, candidates)?.path).toBe("/api/admin/radar");
+    expect(summaryFor(demand, radar, keywords)?.path).toBe("/api/admin/radar");
+  });
+
+  it("快捷审核的请求路径与请求体", () => {
+    const radar = satellite("demand", "radar", "radar-candidates").quickAction;
+    const queue = satellite("demand", "queue", "demand-pending").quickAction;
+    expect(radar?.actionPath("c1")).toBe("/api/admin/radar/candidates/c1");
+    expect(radar?.body("approve")).toEqual({ action: "approve" });
+    expect(radar?.body("dismiss")).toEqual({ action: "dismiss" });
+    expect(queue?.actionPath("d1")).toBe("/api/admin/demand-topics/d1");
+    expect(queue?.body("approve")).toEqual({ status: "approved" });
+    expect(queue?.body("dismiss")).toEqual({ status: "rejected" });
+  });
+});
+
+describe("现有接口摘要提取", () => {
+  it("需求与雷达", () => {
+    const demand = node("demand");
+    expect(
+      demand.summary.describe({ items: [], counts: { pending: 3, approved: 5, rejected: 1 } }),
+    ).toBe("待审核 3 · 已通过 5 · 已拒绝 1");
+    expect(demand.summary.describe({})).toBeNull();
+
+    const radar = node("demand").planets[0].summarySource;
+    expect(radar?.describe({ counts: { pending: 2, promoted: 4 } })).toBe(
+      "待审候选 2 · 已转需求 4",
+    );
+  });
+
+  it("词云", () => {
+    const summary = node("demand").planets[2].satellites[0].summary;
+    expect(
+      summary?.describe({
+        snapshot: { date: "2026-12-09", stale: false, words: [{}, {}] },
+      }),
+    ).toBe("2 个词 · 快照 2026-12-09");
+    expect(summary?.describe({ snapshot: null })).toBeNull();
+  });
+
+  it("AI 热点、抓取、生成包", () => {
+    expect(
+      node("ai-news").summary.describe({
+        items: [{}, {}],
+        summary: { todayCount: 7 },
+      }),
+    ).toBe("今日抓取 7 条 · 列表 2 条");
+
+    expect(
+      node("capture").summary.describe({
+        summary: { total: 12, todayFetched: 3 },
+      }),
+    ).toBe("素材 12 条 · 今日新增 3 条");
+
+    expect(node("packs").summary.describe({ items: [{}, {}, {}] })).toBe(
+      "已生成 3 份知识包",
+    );
+  });
+
+  it("交付与花费", () => {
+    expect(
+      node("delivery").summary.describe({
+        analysis: { revenueFen: 12000, costFen: 3000, netFen: 9000 },
+      }),
+    ).toBe("本月收入 ¥120.00 · 开支 ¥30.00 · 净额 ¥90.00");
+
+    const costs = node("delivery").planets.find((planet) => planet.id === "model-cost")?.satellites[0].summary;
+    expect(
+      costs?.describe({
+        channels: [{
+          name: "DeepSeek",
+          balanceFen: 1863,
+          todayConsumptionFen: 0,
+          sevenDayConsumptionFen: 250,
+        }],
+      }),
+    ).toBe("DeepSeek 余额 ¥18.63 · 今日 ¥0.00 · 近 7 天 ¥2.50");
+    expect(costs?.describe({ channels: [] })).toBeNull();
+  });
+
+  it("自媒体概览", () => {
+    expect(
+      node("media").summary.describe({
+        today: { views: 120, likes: 4, comments: 2, collects: 1, shares: 3 },
+        leadCounts: { pending: 2 },
+      }),
+    ).toBe("今日阅读 120 · 互动 10 · 待处理线索 2");
+  });
+});
