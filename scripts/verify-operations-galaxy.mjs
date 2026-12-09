@@ -502,6 +502,20 @@ async function main() {
     if (overlaps1920 > 0) fail("1920 下六个节点重叠");
     await page.shot("operations-galaxy-v2-river-1920");
 
+    // 1920 宽屏也把星系 / 地月拍全。
+    await clickByText(page, ".og-node", "交付与经营");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+      fail("1920 下交付与经营没有渲染七颗 3D 行星");
+    }
+    await sleep(900);
+    await page.shot("operations-galaxy-v2-system-1920");
+    await clickByText(page, '.og-body[data-body="planet"]', "花费");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="satellite"]').length === 3`))) {
+      fail("1920 下花费没有渲染三颗 3D 卫星");
+    }
+    await sleep(700);
+    await page.shot("operations-galaxy-v2-moon-1920");
+
     /* ---------- 2.5 高 DPR：画布上限仍锁在 2 ---------- */
     await page.setViewport({ width: 1440, height: 1000, dpr: 3 });
     await openGalaxy(page);
@@ -732,6 +746,9 @@ async function main() {
     await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: clearStorage });
     note("mobile-default-path", await page.evaluate(`location.pathname + location.hash`));
     note("mobile-has-directory", await page.evaluate(`document.querySelector(".directory") !== null`));
+    // 列表页可能还在骨架屏，等切换栏挂载后再截图 / 点击。
+    await page.waitFor(`document.querySelector(".og-switch-button") !== null`, 20000);
+    await sleep(600);
     await page.shot("operations-galaxy-v2-mobile-list-390");
 
     await clickByText(page, ".og-switch-button", "河系");
@@ -758,6 +775,26 @@ async function main() {
         return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
       })
     `)));
+    const mobileRadar = await rectOf(page, ".og-radar");
+    note("mobile-radar-width", mobileRadar?.width ?? null);
+    if (!mobileRadar || mobileRadar.width > 96) {
+      fail(`移动端位置雷达仍然太宽：${mobileRadar?.width}`);
+    }
+    const mobileRadarOverlaps = await page.evaluate(`(() => {
+      const radar = document.querySelector(".og-radar")?.getBoundingClientRect();
+      if (!radar) return -1;
+      const targets = Array.from(document.querySelectorAll(
+        ".og-body-label, .og-core-caption, .og-stage-hint",
+      ));
+      return targets.filter((element) => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1) return false;
+        return Math.min(radar.right, rect.right) - Math.max(radar.left, rect.left) > 2
+          && Math.min(radar.bottom, rect.bottom) - Math.max(radar.top, rect.top) > 2;
+      }).length;
+    })()`);
+    note("mobile-radar-content-overlaps", mobileRadarOverlaps);
+    if (mobileRadarOverlaps > 0) fail("移动端位置雷达压住了标签或说明");
     note("mobile-horizontal-overflow-system", await page.evaluate(`document.documentElement.scrollWidth - window.innerWidth`));
     await page.shot("operations-galaxy-v2-mobile-system-390");
 

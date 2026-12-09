@@ -101,8 +101,10 @@ const STAR_FRAGMENT = `
     vec3 tex = texture2D(uMap, vUv).rgb;
     float facing = max(dot(normalize(vNormal), normalize(vView)), 0.0);
     // 临边昏暗：中心最亮，边缘收暗，球体才有体积而不是一张白圆片。
-    float limb = 0.56 + 0.44 * pow(facing, 0.5);
-    gl_FragColor = vec4(tex * uTint * limb, 1.0);
+    float limb = 0.3 + 0.7 * pow(facing, 0.62);
+    // 压一点高光，保留米粒与暗斑的层次，避免叠加后整颗球削顶成纯白。
+    vec3 surface = mix(tex, tex * tex, 0.32) * 1.18;
+    gl_FragColor = vec4(surface * uTint * limb, 1.0);
   }
 `;
 
@@ -137,8 +139,8 @@ const RING_FRAGMENT = `
 
   void main() {
     float radius = length(vUv - vec2(0.5)) * 2.0;
-    float bands = 0.55 + 0.45 * sin(radius * 36.0);
-    float edge = smoothstep(0.56, 0.72, radius) * smoothstep(1.0, 0.92, radius);
+    float bands = 0.74 + 0.26 * sin(radius * 24.0);
+    float edge = smoothstep(0.62, 0.78, radius) * smoothstep(1.0, 0.94, radius);
     gl_FragColor = vec4(uColor, edge * bands * uOpacity);
   }
 `;
@@ -230,35 +232,62 @@ function createStarTexture(palette: GalaxyPalette): THREE.CanvasTexture {
   const context = canvas.getContext("2d");
 
   if (context) {
+    // 星面不做一块纯白：以暖金为底，明暗对流斑让球体自转时有细节。
     const base = context.createLinearGradient(0, 0, 0, height);
-    base.addColorStop(0, palette.coreWarm);
-    base.addColorStop(0.42, palette.coreWhite);
-    base.addColorStop(0.56, palette.coreWhite);
-    base.addColorStop(1, palette.coreWarm);
+    base.addColorStop(0, palette.goldDeep);
+    base.addColorStop(0.22, palette.gold);
+    base.addColorStop(0.5, palette.coreWarm);
+    base.addColorStop(0.78, palette.gold);
+    base.addColorStop(1, palette.goldDeep);
     context.fillStyle = base;
     context.fillRect(0, 0, width, height);
 
-    // 可重复的米粒组织：不是随机数，刷新与测试都稳定。
-    for (let index = 0; index < 150; index += 1) {
-      const x = ((index * 193) % width) + 8;
-      const y = ((index * 311) % height) + 6;
-      const radius = 5 + ((index * 7) % 17);
+    // 大尺度对流元胞：亮斑与暗纹交替，避免恒星球像一张白圆片。
+    for (let index = 0; index < 190; index += 1) {
+      const x = ((index * 193) % width) + 10;
+      const y = ((index * 311) % height) + 8;
+      const radius = 9 + ((index * 7) % 24);
+      const dark = index % 4 === 0;
       const glow = context.createRadialGradient(x, y, 0, x, y, radius);
-      const alpha = 0.08 + ((index * 5) % 9) / 9 * 0.16;
-      glow.addColorStop(0, withAlpha(palette.coreWhite, alpha));
-      glow.addColorStop(0.55, withAlpha(palette.coreWarm, alpha * 0.6));
-      glow.addColorStop(1, withAlpha(palette.gold, 0));
+      if (dark) {
+        glow.addColorStop(0, withAlpha(palette.goldDeep, 0.22));
+        glow.addColorStop(0.6, withAlpha(palette.dustDeep, 0.1));
+        glow.addColorStop(1, withAlpha(palette.goldDeep, 0));
+      } else {
+        glow.addColorStop(0, withAlpha(palette.coreWhite, 0.16));
+        glow.addColorStop(0.55, withAlpha(palette.coreWarm, 0.1));
+        glow.addColorStop(1, withAlpha(palette.gold, 0));
+      }
       context.fillStyle = glow;
       context.beginPath();
       context.arc(x, y, radius, 0, TAU);
       context.fill();
     }
 
-    for (let index = 0; index < 60; index += 1) {
+    // 米粒组织：更小、更密，转起来能看出表面在流动。
+    for (let index = 0; index < 280; index += 1) {
       const x = ((index * 271) % width) + 5;
       const y = ((index * 167) % height) + 4;
-      const radius = 2 + ((index * 3) % 6);
-      context.fillStyle = withAlpha(palette.goldDeep, 0.1 + ((index * 7) % 5) / 5 * 0.12);
+      const radius = 1.5 + ((index * 3) % 6);
+      context.fillStyle = withAlpha(
+        index % 5 === 0 ? palette.goldDeep : palette.coreWhite,
+        0.05 + ((index * 7) % 5) / 5 * 0.1,
+      );
+      context.beginPath();
+      context.arc(x, y, radius, 0, TAU);
+      context.fill();
+    }
+
+    // 少量太阳黑子：让高光之外有真正的暗部。
+    for (let index = 0; index < 9; index += 1) {
+      const x = ((index * 389) % width) + 24;
+      const y = ((index * 223) % height) + 18;
+      const radius = 6 + ((index * 5) % 11);
+      const spot = context.createRadialGradient(x, y, 0, x, y, radius);
+      spot.addColorStop(0, withAlpha(palette.voidDeep, 0.34));
+      spot.addColorStop(0.55, withAlpha(palette.dustDeep, 0.2));
+      spot.addColorStop(1, withAlpha(palette.goldDeep, 0));
+      context.fillStyle = spot;
       context.beginPath();
       context.arc(x, y, radius, 0, TAU);
       context.fill();
@@ -271,71 +300,104 @@ function createStarTexture(palette: GalaxyPalette): THREE.CanvasTexture {
   return texture;
 }
 
-/** 行星表面：纬度色带 + 细碎斑块，球体自转时能看出体积。 */
+interface PlanetSurface {
+  light: string;
+  base: string;
+  dark: string;
+  accent: string;
+}
+
+/**
+ * 七套地表色。主题只决定背景，行星保留各自的地貌色，
+ * 否则七颗球在深空里都会糊成同一种灰蓝。
+ */
+const PLANET_SURFACES: PlanetSurface[] = [
+  { light: "#E8A26E", base: "#B8683C", dark: "#5C3020", accent: "#F3C795" },
+  { light: "#8FC6EA", base: "#477CA8", dark: "#1E3A58", accent: "#D2ECF9" },
+  { light: "#B3D79E", base: "#628C55", dark: "#2C452D", accent: "#E1EFC0" },
+  { light: "#C4A6E2", base: "#7A5AA2", dark: "#382850", accent: "#E8D8F5" },
+  { light: "#EAD29B", base: "#AE8A54", dark: "#594327", accent: "#F7E7BE" },
+  { light: "#D5EEF7", base: "#7CAEC4", dark: "#395B6C", accent: "#F4FCFF" },
+  { light: "#93D6C7", base: "#478C80", dark: "#214A42", accent: "#D4F3EA" },
+];
+
+/** 行星表面：纬度色带 + 云带 + 细碎斑块，球体自转时能看出体积。 */
 function createPlanetTexture(
   palette: GalaxyPalette,
   tintIndex: number,
   seed: number,
-): THREE.CanvasTexture {
+): { texture: THREE.CanvasTexture; surface: PlanetSurface } {
   const width = 512;
   const height = 256;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d");
-  const tints = [
-    palette.gold,
-    palette.violetGrey,
-    palette.coreWarm,
-    palette.dust,
-    palette.violetDeep,
-    palette.goldDeep,
-    palette.coreWhite,
-  ];
-  const tint = tints[Math.abs(tintIndex) % tints.length];
+  const surface = PLANET_SURFACES[Math.abs(tintIndex) % PLANET_SURFACES.length];
 
   if (context) {
+    // 南北向明暗：极区偏暗，赤道附近偏亮。
     const base = context.createLinearGradient(0, 0, 0, height);
-    base.addColorStop(0, palette.dustDeep);
-    base.addColorStop(0.18, tint);
-    base.addColorStop(0.5, palette.coreWarm);
-    base.addColorStop(0.82, tint);
-    base.addColorStop(1, palette.voidBase);
-    context.globalAlpha = 0.9;
+    base.addColorStop(0, surface.dark);
+    base.addColorStop(0.16, surface.base);
+    base.addColorStop(0.42, surface.light);
+    base.addColorStop(0.58, surface.light);
+    base.addColorStop(0.84, surface.base);
+    base.addColorStop(1, surface.dark);
     context.fillStyle = base;
     context.fillRect(0, 0, width, height);
-    context.globalAlpha = 1;
 
-    // 纬度带：宽窄、明暗都不同，避免像塑料球。
-    for (let band = 0; band < 16; band += 1) {
-      const y = (band / 16) * height;
-      const bandHeight = height / 16 * (0.4 + ((band * 7 + seed) % 9) / 9 * 0.9);
-      context.fillStyle = withAlpha(
-        band % 3 === 0 ? palette.coreWhite : band % 3 === 1 ? palette.dustDeep : tint,
-        0.04 + ((band * 5 + seed) % 7) / 7 * 0.1,
-      );
+    // 宽窄、明暗都不同的纬向条带。
+    for (let band = 0; band < 20; band += 1) {
+      const y = (band / 20) * height;
+      const bandHeight = (height / 20) * (0.5 + ((band * 7 + seed) % 9) / 9 * 1.1);
+      const color = band % 3 === 0
+        ? surface.light
+        : band % 3 === 1
+          ? surface.dark
+          : surface.accent;
+      context.fillStyle = withAlpha(color, 0.06 + ((band * 5 + seed) % 7) / 7 * 0.16);
       context.fillRect(0, y, width, bandHeight);
     }
 
-    // 小斑块 / 陨石坑。
-    for (let index = 0; index < 180; index += 1) {
+    // 斜向云带 / 风暴纹：让表面有方向感，不是均匀噪点。
+    for (let index = 0; index < 26; index += 1) {
+      const y = ((index * 47 + seed * 13) % height) + 6;
+      const startX = (index * 83 + seed * 29) % width;
+      const span = width * (0.18 + ((index * 7) % 5) / 5 * 0.42);
+      context.strokeStyle = withAlpha(
+        index % 2 === 0 ? surface.accent : surface.dark,
+        0.1 + ((index * 3) % 5) / 5 * 0.12,
+      );
+      context.lineWidth = 2 + ((index * 5) % 4);
+      context.beginPath();
+      context.ellipse(startX, y, span / 2, 3 + ((index * 3) % 5), -0.12, 0, TAU);
+      context.stroke();
+    }
+
+    // 峡谷 / 陨石坑。
+    for (let index = 0; index < 210; index += 1) {
       const x = ((index * 197 + seed * 37) % width) + 3;
       const y = ((index * 313 + seed * 71) % height) + 3;
-      const radius = 1 + ((index * 3 + seed) % 7);
+      const radius = 1 + ((index * 3 + seed) % 8);
       context.fillStyle = withAlpha(
-        index % 2 === 0 ? palette.voidDeep : palette.coreWhite,
-        0.05 + ((index * 11 + seed) % 5) / 5 * 0.09,
+        index % 2 === 0 ? surface.dark : surface.light,
+        0.07 + ((index * 11 + seed) % 5) / 5 * 0.12,
       );
       context.beginPath();
       context.arc(x, y, radius, 0, TAU);
       context.fill();
     }
+
+    // 主题色极薄地压一层，保留一点整体色温。
+    context.fillStyle = withAlpha(palette.coreWarm, 0.05);
+    context.fillRect(0, 0, width, height);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.LinearSRGBColorSpace;
 
-  return texture;
+  return { texture, surface };
 }
 
 /** 日冕：一圈长短不一的放射状光线，贴在 additive sprite 上。 */
@@ -352,11 +414,12 @@ function createCoronaTexture(palette: GalaxyPalette): THREE.CanvasTexture {
 
     for (let index = 0; index < 44; index += 1) {
       const angle = (index / 44) * TAU;
-      const length = half * (0.3 + ((index * 7) % 13) / 13 * 0.62);
+      const length = half * (0.46 + ((index * 7) % 13) / 13 * 0.48);
       const width = 0.8 + ((index * 5) % 7) / 7 * 2.6;
-      const alpha = 0.1 + ((index * 3) % 9) / 9 * 0.24;
+      const alpha = 0.08 + ((index * 3) % 9) / 9 * 0.2;
+      // 光线从恒星表面之外开始，别把星面再涂白。
       context.beginPath();
-      context.moveTo(Math.cos(angle) * half * 0.2, Math.sin(angle) * half * 0.2);
+      context.moveTo(Math.cos(angle) * half * 0.3, Math.sin(angle) * half * 0.3);
       context.lineTo(Math.cos(angle) * length, Math.sin(angle) * length);
       context.strokeStyle = withAlpha(
         index % 4 === 0 ? palette.coreWhite : palette.gold,
@@ -366,10 +429,12 @@ function createCoronaTexture(palette: GalaxyPalette): THREE.CanvasTexture {
       context.stroke();
     }
 
-    const glow = context.createRadialGradient(0, 0, half * 0.08, 0, 0, half * 0.72);
-    glow.addColorStop(0, withAlpha(palette.coreWhite, 0.6));
-    glow.addColorStop(0.3, withAlpha(palette.coreWarm, 0.28));
-    glow.addColorStop(0.62, withAlpha(palette.gold, 0.1));
+    // 中心留空，只在外圈形成日冕环。
+    const glow = context.createRadialGradient(0, 0, half * 0.2, 0, 0, half * 0.78);
+    glow.addColorStop(0, withAlpha(palette.coreWarm, 0));
+    glow.addColorStop(0.26, withAlpha(palette.coreWarm, 0.16));
+    glow.addColorStop(0.42, withAlpha(palette.gold, 0.13));
+    glow.addColorStop(0.68, withAlpha(palette.gold, 0.05));
     glow.addColorStop(1, withAlpha(palette.voidDeep, 0));
     context.fillStyle = glow;
     context.beginPath();
@@ -579,6 +644,7 @@ interface PlanetVisual {
   mesh: THREE.Mesh;
   shell: THREE.Mesh;
   glow: THREE.Sprite;
+  orbit: THREE.LineLoop;
   placement: SystemBodyPlacement;
   seed: number;
   hover: number;
@@ -589,6 +655,7 @@ interface SatelliteVisual {
   pivot: THREE.Group;
   mesh: THREE.Mesh;
   glow: THREE.Sprite;
+  orbit: THREE.LineLoop;
   placement: SystemBodyPlacement;
   hover: number;
   glowBase: number;
@@ -597,6 +664,8 @@ interface SatelliteVisual {
 interface SystemVisual {
   nodeIndex: number;
   root: THREE.Group;
+  starGroup: THREE.Group;
+  starLight: THREE.PointLight;
   star: {
     core: THREE.Mesh;
     corona: THREE.Sprite;
@@ -607,7 +676,9 @@ interface SystemVisual {
     outerScale: number;
   };
   planets: PlanetVisual[];
+  orbitFades: Array<{ material: THREE.LineBasicMaterial; base: number }>;
   satellites: SatelliteVisual[];
+  satelliteOrbitFades: Array<{ material: THREE.LineBasicMaterial; base: number }>;
   satellitePlanetIndex: number | null;
   satellitesRoot: THREE.Group | null;
   ring: THREE.Mesh | null;
@@ -902,17 +973,15 @@ export function createOperationsScene(options: {
     const pivotGroup = new THREE.Group();
     orbitRoot.add(pivotGroup);
 
-    const texture = createPlanetTexture(palette, index, index * 13 + 3);
+    const { texture, surface } = createPlanetTexture(palette, index, index * 13 + 3);
     ownedTextures.push(texture);
-    const tint = rawColor(
-      [palette.gold, palette.violetGrey, palette.coreWarm, palette.dust][index % 4],
-    );
+    const atmosphereColor = rawColor(surface.accent);
     const material = new THREE.MeshStandardMaterial({
       map: texture,
-      roughness: 0.82,
-      metalness: 0.08,
-      emissive: tint.clone().multiplyScalar(0.22),
-      emissiveIntensity: 1.0,
+      roughness: 0.72,
+      metalness: 0.04,
+      emissive: rawColor(surface.dark),
+      emissiveIntensity: 0.36,
     });
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(placement.radius, 32, 24),
@@ -922,14 +991,14 @@ export function createOperationsScene(options: {
     pivotGroup.add(mesh);
 
     const atmosphere = new THREE.Mesh(
-      new THREE.SphereGeometry(placement.radius * 1.09, 28, 20),
+      new THREE.SphereGeometry(placement.radius * 1.12, 28, 20),
       new THREE.ShaderMaterial({
         vertexShader: ATMOSPHERE_VERTEX,
         fragmentShader: ATMOSPHERE_FRAGMENT,
         uniforms: {
-          uColor: { value: tint.clone() },
+          uColor: { value: atmosphereColor.clone() },
           uPower: { value: 2.2 },
-          uStrength: { value: 0.95 },
+          uStrength: { value: 1.1 },
         },
         transparent: true,
         blending: THREE.AdditiveBlending,
@@ -942,15 +1011,15 @@ export function createOperationsScene(options: {
     const glow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture,
-        color: tint.clone(),
+        color: atmosphereColor.clone(),
         blending: THREE.AdditiveBlending,
         depthTest: true,
         depthWrite: false,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.3,
       }),
     );
-    const glowBase = 0.32;
+    const glowBase = 0.26;
     glow.scale.setScalar(placement.radius * 3.4);
     glow.renderOrder = 5;
     pivotGroup.add(glow);
@@ -969,6 +1038,7 @@ export function createOperationsScene(options: {
       mesh,
       shell: atmosphere,
       glow,
+      orbit: orbitRing,
       placement,
       seed: index * 0.37 + 0.2,
       hover: 0,
@@ -986,6 +1056,10 @@ export function createOperationsScene(options: {
     nodesGroup.add(group);
 
     const starRadius = OPERATIONS_SYSTEM.starRadius;
+    // 恒星单独成组：进入地月时整组收缩成远处光点，而不是继续占满画面。
+    const starGroup = new THREE.Group();
+    group.add(starGroup);
+
     const starTexture = createStarTexture(palette);
     ownedTextures.push(starTexture);
     const core = new THREE.Mesh(
@@ -995,11 +1069,11 @@ export function createOperationsScene(options: {
         fragmentShader: STAR_FRAGMENT,
         uniforms: {
           uMap: { value: starTexture },
-          uTint: { value: new THREE.Color(1, 0.975, 0.93) },
+          uTint: { value: new THREE.Color(1, 0.955, 0.9) },
         },
       }),
     );
-    group.add(core);
+    starGroup.add(core);
 
     const coronaTexture = createCoronaTexture(palette);
     ownedTextures.push(coronaTexture);
@@ -1011,29 +1085,29 @@ export function createOperationsScene(options: {
         depthTest: false,
         depthWrite: false,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.5,
       }),
     );
-    const coronaScale = starRadius * 7.2;
+    const coronaScale = starRadius * 6.8;
     corona.scale.setScalar(coronaScale);
     corona.renderOrder = 8;
-    group.add(corona);
+    starGroup.add(corona);
 
     const haloInner = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture,
-        color: rawColor(palette.coreWhite),
+        color: rawColor(palette.coreWarm),
         blending: THREE.AdditiveBlending,
         depthTest: false,
         depthWrite: false,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.24,
       }),
     );
-    const innerScale = starRadius * 3.6;
+    const innerScale = starRadius * 2.8;
     haloInner.scale.setScalar(innerScale);
     haloInner.renderOrder = 9;
-    group.add(haloInner);
+    starGroup.add(haloInner);
 
     const haloOuter = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -1043,25 +1117,31 @@ export function createOperationsScene(options: {
         depthTest: false,
         depthWrite: false,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.14,
       }),
     );
-    const outerScale = starRadius * 8.6;
+    const outerScale = starRadius * 8.2;
     haloOuter.scale.setScalar(outerScale);
     haloOuter.renderOrder = 7;
-    group.add(haloOuter);
+    starGroup.add(haloOuter);
 
-    const light = new THREE.PointLight(rawColor(palette.coreWarm), 8.5, 18, 1.6);
-    group.add(light);
+    const light = new THREE.PointLight(rawColor(palette.coreWarm), 7, 18, 1.6);
+    starGroup.add(light);
 
     const planets: PlanetVisual[] = [];
     for (let index = 0; index < count; index += 1) {
       planets.push(createPlanetVisual(index, count, group));
     }
+    const orbitFades = planets.map((planet) => ({
+      material: planet.orbit.material as THREE.LineBasicMaterial,
+      base: (planet.orbit.material as THREE.LineBasicMaterial).opacity,
+    }));
 
     system = {
       nodeIndex,
       root: group,
+      starGroup,
+      starLight: light,
       star: {
         core,
         corona,
@@ -1072,7 +1152,9 @@ export function createOperationsScene(options: {
         outerScale,
       },
       planets,
+      orbitFades,
       satellites: [],
+      satelliteOrbitFades: [],
       satellitePlanetIndex: null,
       satellitesRoot: null,
       ring: null,
@@ -1090,6 +1172,7 @@ export function createOperationsScene(options: {
     disposeObject3D(system.satellitesRoot);
     system.satellitesRoot = null;
     system.satellites = [];
+    system.satelliteOrbitFades = [];
     system.satellitePlanetIndex = null;
     system.ring = null;
     system.ringMaterial = null;
@@ -1151,7 +1234,7 @@ export function createOperationsScene(options: {
       const orbitRing = createOrbitRing(
         placement.orbitRadius,
         palette,
-        0.22,
+        0.32,
         palette.coreWhite,
       );
       orbitRing.rotation.x = placement.inclination;
@@ -1161,6 +1244,7 @@ export function createOperationsScene(options: {
         pivot: pivotGroup,
         mesh,
         glow,
+        orbit: orbitRing,
         placement,
         hover: 0,
         glowBase,
@@ -1182,8 +1266,8 @@ export function createOperationsScene(options: {
     });
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(
-        planet.placement.radius * 1.45,
-        planet.placement.radius * 2.1,
+        planet.placement.radius * 1.6,
+        planet.placement.radius * 2.35,
         128,
       ),
       ringMaterial,
@@ -1192,6 +1276,10 @@ export function createOperationsScene(options: {
     satellitesRoot.add(ring);
 
     system.satellites = satellites;
+    system.satelliteOrbitFades = satellites.map((satellite) => ({
+      material: satellite.orbit.material as THREE.LineBasicMaterial,
+      base: (satellite.orbit.material as THREE.LineBasicMaterial).opacity,
+    }));
     system.satellitePlanetIndex = planetIndex;
     system.satellitesRoot = satellitesRoot;
     system.ring = ring;
@@ -1220,6 +1308,8 @@ export function createOperationsScene(options: {
   let lastElapsed = 0;
   let galaxyFade = 1;
   let riverFade = 1;
+  /** 0 = 星系层，1 = 地月层。恒星与兄弟行星按这个系数收缩 / 淡出。 */
+  let moonFocus = 0;
 
   const projected = new THREE.Vector3();
   const world = new THREE.Vector3();
@@ -1436,7 +1526,7 @@ export function createOperationsScene(options: {
           bodyWorld.z + resolveMoonCameraDistance(
             viewWidth / Math.max(1, viewHeight),
             compositionScale,
-            quality.mobile ? 0.74 : undefined,
+            quality.mobile ? 0.84 : undefined,
           ),
         );
       }
@@ -1455,7 +1545,9 @@ export function createOperationsScene(options: {
   applyCamera();
 
   function applyLevelFades(animate: boolean, deltaMs: number): void {
-    const galaxyTarget = view.level === "river" ? 1 : view.level === "system" ? 0.26 : 0.12;
+    // 地月层只留中心行星：银河再压一档，父级恒星 / 兄弟行星在
+    // `applyMoonFocus` 里收缩，避免上一层还在同一画面抢戏。
+    const galaxyTarget = view.level === "river" ? 1 : view.level === "system" ? 0.26 : 0.05;
     const riverTarget = view.level === "river" ? 1 : view.level === "system" ? 0.03 : 0;
     if (animate) {
       galaxyFade = dampValue(galaxyFade, galaxyTarget, deltaMs, 240);
@@ -1472,6 +1564,29 @@ export function createOperationsScene(options: {
     for (const entry of riverFadeEntries) {
       entry.material.opacity = entry.base * riverFade;
     }
+    // 中心黑洞属于河系层：进入星系 / 地月后缩掉，避免宽屏边缘还挂着一轮亮盘。
+    blackHole.scale.setScalar(Math.max(0.001, riverFade));
+  }
+
+  /** 地月层把上一层的恒星缩成光点、兄弟行星缩掉，并压暗它们绕恒星的轨道。 */
+  function applyMoonFocus(animate: boolean, deltaMs: number): void {
+    const target = view.level === "moon" ? 1 : 0;
+    moonFocus = animate
+      ? dampValue(moonFocus, target, deltaMs, 260)
+      : target;
+    if (!system) return;
+
+    const starScale = 1 - moonFocus * 0.985;
+    system.starGroup.scale.setScalar(Math.max(0.012, starScale));
+    // 恒星变成远处小光点后，点光源仍留在原位给中心行星照明。
+    system.starLight.intensity = 7 * (1 - moonFocus * 0.2);
+
+    for (const entry of system.orbitFades) {
+      entry.material.opacity = entry.base * (1 - moonFocus * 0.97);
+    }
+    for (const entry of system.satelliteOrbitFades) {
+      entry.material.opacity = entry.base * (0.85 + moonFocus * 0.55);
+    }
   }
 
   function applyHover(animate: boolean, deltaMs: number): void {
@@ -1486,12 +1601,24 @@ export function createOperationsScene(options: {
       planet.hover = animate
         ? dampValue(planet.hover, target, deltaMs, halfLife)
         : target;
-      const focusScale =
-        view.level === "moon" && view.planetIndex === index ? 1.2 : 1;
-      planet.mesh.scale.setScalar(focusScale * (1 + planet.hover * OPERATIONS_SYSTEM.hoverScale));
-      planet.glow.material.opacity = planet.glowBase + planet.hover * 0.42;
+      const selected = view.level === "moon" && view.planetIndex === index;
+      const focusScale = selected ? 1.32 : 1;
+      const scaleNow = focusScale * (1 + planet.hover * OPERATIONS_SYSTEM.hoverScale);
+      planet.mesh.scale.setScalar(scaleNow);
+      // 大气壳与行星本体同步放大，否则放大的行星会把边缘光吞掉。
+      planet.shell.scale.setScalar(scaleNow);
+      // 地月层只留点中的行星，兄弟行星随 moonFocus 收缩成看不见的小点。
+      const siblingScale = view.level === "moon" && !selected
+        ? Math.max(0.01, 1 - moonFocus * 0.97)
+        : 1;
+      planet.pivot.scale.setScalar(siblingScale);
+      planet.glow.material.opacity = planet.glowBase
+        + planet.hover * 0.4
+        + (selected ? moonFocus * 0.16 : 0);
       const material = planet.mesh.material as THREE.MeshStandardMaterial;
-      material.emissiveIntensity = 1.0 + planet.hover * 1.6;
+      material.emissiveIntensity = 0.36 + planet.hover * 0.6;
+      const atmosphere = planet.shell.material as THREE.ShaderMaterial;
+      atmosphere.uniforms.uStrength.value = 1.1 + (selected ? moonFocus * 0.7 : 0);
     }
 
     for (let index = 0; index < system.satellites.length; index += 1) {
@@ -1557,6 +1684,7 @@ export function createOperationsScene(options: {
 
     if (system) {
       const phase = orbitPhase();
+      applyMoonFocus(animate, deltaMs);
       updatePlanetPositions(phase, time);
       applyHover(animate, deltaMs);
 
@@ -1568,7 +1696,7 @@ export function createOperationsScene(options: {
       star.core.rotation.y = time * 0.06;
 
       if (system.ringMaterial) {
-        const target = view.level === "moon" ? 0.12 : 0;
+        const target = view.level === "moon" ? 0.34 : 0;
         system.ringOpacity = animate
           ? dampValue(system.ringOpacity, target, deltaMs, 220)
           : target;

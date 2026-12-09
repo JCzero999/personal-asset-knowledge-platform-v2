@@ -1137,12 +1137,12 @@ export const OPERATIONS_SYSTEM = {
   satellitePeriodSeconds: 46,
   /** 相机把外圈轨道放进画面的比例；余量留给外侧标签。 */
   cameraFill: 0.68,
-  moonCameraFill: 0.64,
+  moonCameraFill: 0.8,
   /** 轨道面在屏幕上的纵向投影系数：星系盘面 64° 倾角 + 层内附加倾角。 */
   orbitVerticalSquash: 0.55,
   moonVerticalSquash: 0.78,
   /** 相机不可能比这更近，避免低宽高比时钻进行星。 */
-  cameraMinDistance: 2.2,
+  cameraMinDistance: 1.72,
   /** 悬停时球体放大的比例。 */
   hoverScale: 0.08,
 } as const;

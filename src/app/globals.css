@@ -16161,6 +16161,13 @@ a.import-extract-item-name:hover {
   z-index: 1;
 }
 
+/* 地月层把四周再压暗一档，视线只留在中心行星与卫星。 */
+.og-canvas.is-moon .og-focus-scrim {
+  background:
+    radial-gradient(circle at 50% 50%, transparent 26%, color-mix(in srgb, var(--void-deep) 62%, transparent) 100%),
+    var(--cosmic-vignette);
+}
+
 .og-nebula {
   background: var(--cosmic-center-scrim), var(--cosmic-vignette), var(--cosmic-edge-fade);
   inset: 0;
@@ -17001,7 +17008,7 @@ a.import-extract-item-name:hover {
   }
 
   .og-radar {
-    width: 142px;
+    width: clamp(112px, 15vmin, 142px);
   }
 
   .og-node {
@@ -17064,7 +17071,29 @@ a.import-extract-item-name:hover {
   .og-radar {
     right: var(--sp-2);
     top: var(--sp-2);
-    width: 104px;
+    width: clamp(64px, 20vmin, 88px);
+  }
+
+  /* 小屏上雷达缩成纯仪表，不压住行星与标签。 */
+  .og-radar-title {
+    display: none;
+  }
+
+  .og-radar-dot {
+    height: 16px;
+    width: 16px;
+  }
+
+  .og-radar-dot span {
+    height: 6px;
+    margin: 5px;
+    width: 6px;
+  }
+
+  .og-radar-dot.is-current span {
+    height: 7px;
+    margin: 4.5px;
+    width: 7px;
   }
 
   .og-radar-level {
