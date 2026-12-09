@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 
-import { SearchDirectory } from "@/components/directory";
 import { NavRail } from "@/components/nav-rail";
 import { Icon } from "@/components/icon";
 import { SearchForm } from "@/components/search-form";
@@ -202,14 +201,6 @@ export default async function SearchPage({
   return (
     <div className="app-frame">
       <NavRail session={session} active="search" signOutHref={signOutHref} />
-      <SearchDirectory
-        library={state.library}
-        session={session}
-        taxonomyCounts={{
-          categories: vocabulary.categories.filter((item) => item.state === "active").length,
-          tags: vocabulary.tags.length,
-        }}
-      />
 
       <main className="record-detail">
         <div className="detail-scroll">

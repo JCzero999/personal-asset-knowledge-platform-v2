@@ -131,24 +131,17 @@ function AccountGroup({
   return <DirGroup label="账号" items={items} />;
 }
 
-/** 工作台、检索、图谱三个模块的「管理」入口：只有词表与账号两组。 */
+/** 工作台的「管理」入口：只保留词表；账号（用户 / 角色）留在系统目录里。 */
 function ManageGroups({
   session,
   counts,
-  active = null,
 }: {
   session: Session | null;
   counts?: TaxonomyCounts;
-  active?: string | null;
 }) {
   if (!session) return null;
 
-  return (
-    <>
-      <VocabularyGroup session={session} counts={counts} />
-      <AccountGroup session={session} active={active} />
-    </>
-  );
+  return <VocabularyGroup session={session} counts={counts} />;
 }
 
 const stages: Array<{ key: WorkStatus; label: string }> = [
@@ -250,63 +243,8 @@ export function WorkspaceDirectory({
   );
 }
 
-export function SearchDirectory({
-  library,
-  session = null,
-  taxonomyCounts,
-}: {
-  library: string | null;
-  session?: Session | null;
-  taxonomyCounts?: TaxonomyCounts;
-}) {
-  const items: DirItem[] = [
-    { label: "全部库别", href: "/search", active: library === null },
-    { label: "内库", href: "/search?library=internal", active: library === "internal" },
-    { label: "外库", href: "/search?library=external", active: library === "external" },
-  ];
-
-  return (
-    <aside className="directory" aria-label="检索目录">
-      <header className="dir-head">
-        <strong>内容检索</strong>
-        <span>语义查找</span>
-      </header>
-      <DirGroup label="检索范围" items={items} />
-      <ManageGroups session={session} counts={taxonomyCounts} />
-      <p className="dir-note">检索按语义匹配段落，不是关键词精确命中。</p>
-    </aside>
-  );
-}
-
-export function GraphDirectory({
-  session = null,
-  taxonomyCounts,
-}: {
-  session?: Session | null;
-  taxonomyCounts?: TaxonomyCounts;
-} = {}) {
-  const items: DirItem[] = [
-    { label: "实体与关系", href: "/graph#graph-canvas", active: true, anchor: true },
-    { label: "图问答", href: "/graph#graph-qa", active: false, anchor: true },
-  ];
-
-  return (
-    <aside className="directory" aria-label="图谱目录">
-      <header className="dir-head">
-        <strong>知识图谱</strong>
-        <span>实体与关系</span>
-      </header>
-      <DirGroup label="浏览" items={items} />
-      <ManageGroups session={session} counts={taxonomyCounts} />
-      <p className="dir-note">图谱来自已解析内容的实体抽取，本机抽取较慢。</p>
-    </aside>
-  );
-}
-
-/**
- * 六个运营页的路径与标签。图标栏的「运营」高亮、第二列目录与
- * 权限拒绝页共用这一份，避免各写一套顺序。
- */
+/** 六个运营页的路径与标签。图标栏的「运营」高亮、第二列目录与
+ * 权限拒绝页共用这一份，避免各写一套顺序。 */
 export const ADMIN_OPERATIONS = [
   { label: "需求主题", href: "/admin/demand-topics" },
   { label: "AI 热点", href: "/admin/ai-news" },

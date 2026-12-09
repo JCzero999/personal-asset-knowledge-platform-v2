@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 
+import { DEFAULT_FONT_SIZE, FONT_SIZE_BOOTSTRAP } from "@/lib/font-size";
 import { DEFAULT_THEME, THEME_BOOTSTRAP } from "@/lib/theme";
 
 export const metadata: Metadata = {
@@ -20,9 +21,15 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
   // 浏览器扩展会在 React 加载前往 <html>/<body> 上挂属性（如 data-atm-ext-installed），
   // 只屏蔽这两个元素自身的属性比对，子树的真实水合问题仍会照常报告。
   return (
-    <html lang="zh-CN" data-theme={DEFAULT_THEME} suppressHydrationWarning>
+    <html
+      lang="zh-CN"
+      data-theme={DEFAULT_THEME}
+      data-font-size={DEFAULT_FONT_SIZE}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
+        <script dangerouslySetInnerHTML={{ __html: FONT_SIZE_BOOTSTRAP }} />
       </head>
       <body suppressHydrationWarning>{children}</body>
     </html>

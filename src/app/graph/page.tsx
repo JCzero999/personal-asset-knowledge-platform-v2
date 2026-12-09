@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 
-import { GraphDirectory } from "@/components/directory";
 import { NavRail } from "@/components/nav-rail";
 import {
   GraphExplorer,
@@ -19,7 +18,6 @@ import {
   listGraphLabels,
 } from "@/server/services/graph-service";
 import { requireSession, resolveAuthMode } from "@/server/session";
-import { listVocabulary } from "@/server/services/vocabulary-service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,7 +59,6 @@ function parseMaxNodes(raw: string | null): number {
 export default async function GraphPage({ searchParams }: GraphPageProps) {
   const session = await requireSession();
   const signOutHref = resolveAuthMode() === "logto" ? "/api/logto/sign-out" : null;
-  const vocabulary = listVocabulary(getDb());
   const params = await searchParams;
 
   const requestedFocus = firstParam(params.focus)?.trim() || null;
@@ -107,13 +104,6 @@ export default async function GraphPage({ searchParams }: GraphPageProps) {
   return (
     <div className="app-frame">
       <NavRail session={session} active="graph" signOutHref={signOutHref} />
-      <GraphDirectory
-        session={session}
-        taxonomyCounts={{
-          categories: vocabulary.categories.filter((item) => item.state === "active").length,
-          tags: vocabulary.tags.length,
-        }}
-      />
 
       <main className="record-detail">
         <div className="detail-scroll">

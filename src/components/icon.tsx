@@ -64,7 +64,13 @@ const paths: Record<IconName, ReactNode> = {
   inbox: <><path d="M4 13h4l2 3h4l2-3h4"/><path d="M5.5 4h13l2.5 9v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6l2.5-9Z"/></>,
   logout: <><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-4 4-4-4-4m4 4H9"/></>,
   more: <><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></>,
-  operations: <><path d="M3 10.5v3a1 1 0 0 0 1 1h2.5l6 3.5V6L6.5 9.5H4a1 1 0 0 0-1 1Z"/><path d="M8 15v3m8-8.5a4 4 0 0 1 0 5m2.5-7.5a8 8 0 0 1 0 10"/></>,
+  operations: (
+    <>
+      <ellipse cx="12" cy="12" rx="9" ry="4.4" transform="rotate(-28 12 12)"/>
+      <circle cx="12" cy="12" r="2.8"/>
+      <circle cx="19.5" cy="7.9" r="1.2" fill="currentColor" stroke="none"/>
+    </>
+  ),
   plus: <><path d="M12 5v14M5 12h14"/></>,
   refresh: <><path d="M20 11a8 8 0 1 0-.6 4"/><path d="M20 5v6h-6"/></>,
   search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></>,

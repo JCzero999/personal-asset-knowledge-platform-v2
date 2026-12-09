@@ -11,6 +11,13 @@ import {
   normalizeTheme,
   type ThemeId,
 } from "@/lib/theme";
+import {
+  applyFontSize,
+  DEFAULT_FONT_SIZE,
+  FONT_SIZE_META,
+  normalizeFontSize,
+  type FontSizeId,
+} from "@/lib/font-size";
 
 import { applyGlassAlpha, readGlassAlpha } from "./graph/glass-alpha";
 import { Icon } from "./icon";
@@ -36,6 +43,20 @@ function subscribeTheme(onChange: () => void) {
 
 function readThemeSnapshot(): ThemeId {
   return normalizeTheme(document.documentElement.getAttribute("data-theme"));
+}
+
+/** 字号同理：`<html data-font-size>` 是唯一状态源。 */
+function subscribeFontSize(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-font-size"],
+  });
+  return () => observer.disconnect();
+}
+
+function readFontSizeSnapshot(): FontSizeId {
+  return normalizeFontSize(document.documentElement.getAttribute("data-font-size"));
 }
 
 const noopSubscribe = () => () => {};
@@ -75,6 +96,7 @@ export function ThemeSwitcher({
 }) {
   const [open, setOpen] = useState(false);
   const theme = useSyncExternalStore(subscribeTheme, readThemeSnapshot, () => DEFAULT_THEME);
+  const fontSize = useSyncExternalStore(subscribeFontSize, readFontSizeSnapshot, () => DEFAULT_FONT_SIZE);
   // 只有挂载后才有 document.body 可以挂载；服务端渲染阶段不产出浮层。
   const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -138,6 +160,10 @@ export function ThemeSwitcher({
 
   function choose(id: ThemeId) {
     applyTheme(id);
+  }
+
+  function chooseFontSize(id: FontSizeId) {
+    applyFontSize(id);
   }
 
   function onOptionKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -243,6 +269,40 @@ export function ThemeSwitcher({
                     );
                   })}
                 </div>
+
+                {variant === "rail" ? (
+                  <>
+                    <div className="theme-switch-divider" role="presentation" />
+                    <div className="theme-switch-label-row">
+                      <p className="theme-switch-label">字号</p>
+                      <button
+                        type="button"
+                        className="font-size-reset"
+                        onClick={() => chooseFontSize(DEFAULT_FONT_SIZE)}
+                        disabled={fontSize === DEFAULT_FONT_SIZE}
+                      >
+                        恢复默认
+                      </button>
+                    </div>
+                    <div className="font-size-grid" role="radiogroup" aria-label="字号">
+                      {FONT_SIZE_META.map((item) => {
+                        const checked = item.id === fontSize;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={checked}
+                            className={`font-size-option${checked ? " is-checked" : ""}`}
+                            onClick={() => chooseFontSize(item.id)}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : null}
 
                 {isAdmin || signOutHref ? (
                   <div className="theme-switch-divider" role="presentation" />

@@ -6,16 +6,23 @@
    组件里禁止写裸色值：阴影、玻璃、滚动条也走 token。
    ============================================================ */
 :root {
-  /* ===== 字号（原有 14 档收敛为以下档位） ===== */
-  --fs-11: 11px;  /* 全大写英文小标 / 等宽序号 */
-  --fs-12: 12px;  /* 辅助说明下限 */
-  --fs-13: 13px;  /* 紧凑列表主文字 */
-  --fs-14: 14px;  /* 正文 / 导航 / 按钮 */
-  --fs-15: 15px;  /* 面板标题 */
-  --fs-16: 16px;  /* 品牌 / 说明性正文 */
-  --fs-20: 20px;
-  --fs-26: 26px;  /* 页面标题 / 统计数值 */
-  --fs-hero: clamp(42px, 4.4vw, 66px);
+  /* ===== 字号（原有 14 档收敛为以下档位） =====
+     四档字号只改这一个系数：<html data-font-size> 由 src/lib/font-size.ts 写入。
+     默认「标准」= 1，其余三档按 16px 基准换算为 14 / 18 / 20px。 */
+  --fs-scale: 1;
+  --fs-11: calc(11px * var(--fs-scale));  /* 全大写英文小标 / 等宽序号 */
+  --fs-12: calc(12px * var(--fs-scale));  /* 辅助说明下限 */
+  --fs-13: calc(13px * var(--fs-scale));  /* 紧凑列表主文字 */
+  --fs-14: calc(14px * var(--fs-scale));  /* 正文 / 导航 / 按钮 */
+  --fs-15: calc(15px * var(--fs-scale));  /* 面板标题 */
+  --fs-16: calc(16px * var(--fs-scale));  /* 品牌 / 说明性正文 */
+  --fs-20: calc(20px * var(--fs-scale));
+  --fs-26: calc(26px * var(--fs-scale));  /* 页面标题 / 统计数值 */
+  --fs-hero: clamp(
+    calc(42px * var(--fs-scale)),
+    4.4vw,
+    calc(66px * var(--fs-scale))
+  );
 
   --lh-tight: 1.35;
   --lh-ui: 1.5;
@@ -53,6 +60,13 @@
 html {
   --graph-glass-alpha: 72%;
 }
+
+/* 字号四档：只改 --fs-scale，所有 --fs-* token 跟着变。
+   用 html[data-font-size] 提高一档优先级，压过 :root 的默认 1。 */
+html[data-font-size="sm"] { --fs-scale: 0.875; }
+html[data-font-size="md"] { --fs-scale: 1; }
+html[data-font-size="lg"] { --fs-scale: 1.125; }
+html[data-font-size="xl"] { --fs-scale: 1.25; }
 
 /* ------------------------------------------------------------
    深空银河（默认）：冷调星云 + 月白星辉（ADR-034）
@@ -1237,6 +1251,8 @@ body {
   background-size: var(--app-bg-size);
   color: var(--text-1);
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* 没显式声明 font-size 的元素跟随字号偏好；默认仍是 16px，与浏览器默认一致。 */
+  font-size: calc(16px * var(--fs-scale));
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
 }
@@ -10473,6 +10489,10 @@ a.object-main:hover small {
   border-radius: var(--r-lg);
   box-shadow: var(--ts-shadow);
   color: var(--ts-fg);
+  /* 菜单变高（主题 + 字号）后，矮屏仍能滚到「恢复默认」与退出入口。 */
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   position: fixed;
   width: 272px;
@@ -10564,6 +10584,76 @@ a.object-main:hover small {
   font-weight: var(--fw-semibold);
   letter-spacing: 0.08em;
   margin: 6px 8px;
+}
+
+/* 字号区：标题行带「恢复默认」，下面四档等宽按钮。 */
+.theme-switch-label-row {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 6px 8px;
+}
+
+.theme-switch-label-row .theme-switch-label {
+  margin: 0;
+}
+
+.font-size-reset {
+  background: none;
+  border: 0;
+  color: var(--ts-muted);
+  cursor: pointer;
+  font-size: var(--fs-11);
+  padding: 2px 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.font-size-reset:hover:not(:disabled) {
+  color: var(--ts-fg);
+}
+
+.font-size-reset:disabled {
+  cursor: default;
+  opacity: 0.55;
+  text-decoration: none;
+}
+
+.font-size-grid {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0 8px 4px;
+}
+
+.font-size-option {
+  background: transparent;
+  border: 1px solid var(--ts-line);
+  border-radius: 10px;
+  color: var(--ts-fg);
+  cursor: pointer;
+  font-size: var(--fs-12);
+  height: 38px;
+  padding: 0 4px;
+  transition: background 140ms ease, border-color 140ms ease;
+  white-space: nowrap;
+}
+
+.font-size-option:hover {
+  background: var(--ts-hover);
+}
+
+.font-size-option:focus-visible {
+  outline: 2px solid var(--ts-selected-border);
+  outline-offset: 1px;
+}
+
+.font-size-option.is-checked {
+  background: var(--ts-selected-bg);
+  border-color: var(--ts-selected-border);
+  color: var(--ts-selected-fg);
+  font-weight: var(--fw-semibold);
 }
 
 /* 8 套主题：3 列 × 3 行（最后一行 2 个，靠左）。

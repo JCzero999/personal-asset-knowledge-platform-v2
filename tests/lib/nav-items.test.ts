@@ -27,6 +27,22 @@ describe("navItemsFor", () => {
     expect(navItemsFor(true)[0].href).toBe("/workspace");
     expect(navItemsFor(true).at(-1)?.href).toBe("/admin/demand-topics");
   });
+
+  it("运营入口保留唯一文案、图标键与落点", () => {
+    const operations = NAV_ITEMS.find((item) => item.key === "operations");
+    expect(operations).toMatchObject({
+      label: "运营",
+      icon: "operations",
+      href: "/admin/demand-topics",
+      adminOnly: true,
+    });
+  });
+
+  it("第一列不放账号（用户 / 角色）入口，仍从系统页进入", () => {
+    const hrefs = NAV_ITEMS.map((item) => item.href);
+    expect(hrefs).not.toContain("/admin/users");
+    expect(hrefs).not.toContain("/admin/roles");
+  });
 });
 
 describe("homeNavItemsFor", () => {
