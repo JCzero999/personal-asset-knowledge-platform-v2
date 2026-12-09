@@ -448,7 +448,7 @@ async function main() {
     note("river-nodes", await page.evaluate(`document.querySelectorAll(".og-node").length`));
     note("river-words", await page.evaluate(`document.querySelectorAll(".og-word").length`));
     const riverWords = await page.evaluate(`document.querySelectorAll(".og-word").length`);
-    if (riverWords < 60 || riverWords > 80) fail(`词云数量应在 60–80：${riverWords}`);
+    if (riverWords < 30 || riverWords > 80) fail(`词云数量应在 30–80：${riverWords}`);
     const sceneMode = await page.evaluate(`document.querySelector(".og-3d")?.dataset.mode`);
     note("scene-mode", sceneMode);
     if (sceneMode !== "webgl") fail("3D 河系没有进入 webgl 模式（swiftshader 下也应可用）");
@@ -479,8 +479,133 @@ async function main() {
     note("node-overlaps-1440", overlaps1440);
     if (overlaps1440 > 0) fail("1440 下六个节点重叠");
 
+    // ADR-116：节点标签是绑定锚点的文字，不是悬浮卡片；不出画布、不互相压。
+    const nodeLabelReport = await page.evaluate(`(() => {
+      const canvas = document.querySelector(".og-canvas")?.getBoundingClientRect();
+      const rects = Array.from(document.querySelectorAll(".og-node-label")).map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+      const nodes = Array.from(document.querySelectorAll(".og-node")).map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+      const outside = canvas
+        ? rects.filter((rect) => rect.left < canvas.left - 1 || rect.right > canvas.right + 1
+          || rect.top < canvas.top - 1 || rect.bottom > canvas.bottom + 1).length
+        : -1;
+      const nodesOutside = canvas
+        ? nodes.filter((rect) => rect.left < canvas.left - 1 || rect.right > canvas.right + 1
+          || rect.top < canvas.top - 1 || rect.bottom > canvas.bottom + 1).length
+        : -1;
+      return { rects, outside, nodesOutside, nodeCount: nodes.length };
+    })()`);
+    note("node-label-count", nodeLabelReport.nodeCount);
+    note("node-label-outside", nodeLabelReport.outside);
+    note("node-circle-outside", nodeLabelReport.nodesOutside);
+    note("node-label-overlaps-1440", parseRects(nodeLabelReport.rects));
+    if (nodeLabelReport.nodeCount !== 6) fail(`节点标签不是 6 个：${nodeLabelReport.nodeCount}`);
+    if (nodeLabelReport.outside !== 0) fail("1440 下有节点标签被画布裁切");
+    if (nodeLabelReport.nodesOutside !== 0) fail("1440 下有节点星球被画布裁切");
+    if (parseRects(nodeLabelReport.rects) > 0) fail("1440 下节点标签重叠");
+
+    // ADR-116：xl 字号下河系节点标签也不出画布、不互相压。
+    await page.evaluate(`document.documentElement.dataset.fontSize = "xl"`);
+    await sleep(400);
+    const xlRiverLabelReport = await page.evaluate(`(() => {
+      const canvas = document.querySelector(".og-canvas")?.getBoundingClientRect();
+      const rects = Array.from(document.querySelectorAll(".og-node-label")).map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+      const outside = canvas
+        ? rects.filter((rect) => rect.left < canvas.left - 1 || rect.right > canvas.right + 1
+          || rect.top < canvas.top - 1 || rect.bottom > canvas.bottom + 1).length
+        : -1;
+      return { rects, outside };
+    })()`);
+    note("river-label-outside-xl", xlRiverLabelReport.outside);
+    note("river-label-overlaps-xl", parseRects(xlRiverLabelReport.rects));
+    if (xlRiverLabelReport.outside !== 0) fail("xl 字号下有节点标签被画布裁切");
+    if (parseRects(xlRiverLabelReport.rects) > 0) fail("xl 字号下节点标签重叠");
+    await page.shot("operations-galaxy-v3-river-xl-1440");
+    await page.evaluate(`document.documentElement.dataset.fontSize = "md"`);
+    await sleep(300);
+
+    // ADR-116：黑盘在视口上下居中，六个节点围绕它对称分布。
+    const nodeRingCenter = await page.evaluate(`(() => {
+      const canvas = document.querySelector(".og-canvas")?.getBoundingClientRect();
+      const wrap = document.querySelector(".og-3d")?.getBoundingClientRect();
+      const stats = window.__operationsGalaxyStats;
+      const centers = Array.from(document.querySelectorAll(".og-node")).map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
+      });
+      if (!canvas || !wrap || !stats?.blackHole || centers.length === 0) return null;
+      return {
+        avgX: centers.reduce((total, point) => total + point.x, 0) / centers.length,
+        avgY: centers.reduce((total, point) => total + point.y, 0) / centers.length,
+        blackHoleX: wrap.left + stats.blackHole.x,
+        blackHoleY: wrap.top + stats.blackHole.y,
+        blackHoleRadius: stats.blackHole.radius,
+        centerX: canvas.left + canvas.width / 2,
+        centerY: canvas.top + canvas.height / 2,
+      };
+    })()`);
+    note("node-ring-center", nodeRingCenter);
+    // 透视除法会让屏幕坐标的平均值略偏下，Y 容差比 X 宽；黑洞本身仍须严格居中。
+    if (!nodeRingCenter
+      || Math.abs(nodeRingCenter.avgX - nodeRingCenter.blackHoleX) > 24
+      || Math.abs(nodeRingCenter.avgY - nodeRingCenter.blackHoleY) > 44) {
+      fail("六个节点没有围绕黑洞对称分布");
+    } else if (Math.abs(nodeRingCenter.blackHoleY - nodeRingCenter.centerY) > 24) {
+      fail("黑洞没有在视口上下居中");
+    }
+
+    // 词云不入黑洞：没有词的中心落在黑洞本体 / 光子环 50px 内。
+    const blackHoleBlock = await page.evaluate(`(() => {
+      const wrap = document.querySelector(".og-3d")?.getBoundingClientRect();
+      const stats = window.__operationsGalaxyStats;
+      if (!wrap || !stats?.blackHole) return { blocked: -1 };
+      const cx = wrap.left + stats.blackHole.x;
+      const cy = wrap.top + stats.blackHole.y;
+      const blocked = Array.from(document.querySelectorAll(".og-word")).filter((word) => {
+        const style = getComputedStyle(word);
+        if (style.display === "none" || Number(style.opacity) < 0.12) return false;
+        const rect = word.getBoundingClientRect();
+        return Math.hypot((rect.left + rect.right) / 2 - cx, (rect.top + rect.bottom) / 2 - cy) < 50;
+      }).length;
+      return { blocked };
+    })()`);
+    note("words-over-black-hole", blackHoleBlock.blocked);
+    if (blackHoleBlock.blocked !== 0) fail(`有 ${blackHoleBlock.blocked} 个词压住黑洞中心`);
+
+    // 词云随盘旋转：隔 3.6 秒各取一遍可见词中心，平均位移应明显大于抖动。
+    const wordPositionsBefore = await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-word")).map((word) => {
+        const rect = word.getBoundingClientRect();
+        return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
+      })
+    `);
+    await page.shot("operations-galaxy-v3-river-1440-a");
+    await sleep(3600);
+    const wordPositionsAfter = await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-word")).map((word) => {
+        const rect = word.getBoundingClientRect();
+        return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
+      })
+    `);
+    await page.shot("operations-galaxy-v3-river-1440-b");
+    const wordDisplacement = wordPositionsBefore.length === wordPositionsAfter.length
+      ? wordPositionsBefore.reduce((total, point, index) => {
+        const next = wordPositionsAfter[index];
+        return total + Math.hypot(next.x - point.x, next.y - point.y);
+      }, 0) / Math.max(1, wordPositionsBefore.length)
+      : -1;
+    note("word-avg-displacement-3.6s", Math.round(wordDisplacement * 10) / 10);
+    if (!(wordDisplacement > 8)) fail(`词云没有随盘旋转：平均位移 ${wordDisplacement}`);
+
     note("fps-1440", await measureFps(page));
-    await page.shot("operations-galaxy-v2-river-1440");
 
     // 与首页同一套星系并排对比。
     await page.goto(`${BASE}/`);
@@ -500,7 +625,34 @@ async function main() {
     `));
     note("node-overlaps-1920", overlaps1920);
     if (overlaps1920 > 0) fail("1920 下六个节点重叠");
-    await page.shot("operations-galaxy-v2-river-1920");
+
+    // ADR-116：宽屏按高度约束构图后，节点星球与标签都必须完整落在画布内。
+    const wideBounds = await page.evaluate(`(() => {
+      const canvas = document.querySelector(".og-canvas")?.getBoundingClientRect();
+      const boxes = (selector) => Array.from(document.querySelectorAll(selector)).map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+      const outside = (rects) => canvas
+        ? rects.filter((rect) => rect.left < canvas.left - 1 || rect.right > canvas.right + 1
+          || rect.top < canvas.top - 1 || rect.bottom > canvas.bottom + 1).length
+        : -1;
+      const nodes = boxes(".og-node");
+      const labels = boxes(".og-node-label");
+      return { nodesOutside: outside(nodes), labelsOutside: outside(labels), labelsOverlap: 0 };
+    })()`);
+    const wideLabelRects = await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-node-label")).map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      })
+    `);
+    wideBounds.labelsOverlap = parseRects(wideLabelRects);
+    note("node-bounds-1920", wideBounds);
+    if (wideBounds.nodesOutside !== 0) fail("1920 下有节点星球被画布裁切");
+    if (wideBounds.labelsOutside !== 0) fail("1920 下有节点标签被画布裁切");
+    if (wideBounds.labelsOverlap > 0) fail("1920 下节点标签重叠");
+    await page.shot("operations-galaxy-v3-river-1920");
 
     // 1920 宽屏也把星系 / 地月拍全。
     await clickByText(page, ".og-node", "交付与经营");
@@ -618,6 +770,32 @@ async function main() {
     await sleep(800);
     await page.shot("operations-galaxy-v2-radar-1440");
     await clickByText(page, ".og-tool-button.is-primary", "白洞");
+
+    // ADR-116：星系 ↔ 河系连续往返 3 次，返回后不得残留星系层（叠影）。
+    let roundTripOk = true;
+    for (let round = 0; round < 3; round += 1) {
+      await clickByText(page, ".og-node", "交付与经营");
+      if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+        fail(`第 ${round + 1} 次进入星系没有渲染行星`);
+      }
+      await sleep(500);
+      await clickByText(page, ".og-tool-button.is-primary", "白洞");
+      const settled = await page.waitFor(`(() => {
+        const stats = window.__operationsGalaxyStats;
+        return document.querySelectorAll(".og-3d-canvas").length === 1
+          && stats?.debug?.systemActive === false
+          && stats?.debug?.nodePlanets === 6
+          && document.querySelectorAll(".og-node").length === 6;
+      })()`, 8000);
+      if (!settled) {
+        roundTripOk = false;
+        const debug = await page.evaluate(`window.__operationsGalaxyStats?.debug`);
+        fail(`第 ${round + 1} 次返回河系残留星系层：${JSON.stringify(debug)}`);
+      }
+    }
+    note("round-trip-system-layer", roundTripOk);
+    await sleep(600);
+    await page.shot("operations-galaxy-v3-river-roundtrip-1440");
 
     /* ---------- 4. 入口行为：列表 ↔ 河系，统一存储键 ---------- */
     await clickByText(page, ".og-switch-button", "列表");
@@ -760,7 +938,7 @@ async function main() {
     note("mobile-words-visible", await page.evaluate(`
       Array.from(document.querySelectorAll(".og-word")).filter((word) => getComputedStyle(word).display !== "none").length
     `));
-    await page.shot("operations-galaxy-v2-mobile-river-390");
+    await page.shot("operations-galaxy-v3-mobile-river-390");
 
     // 手机上的 3D 星系 / 地月（WebGL 可用时）与标签避让。
     await clickByText(page, ".og-node", "交付与经营");

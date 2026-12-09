@@ -1022,22 +1022,76 @@ export function isMobileOperationsViewport(width: number): boolean {
 
 /**
  * 河系在容器里的构图。与首页共用相机参数（fov / distance / tilt），
- * 只把中心放回画面中央、盘面略小一点，给六个节点与雷达留边。
+ * 只把中心放回画面正中央，盘面略小一点，给六个节点与雷达留边。
+ *
+ * ADR-116：中心从 0.53 抬到 0.5，黑洞在视口上下居中；节点改小球后
+ * 占位比原来的悬浮卡片小，底部不再被裁切。
  */
 export const OPERATIONS_COMPOSITION = {
-  desktop: { centerX: 0.5, centerY: 0.53, fill: 0.47, rollDeg: -12 },
+  desktop: { centerX: 0.5, centerY: 0.5, fill: 0.47, rollDeg: -12 },
   mobile: { centerX: 0.5, centerY: 0.5, fill: 0.62, rollDeg: -18 },
 } as const;
 
-/** 河系盘面局部坐标里，六个节点所在轨道半径与词云环带。 */
+/** 河系盘面局部坐标里，六个节点所在轨道半径、星球尺寸与词云环带。 */
 export const OPERATIONS_ORBIT = {
   nodeRadius: 0.7,
   nodeLift: 0.012,
-  wordMinRadius: 0.4,
-  wordMaxRadius: 0.58,
-  wordFlatten: 0.9,
-  wordLift: 0.08,
+  /**
+   * 节点星球的局部半径（1 = 星系半径）。河系层里是一颗有体积的发光星球，
+   * 不是贴片；桌面约 94px 直径，移动端约 34px。
+   */
+  nodePlanetRadius: 0.075,
+  /** 节点星球周围两颗极小的卫星（暗示「星系门户」）。 */
+  nodeSatelliteRadius: 0.011,
+  nodeSatelliteOrbit: 0.17,
+  /**
+   * 词云环带（ADR-116 收紧）：贴着黑洞吸积盘聚成一圈，而不是铺满整个盘面。
+   * 三圈离散半径 + 黄金角；竖直方向最近的词也在光子环外，中心保持干净。
+   */
+  wordMinRadius: 0.27,
+  wordMaxRadius: 0.42,
+  wordRings: 3,
+  wordFlatten: 0.94,
+  wordLift: 0.14,
 } as const;
+
+/**
+ * 六个节点星球各自固定的配色（ADR-116）。
+ *
+ * 不跟主题变：深空里六颗星体需要一眼区分，「AI 热点」不是今天的蓝、
+ * 「需求主题」不是今天的琥珀，下一次换主题就认不出来。色相只表达身份，
+ * 明暗与光晕仍由场景按距离和悬停调整。
+ */
+export const OPERATIONS_NODE_COLORS: Record<
+  OperationsNodeId,
+  { core: string; accent: string; deep: string }
+> = {
+  "ai-news": { core: "#7DD3FC", accent: "#BAE6FD", deep: "#0E7490" },
+  demand: { core: "#FBBF24", accent: "#FDE68A", deep: "#B45309" },
+  packs: { core: "#C4B5FD", accent: "#DDD6FE", deep: "#6D28D9" },
+  media: { core: "#F472B6", accent: "#FBCFE8", deep: "#BE185D" },
+  delivery: { core: "#34D399", accent: "#A7F3D0", deep: "#047857" },
+  capture: { core: "#60A5FA", accent: "#BFDBFE", deep: "#1D4ED8" },
+};
+
+export type OperationsLabelAlign = "start" | "center" | "end";
+
+/**
+ * 节点标签相对星球的横向对齐：靠近画布左右边时改为贴边对齐，
+ * 避免词 / 星球转到边缘时标签被裁掉。纯函数，便于测试。
+ */
+export function resolveOperationsLabelAlign(
+  centerX: number,
+  width: number,
+  edge = 96,
+): OperationsLabelAlign {
+  if (!Number.isFinite(centerX) || !Number.isFinite(width) || width <= 0) {
+    return "center";
+  }
+  if (centerX < edge) return "start";
+  if (centerX > width - edge) return "end";
+  return "center";
+}
 
 export function resolveOperationsComposition(input: {
   aspect: number;
@@ -1052,14 +1106,24 @@ export function resolveOperationsComposition(input: {
   const visibleHeight = 2 * camera.distance * Math.tan((camera.fovDeg * DEG) / 2);
   const visibleWidth = visibleHeight * aspect;
   const facingRad = GALAXY_CONFIG.facingDeg * DEG;
+  const tiltRad = camera.tiltDeg * DEG;
+
+  // ADR-116：宽度构图只适合 16:10 左右。超宽屏按宽度放大后，盘面在竖直
+  // 方向会超出画布——六个节点里最靠近相机的那颗被底边裁掉。这里同时用
+  // 高度约束：节点轨道 + 星球本体必须留在画布内，宽屏因此略微缩小盘面。
+  const tiltSin = Math.abs(Math.sin(tiltRad));
+  const verticalExtent =
+    OPERATIONS_ORBIT.nodeRadius * tiltSin + OPERATIONS_ORBIT.nodePlanetRadius * 1.2;
+  const widthScale = preset.fill * visibleWidth;
+  const heightScale = (visibleHeight * 0.49) / verticalExtent;
 
   return {
     visibleHeight,
     visibleWidth,
-    scale: preset.fill * visibleWidth,
+    scale: Math.min(widthScale, heightScale),
     offsetX: (preset.centerX - 0.5) * visibleWidth,
     offsetY: (0.5 - preset.centerY) * visibleHeight,
-    tiltRad: camera.tiltDeg * DEG,
+    tiltRad,
     rollRad: preset.rollDeg * DEG,
     facingRad,
     spinSign: Math.abs(facingRad % (Math.PI * 2)) > Math.PI / 2 ? -1 : 1,
@@ -1090,18 +1154,30 @@ export function nodeOrbitPoint(
 }
 
 /**
- * 词云在黑洞外圈的三维落点：黄金角铺开、盘面方向压扁、上下有少量起伏。
- * 确定性的纯函数，场景与降级布局共用。
+ * 词云在黑洞外圈的三维落点（ADR-116）。
+ *
+ * 三圈离散半径比黄金角连续铺开更容易读：同一圈上的词径向对齐，
+ * 相邻圈错开角度，旋转时也不会挤成一片。角度仍是黄金角，确定性、
+ * 无需测量；`wordLift` 给一点盘面厚度，投影后近大远小。
+ * 场景与降级布局共用同一个纯函数。
  */
 export function wordOrbitPoint(index: number, count: number): OrbitPoint {
-  const safeCount = Math.max(1, count);
+  const safeIndex = Math.max(0, Math.floor(index));
+  const safeCount = Math.max(1, Math.floor(count));
   const golden = 137.508 * DEG;
-  const angle = index * golden - Math.PI / 2;
-  const t = Math.sqrt((index + 0.5) / safeCount);
+  // 词很少时不凑满三圈，避免一两个词被甩到最外圈。
+  const rings = Math.min(
+    Math.max(1, OPERATIONS_ORBIT.wordRings),
+    Math.max(1, Math.ceil(safeCount / 8)),
+  );
+  // 权重从高到低传进来：大词放外圈（周长更大），小词放里圈，减少挤压。
+  const ring = (rings - 1) - (safeIndex % rings);
+  const radiusT = rings === 1 ? 0 : ring / (rings - 1);
   const radius =
     OPERATIONS_ORBIT.wordMinRadius
-    + (OPERATIONS_ORBIT.wordMaxRadius - OPERATIONS_ORBIT.wordMinRadius) * t;
-  const lift = ((index * 0.6180339887498949) % 1) * 2 - 1;
+    + (OPERATIONS_ORBIT.wordMaxRadius - OPERATIONS_ORBIT.wordMinRadius) * radiusT;
+  const angle = safeIndex * golden - Math.PI / 2;
+  const lift = ((safeIndex * 0.6180339887498949) % 1) * 2 - 1;
 
   return {
     x: Math.cos(angle) * radius,

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
 } from "react";
 
 import { callJson } from "@/lib/api-fetch";
@@ -20,6 +21,7 @@ import { keywordCloudCategoryLabel } from "@/lib/keyword-cloud";
 import { isMediaPanelId } from "@/lib/media-panels";
 import {
   OPERATIONS_GALAXY,
+  OPERATIONS_NODE_COLORS,
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
   buildBreadcrumb,
@@ -115,8 +117,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** 河系词云最多铺 80 个词（与后端快照上限一致），按权重取前 N。 */
-const RIVER_WORD_LIMIT = 80;
+/** 河系词云最多铺 36 个词（后端快照上限 80，ADR-116 收紧成吸积盘旁的一团）。 */
+const RIVER_WORD_LIMIT = 36;
 
 function readCloudWords(data: unknown): CloudWord[] {
   const snapshot = asRecord(asRecord(data)?.snapshot);
@@ -615,6 +617,14 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       element.style.transform =
         `translate3d(${nodeFrame.x.toFixed(1)}px, ${nodeFrame.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${nodeFrame.scale.toFixed(3)})`;
       element.style.opacity = nodeFrame.visible ? "1" : "0";
+      element.style.pointerEvents = nodeFrame.visible ? "" : "none";
+      // 点击圆与星球同屏大小；标签按贴边情况对齐、靠近底边时翻到上方。
+      element.style.setProperty(
+        "--og-node-r",
+        `${Math.max(14, nodeFrame.radius).toFixed(1)}px`,
+      );
+      element.dataset.labelAlign = nodeFrame.labelAlign;
+      element.dataset.labelAbove = nodeFrame.labelAbove ? "true" : "false";
     });
 
     frame.words.forEach((word, index) => {
@@ -623,7 +633,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       element.style.left = "0px";
       element.style.top = "0px";
       element.style.transform =
-        `translate3d(${word.x.toFixed(1)}px, ${word.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        `translate3d(${word.x.toFixed(1)}px, ${word.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${word.scale.toFixed(3)})`;
       element.style.opacity = word.visible ? word.opacity.toFixed(2) : "0";
     });
 
@@ -811,7 +821,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                     style={{
                       left: `${point.left}%`,
                       top: `${point.top}%`,
-                      fontSize: `calc(var(--fs-12) * ${(0.88 + Math.min(1, word.weight) * 1.55).toFixed(2)})`,
+                      fontSize: `calc(var(--fs-12) * ${(0.9 + Math.min(1, word.weight) * 1.25).toFixed(2)})`,
                       zIndex: 2 + index,
                     }}
                     title={keywordCloudCategoryLabel(word.category)}
@@ -837,24 +847,39 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
             {OPERATIONS_GALAXY.map((item, index) => {
               const point = fallbackNodePosition(index, nodeCount);
+              const colors = OPERATIONS_NODE_COLORS[item.id];
               return (
                 <button
                   key={item.id}
                   type="button"
-                  className="og-node"
+                  className={`og-node${hoverBody === index ? " is-hover" : ""}`}
                   data-node={item.id}
                   ref={(element) => {
                     nodeRefs.current[index] = element;
                   }}
-                  style={{ left: `${point.left}%`, top: `${point.top}%` }}
-                  aria-label={`${item.label}，${item.planets.length} 个子区域`}
+                  style={{
+                    left: `${point.left}%`,
+                    top: `${point.top}%`,
+                    "--og-node-color": colors.core,
+                    "--og-node-glow": colors.accent,
+                  } as CSSProperties}
+                  aria-label={`${item.label}，${item.planets.length} 个星系`}
+                  onPointerEnter={() => setHoverBody(index)}
+                  onPointerLeave={() => {
+                    setHoverBody((current) => (current === index ? null : current));
+                  }}
+                  onFocus={() => setHoverBody(index)}
+                  onBlur={() => {
+                    setHoverBody((current) => (current === index ? null : current));
+                  }}
                   onClick={() => openNode(item.id)}
                 >
-                  <span className="og-node-icon" aria-hidden="true">
-                    <Icon name={item.icon} size={18} />
+                  <span className="og-node-orb" aria-hidden="true" />
+                  <span className="og-node-label">
+                    <span className="og-node-dot" aria-hidden="true" />
+                    <strong>{item.label}</strong>
+                    <span className="og-node-meta">{item.planets.length} 个星系</span>
                   </span>
-                  <strong>{item.label}</strong>
-                  <span className="og-node-tagline">{item.tagline}</span>
                 </button>
               );
             })}

@@ -14,18 +14,21 @@ import {
 import { createGlowTexture, createPointsLayer, withAlpha } from "./galaxy-three";
 import {
   OPERATIONS_FLOW_EDGES,
+  OPERATIONS_NODE_COLORS,
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
   OPERATIONS_SYSTEM,
   nodeOrbitPoint,
   resolveMoonCameraDistance,
   resolveOperationsComposition,
+  resolveOperationsLabelAlign,
   resolveSystemCameraDistance,
   satelliteOrbitPoint,
   satellitePlacement,
   systemOrbitPoint,
   systemPlanetPlacement,
   wordOrbitPoint,
+  type OperationsNodeId,
   type SystemBodyPlacement,
 } from "./operations-galaxy";
 
@@ -62,6 +65,8 @@ const SYSTEM_PLANE_TILT = -0.12;
 /** 地月层相对星系轨道面的额外倾角。 */
 const SATELLITE_PLANE_TILT = -0.34;
 const SATELLITE_PLANE_ROLL = 0.16;
+/** 节点星球旁两颗小卫星的轨道面倾角：错开一点，读起来才是立体轨道。 */
+const NODE_SATELLITE_TILT = 0.55;
 
 const ATMOSPHERE_VERTEX = `
   varying vec3 vNormal;
@@ -150,6 +155,23 @@ function rawColor(hex: string): THREE.Color {
   return new THREE.Color().setStyle(hex, THREE.LinearSRGBColorSpace);
 }
 
+/**
+ * 把盘面局部 z（真正的厚度方向）按倍数撑开（ADR-116）。
+ *
+ * 首页银河是一条很薄的盘；运营河系需要 UFO 一样的体积感，于是在
+ * 场景侧只放大 z 分布，不另写一套几何。`center` 保留该层的平均高度。
+ */
+function inflateDiskThickness(
+  geometry: { positions: Float32Array },
+  factor: number,
+  center = 0,
+): void {
+  for (let index = 2; index < geometry.positions.length; index += 3) {
+    geometry.positions[index] =
+      (geometry.positions[index] - center) * factor + center;
+  }
+}
+
 export type OperationsSceneLevel = "river" | "system" | "moon";
 
 export interface OperationsSceneView {
@@ -168,12 +190,20 @@ export interface OperationsNodeFrame {
   y: number;
   /** 近大远小系数。 */
   scale: number;
+  /** 星球在屏幕上的半径（像素）；DOM 的点击圆与标签偏移都按它算。 */
+  radius: number;
+  /** 标签贴边对齐，避免接近画布左右边时被裁切。 */
+  labelAlign: "start" | "center" | "end";
+  /** 星球在画面下半部时标签翻到上方，避免压到画布底边。 */
+  labelAbove: boolean;
   visible: boolean;
 }
 
 export interface OperationsWordFrame {
   x: number;
   y: number;
+  /** 近大远小：随盘面深度轻微缩放。 */
+  scale: number;
   opacity: number;
   visible: boolean;
 }
@@ -204,6 +234,10 @@ export interface OperationsFrame {
   words: OperationsWordFrame[];
   /** 星系层的行星 / 地月层的卫星，顺序与配置数组一致。 */
   targets: OperationsBodyFrame[];
+  /** 黑洞中心的屏幕坐标与屏幕半径；验收脚本用它检查是否居中。 */
+  blackHole: { x: number; y: number; radius: number };
+  /** 场景自检：返回河系后 system 必须已被拆除，节点星球恒为六颗。 */
+  debug: { systemActive: boolean; nodePlanets: number };
 }
 
 export interface OperationsScene {
@@ -222,83 +256,6 @@ export interface OperationsScene {
 /* ------------------------------------------------------------------ */
 /* 画布贴图：星面、行星表面、日冕                                      */
 /* ------------------------------------------------------------------ */
-
-function createStarTexture(palette: GalaxyPalette): THREE.CanvasTexture {
-  const width = 512;
-  const height = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-
-  if (context) {
-    // 星面不做一块纯白：以暖金为底，明暗对流斑让球体自转时有细节。
-    const base = context.createLinearGradient(0, 0, 0, height);
-    base.addColorStop(0, palette.goldDeep);
-    base.addColorStop(0.22, palette.gold);
-    base.addColorStop(0.5, palette.coreWarm);
-    base.addColorStop(0.78, palette.gold);
-    base.addColorStop(1, palette.goldDeep);
-    context.fillStyle = base;
-    context.fillRect(0, 0, width, height);
-
-    // 大尺度对流元胞：亮斑与暗纹交替，避免恒星球像一张白圆片。
-    for (let index = 0; index < 190; index += 1) {
-      const x = ((index * 193) % width) + 10;
-      const y = ((index * 311) % height) + 8;
-      const radius = 9 + ((index * 7) % 24);
-      const dark = index % 4 === 0;
-      const glow = context.createRadialGradient(x, y, 0, x, y, radius);
-      if (dark) {
-        glow.addColorStop(0, withAlpha(palette.goldDeep, 0.22));
-        glow.addColorStop(0.6, withAlpha(palette.dustDeep, 0.1));
-        glow.addColorStop(1, withAlpha(palette.goldDeep, 0));
-      } else {
-        glow.addColorStop(0, withAlpha(palette.coreWhite, 0.16));
-        glow.addColorStop(0.55, withAlpha(palette.coreWarm, 0.1));
-        glow.addColorStop(1, withAlpha(palette.gold, 0));
-      }
-      context.fillStyle = glow;
-      context.beginPath();
-      context.arc(x, y, radius, 0, TAU);
-      context.fill();
-    }
-
-    // 米粒组织：更小、更密，转起来能看出表面在流动。
-    for (let index = 0; index < 280; index += 1) {
-      const x = ((index * 271) % width) + 5;
-      const y = ((index * 167) % height) + 4;
-      const radius = 1.5 + ((index * 3) % 6);
-      context.fillStyle = withAlpha(
-        index % 5 === 0 ? palette.goldDeep : palette.coreWhite,
-        0.05 + ((index * 7) % 5) / 5 * 0.1,
-      );
-      context.beginPath();
-      context.arc(x, y, radius, 0, TAU);
-      context.fill();
-    }
-
-    // 少量太阳黑子：让高光之外有真正的暗部。
-    for (let index = 0; index < 9; index += 1) {
-      const x = ((index * 389) % width) + 24;
-      const y = ((index * 223) % height) + 18;
-      const radius = 6 + ((index * 5) % 11);
-      const spot = context.createRadialGradient(x, y, 0, x, y, radius);
-      spot.addColorStop(0, withAlpha(palette.voidDeep, 0.34));
-      spot.addColorStop(0.55, withAlpha(palette.dustDeep, 0.2));
-      spot.addColorStop(1, withAlpha(palette.goldDeep, 0));
-      context.fillStyle = spot;
-      context.beginPath();
-      context.arc(x, y, radius, 0, TAU);
-      context.fill();
-    }
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.LinearSRGBColorSpace;
-
-  return texture;
-}
 
 interface PlanetSurface {
   light: string;
@@ -400,8 +357,64 @@ function createPlanetTexture(
   return { texture, surface };
 }
 
-/** 日冕：一圈长短不一的放射状光线，贴在 additive sprite 上。 */
-function createCoronaTexture(palette: GalaxyPalette): THREE.CanvasTexture {
+/**
+ * 节点星球的表面（ADR-116）：灰白纹理，由材质按每个节点的固定色相乘。
+ *
+ * 一份贴图六颗球共用，省内存；明暗与斑驳负责「有体积的星体」，
+ * 色相交给 `OPERATIONS_NODE_COLORS`，换主题也不改六类身份色。
+ */
+function createNodeSurfaceTexture(): THREE.CanvasTexture {
+  const width = 512;
+  const height = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+
+  if (context) {
+    const base = context.createLinearGradient(0, 0, 0, height);
+    base.addColorStop(0, "#4B4B55");
+    base.addColorStop(0.16, "#9A9AA6");
+    base.addColorStop(0.44, "#F2F2F7");
+    base.addColorStop(0.58, "#DADAE4");
+    base.addColorStop(0.84, "#85858F");
+    base.addColorStop(1, "#45454E");
+    context.fillStyle = base;
+    context.fillRect(0, 0, width, height);
+
+    // 宽窄不一的云带：比起均匀噪点，旋转时更像一颗有大气层的星球。
+    for (let band = 0; band < 18; band += 1) {
+      const y = (band / 18) * height;
+      const bandHeight = (height / 18) * (0.55 + ((band * 7) % 9) / 9 * 1.05);
+      const light = band % 3 === 0;
+      context.fillStyle = light
+        ? `rgba(255, 255, 255, ${0.06 + ((band * 5) % 7) / 7 * 0.12})`
+        : `rgba(20, 20, 28, ${0.05 + ((band * 3) % 7) / 7 * 0.13})`;
+      context.fillRect(0, y, width, bandHeight);
+    }
+
+    // 环流纹与细碎斑点。
+    for (let index = 0; index < 140; index += 1) {
+      const x = ((index * 173) % width) + 6;
+      const y = ((index * 271) % height) + 5;
+      const radius = 2 + ((index * 5) % 11);
+      const bright = index % 3 !== 0;
+      context.fillStyle = bright
+        ? `rgba(255, 255, 255, ${0.05 + ((index * 7) % 5) / 5 * 0.11})`
+        : `rgba(12, 12, 20, ${0.05 + ((index * 11) % 5) / 5 * 0.1})`;
+      context.beginPath();
+      context.arc(x, y, radius, 0, TAU);
+      context.fill();
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+
+  return texture;
+}
+
+/** 日冕：一圈长短不一的放射状光线，贴在 additive sprite 上。 */function createCoronaTexture(palette: GalaxyPalette): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -507,27 +520,7 @@ function createAccretionTexture(palette: GalaxyPalette): THREE.CanvasTexture {
 /* 河系装饰                                                            */
 /* ------------------------------------------------------------------ */
 
-/** 节点在盘面轨道上的辉光（billboard）。 */
-function createNodeHalo(
-  texture: THREE.Texture,
-  palette: GalaxyPalette,
-): THREE.Sprite {
-  const material = new THREE.SpriteMaterial({
-    map: texture,
-    color: new THREE.Color(palette.coreWhite),
-    blending: THREE.AdditiveBlending,
-    depthTest: false,
-    depthWrite: false,
-    transparent: true,
-    opacity: 0.9,
-  });
-  const sprite = new THREE.Sprite(material);
-  sprite.scale.setScalar(0.13);
-
-  return sprite;
-}
-
-/** 六节点之间的闭环弧线 + 箭头；capture → demand 用虚线弦补上。 */
+/** 六节点之间的闭环弧线；capture → demand 用虚线弦补上。ADR-116 去掉箭头。 */
 function createFlowLines(palette: GalaxyPalette): THREE.Group {
   const group = new THREE.Group();
   const radius = OPERATIONS_ORBIT.nodeRadius + 0.1;
@@ -537,7 +530,6 @@ function createFlowLines(palette: GalaxyPalette): THREE.Group {
   for (let index = 0; index < count; index += 1) {
     const from = nodeOrbitPoint(index, count, radius);
     const to = nodeOrbitPoint((index + 1) % count, count, radius);
-    const mid = (from.angle + to.angle) / 2;
     const points: THREE.Vector3[] = [];
     const steps = 40;
     for (let step = 0; step <= steps; step += 1) {
@@ -560,21 +552,6 @@ function createFlowLines(palette: GalaxyPalette): THREE.Group {
     const line = new THREE.Line(geometry, material);
     line.renderOrder = 12;
     group.add(line);
-
-    const arrow = new THREE.Mesh(
-      new THREE.ConeGeometry(0.018, 0.05, 8),
-      new THREE.MeshBasicMaterial({
-        color: lineColor,
-        transparent: true,
-        opacity: 0.7,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    );
-    arrow.position.set(Math.cos(mid) * radius, Math.sin(mid) * radius, 0.025);
-    arrow.rotation.z = mid + Math.PI / 2;
-    arrow.renderOrder = 13;
-    group.add(arrow);
   }
 
   // capture → demand：跨环弦，虚线。
@@ -649,6 +626,30 @@ interface PlanetVisual {
   seed: number;
   hover: number;
   glowBase: number;
+}
+
+/**
+ * 河系层的六颗节点星球（ADR-116）。
+ *
+ * 每颗都是「球形本体 + 大气 rim + 外扩光晕 + 两颗小卫星」的一组；
+ * 本体自转、光晕轻微脉动，悬停时整组提亮。DOM 只拿投影坐标画标签。
+ */
+interface NodePlanetVisual {
+  nodeId: OperationsNodeId;
+  root: THREE.Group;
+  body: THREE.Mesh;
+  atmosphere: THREE.Mesh;
+  halo: THREE.Sprite;
+  corona: THREE.Sprite;
+  satellites: Array<{
+    mesh: THREE.Mesh;
+    radius: number;
+    phase: number;
+    speed: number;
+  }>;
+  haloBaseOpacity: number;
+  coronaBaseOpacity: number;
+  hover: number;
 }
 
 interface SatelliteVisual {
@@ -765,7 +766,10 @@ export function createOperationsScene(options: {
   pivot.add(root);
   root.add(facing);
   facing.add(tilt);
-  tilt.add(spin, nodesGroup, blackHole);
+  // ADR-116：节点星球、闭环弧线与词云锚点都挂进 spin，跟银河盘同一个自转，
+  // 不再出现「盘在转、上面的内容不动」的割裂感。黑洞留在 tilt 的中心。
+  tilt.add(spin, blackHole);
+  spin.add(nodesGroup);
   nodesGroup.add(riverOrnaments);
   blackHole.add(accretionSpin);
   scene.add(pivot);
@@ -781,6 +785,12 @@ export function createOperationsScene(options: {
   const haze = buildDiskHaze(quality.haze, palette);
   const dust = buildDustLanes(quality.dust, palette);
   const stars = buildStarField(quality.stars, palette);
+
+  // 加厚盘面（ADR-116）：旋臂轻抬、薄雾大幅撑开、尘带略抬，
+  // 侧看是一团有厚度的飞碟状星云，而不是一张薄纸。
+  inflateDiskThickness(arms, 2.2);
+  inflateDiskThickness(haze, 5.5, 0.012);
+  inflateDiskThickness(dust, 1.6, 0.005);
 
   const hazeLayer = createPointsLayer(
     haze,
@@ -920,18 +930,133 @@ export function createOperationsScene(options: {
   const nodePositions = OPERATIONS_NODE_IDS.map((_, index) =>
     nodeOrbitPoint(index, OPERATIONS_NODE_IDS.length),
   );
-  nodePositions.forEach((point) => {
-    const sprite = createNodeHalo(glowTexture, palette);
-    sprite.position.set(point.x, point.y, 0.02);
-    sprite.renderOrder = 24;
-    riverOrnaments.add(sprite);
-    const halo = createNodeHalo(glowTexture, palette);
-    halo.material.color = new THREE.Color(palette.gold);
-    halo.material.opacity = 0.32;
-    halo.scale.setScalar(0.3);
-    halo.position.set(point.x, point.y, 0.01);
-    halo.renderOrder = 23;
-    riverOrnaments.add(halo);
+
+  /* ---------- 六颗节点星球（Spore 式发光星体，ADR-116） ---------- */
+  const nodeSurfaceTexture = createNodeSurfaceTexture();
+  const nodePlanets: NodePlanetVisual[] = [];
+  const nodePlanetRadius = OPERATIONS_ORBIT.nodePlanetRadius;
+
+  nodePositions.forEach((point, index) => {
+    const nodeId = OPERATIONS_NODE_IDS[index];
+    const colors = OPERATIONS_NODE_COLORS[nodeId];
+    const core = rawColor(colors.core);
+    const accent = rawColor(colors.accent);
+    const root = new THREE.Group();
+    root.position.set(point.x, point.y, point.z + 0.02);
+    nodesGroup.add(root);
+
+    const body = new THREE.Mesh(
+      new THREE.SphereGeometry(nodePlanetRadius, 36, 24),
+      new THREE.MeshStandardMaterial({
+        map: nodeSurfaceTexture,
+        color: core.clone(),
+        roughness: 0.52,
+        metalness: 0.06,
+        emissive: core.clone().multiplyScalar(0.55),
+        emissiveMap: nodeSurfaceTexture,
+        emissiveIntensity: 1.15,
+        // 首页粒子层全部 depthTest:false、后绘制；球体留到透明队列里用
+        // renderOrder 压住它们，才不会出现尘埃与星点穿过星球。
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      }),
+    );
+    body.rotation.z = index * 0.42;
+    body.renderOrder = 26;
+    root.add(body);
+
+    // 大气边缘光：正对相机的中心透明，只留球体轮廓上的一圈亮边。
+    const atmosphere = new THREE.Mesh(
+      new THREE.SphereGeometry(nodePlanetRadius * 1.14, 28, 20),
+      new THREE.ShaderMaterial({
+        vertexShader: ATMOSPHERE_VERTEX,
+        fragmentShader: ATMOSPHERE_FRAGMENT,
+        uniforms: {
+          uColor: { value: accent.clone() },
+          uPower: { value: 2.1 },
+          uStrength: { value: 1.25 },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      }),
+    );
+    atmosphere.renderOrder = 27;
+    root.add(atmosphere);
+
+    // 内层光晕：贴着球体，depthTest 让球体把中心挡住，只剩外圈辉光。
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: accent.clone(),
+        blending: THREE.AdditiveBlending,
+        depthTest: true,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.5,
+      }),
+    );
+    halo.scale.setScalar(nodePlanetRadius * 4.4);
+    halo.renderOrder = 25;
+    root.add(halo);
+
+    // 外层日冕：更大更淡的一层，远看就是一团发亮的星体。
+    const corona = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: core.clone(),
+        blending: THREE.AdditiveBlending,
+        depthTest: true,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.16,
+      }),
+    );
+    corona.scale.setScalar(nodePlanetRadius * 8.6);
+    corona.renderOrder = 24;
+    root.add(corona);
+
+    // 两颗极小卫星 + 一圈几乎看不见的轨道，暗示这里是「星系门户」。
+    const satelliteOrbit = OPERATIONS_ORBIT.nodeSatelliteOrbit;
+    const satelliteRing = createOrbitRing(satelliteOrbit, palette, 0.16, colors.accent);
+    satelliteRing.rotation.x = NODE_SATELLITE_TILT;
+    satelliteRing.renderOrder = 23;
+    root.add(satelliteRing);
+
+    const satellites: NodePlanetVisual["satellites"] = [];
+    for (let satelliteIndex = 0; satelliteIndex < 2; satelliteIndex += 1) {
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(
+          OPERATIONS_ORBIT.nodeSatelliteRadius * (satelliteIndex === 0 ? 1 : 0.78),
+          12,
+          10,
+        ),
+        new THREE.MeshBasicMaterial({ color: accent.clone() }),
+      );
+      mesh.renderOrder = 28;
+      root.add(mesh);
+      satellites.push({
+        mesh,
+        radius: satelliteOrbit * (satelliteIndex === 0 ? 1 : 0.82),
+        phase: index * 1.7 + satelliteIndex * Math.PI,
+        speed: satelliteIndex === 0 ? 0.55 : 0.4,
+      });
+    }
+
+    nodePlanets.push({
+      nodeId,
+      root,
+      body,
+      atmosphere,
+      halo,
+      corona,
+      satellites,
+      haloBaseOpacity: 0.5,
+      coronaBaseOpacity: 0.16,
+      hover: 0,
+    });
   });
 
   const riverFadeEntries: Array<{ material: THREE.Material; base: number }> = [];
@@ -1060,27 +1185,49 @@ export function createOperationsScene(options: {
     const starGroup = new THREE.Group();
     group.add(starGroup);
 
-    const starTexture = createStarTexture(palette);
-    ownedTextures.push(starTexture);
+    // ADR-116：星系恒星与河系里的节点星球同色同贴图，进出不换一套皮肤。
+    // 共享贴图不进 ownedTextures，否则返回河系时会连节点星球一起掉材质。
+    const nodeId = OPERATIONS_NODE_IDS[nodeIndex] ?? OPERATIONS_NODE_IDS[0];
+    const nodeColors = OPERATIONS_NODE_COLORS[nodeId];
     const core = new THREE.Mesh(
       new THREE.SphereGeometry(starRadius, 40, 28),
       new THREE.ShaderMaterial({
         vertexShader: STAR_VERTEX,
         fragmentShader: STAR_FRAGMENT,
         uniforms: {
-          uMap: { value: starTexture },
-          uTint: { value: new THREE.Color(1, 0.955, 0.9) },
+          uMap: { value: nodeSurfaceTexture },
+          uTint: { value: rawColor(nodeColors.core) },
         },
       }),
     );
     starGroup.add(core);
+
+    // 与河系节点同一套大气边缘光：点进去前后是同一颗星，不换皮肤。
+    const starAtmosphere = new THREE.Mesh(
+      new THREE.SphereGeometry(starRadius * 1.14, 28, 20),
+      new THREE.ShaderMaterial({
+        vertexShader: ATMOSPHERE_VERTEX,
+        fragmentShader: ATMOSPHERE_FRAGMENT,
+        uniforms: {
+          uColor: { value: rawColor(nodeColors.accent) },
+          uPower: { value: 2.1 },
+          uStrength: { value: 1.25 },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      }),
+    );
+    starAtmosphere.renderOrder = 27;
+    starGroup.add(starAtmosphere);
 
     const coronaTexture = createCoronaTexture(palette);
     ownedTextures.push(coronaTexture);
     const corona = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: coronaTexture,
-        color: rawColor(palette.coreWarm),
+        color: rawColor(nodeColors.core),
         blending: THREE.AdditiveBlending,
         depthTest: false,
         depthWrite: false,
@@ -1096,7 +1243,7 @@ export function createOperationsScene(options: {
     const haloInner = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture,
-        color: rawColor(palette.coreWarm),
+        color: rawColor(nodeColors.accent),
         blending: THREE.AdditiveBlending,
         depthTest: false,
         depthWrite: false,
@@ -1112,7 +1259,7 @@ export function createOperationsScene(options: {
     const haloOuter = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture,
-        color: rawColor(palette.gold),
+        color: rawColor(nodeColors.core),
         blending: THREE.AdditiveBlending,
         depthTest: false,
         depthWrite: false,
@@ -1125,7 +1272,7 @@ export function createOperationsScene(options: {
     haloOuter.renderOrder = 7;
     starGroup.add(haloOuter);
 
-    const light = new THREE.PointLight(rawColor(palette.coreWarm), 7, 18, 1.6);
+    const light = new THREE.PointLight(rawColor(nodeColors.accent), 7, 18, 1.6);
     starGroup.add(light);
 
     const planets: PlanetVisual[] = [];
@@ -1395,25 +1542,73 @@ export function createOperationsScene(options: {
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
 
-    const nodes = nodePositions.map((point) => {
+    const nodes: OperationsNodeFrame[] = nodePositions.map((point) => {
       const result = projectPoint(point, nodesGroup);
       const scale = Math.min(
-        1.25,
-        Math.max(0.62, GALAXY_CONFIG.camera.distance / Math.max(1, result.depth)),
+        1.12,
+        Math.max(0.72, GALAXY_CONFIG.camera.distance / Math.max(1, result.depth)),
+      );
+      const radius = screenRadius(
+        OPERATIONS_ORBIT.nodePlanetRadius * compositionScale,
+        result.depth,
       );
 
-      return { x: result.x, y: result.y, scale, visible: result.visible };
+      return {
+        x: result.x,
+        y: result.y,
+        scale,
+        radius,
+        labelAlign: resolveOperationsLabelAlign(result.x, viewWidth, 96),
+        // 下半部的标签翻到星球上方，避免与底部的「领域关键词」入口 / 画布底边相压。
+        labelAbove: result.y + radius + 112 > viewHeight,
+        visible: result.visible,
+      };
     });
 
+    // 词云锚点跟盘面一起转（spin）；只避开黑洞本体 / 光子环，
+    // 允许紧紧围着吸积盘外缘，形成「中心星体 + 周围元素」的一团。
+    const blackHoleCenter = projectPoint({ x: 0, y: 0, z: 0 }, blackHole);
+    const keepOutX = screenRadius(
+      BLACK_HOLE.photonOuter * 1.6 * compositionScale,
+      blackHoleCenter.depth,
+    );
+    const keepOutY = keepOutX * 0.62;
     const words: OperationsWordFrame[] = [];
+
     for (let index = 0; index < wordCount; index += 1) {
-      const result = projectPoint(wordOrbitPoint(index, wordCount), tilt);
-      const depthNdc = projected.z;
-      const opacity = Math.min(1, Math.max(0.55, 0.95 - depthNdc * 0.35));
+      const result = projectPoint(wordOrbitPoint(index, wordCount), spin);
+      const near = Math.min(
+        1.16,
+        Math.max(0.78, 1 + (blackHoleCenter.depth - result.depth) * 0.12),
+      );
+      // 远侧（盘面背后）的词压暗，近侧保持清晰。
+      const depthFade = Math.min(
+        1,
+        Math.max(0.34, 1 - Math.max(0, result.depth - blackHoleCenter.depth) * 0.2),
+      );
+
+      const ex = (result.x - blackHoleCenter.x) / Math.max(1, keepOutX);
+      const ey = (result.y - blackHoleCenter.y) / Math.max(1, keepOutY);
+      const ellipsis = Math.hypot(ex, ey);
+      const keepOut = ellipsis >= 1.12
+        ? 1
+        : ellipsis <= 0.86
+          ? 0.05
+          : 0.05 + ((ellipsis - 0.86) / 0.26) * 0.95;
+
+      let nodeFade = 1;
+      for (const node of nodes) {
+        if (!node.visible) continue;
+        const distance = Math.hypot(result.x - node.x, result.y - node.y);
+        if (distance < node.radius * 1.25 + 10) nodeFade = Math.min(nodeFade, 0.08);
+      }
+
+      const opacity = Math.min(1, Math.max(0, depthFade * keepOut * nodeFade));
 
       words.push({
         x: result.x,
         y: result.y,
+        scale: near,
         opacity: result.visible ? opacity : 0,
         visible: result.visible,
       });
@@ -1468,7 +1663,22 @@ export function createOperationsScene(options: {
       }
     }
 
-    onFrame({ width: viewWidth, height: viewHeight, nodes, words, targets });
+    onFrame({
+      width: viewWidth,
+      height: viewHeight,
+      nodes,
+      words,
+      targets,
+      blackHole: {
+        x: blackHoleCenter.x,
+        y: blackHoleCenter.y,
+        radius: keepOutY,
+      },
+      debug: {
+        systemActive: system !== null,
+        nodePlanets: nodePlanets.length,
+      },
+    });
   }
 
   function applyCamera(): void {
@@ -1632,6 +1842,50 @@ export function createOperationsScene(options: {
     }
   }
 
+  /**
+   * 六颗节点星球的自转、卫星与轻微脉动（ADR-116）。
+   *
+   * 星体本身缓慢自转；光晕呼吸只改透明度与尺寸，不重新生成贴图。
+   * 进入星系 / 地月后整组随 `riverFade` 收缩，避免在深层画面里留下六颗小球。
+   */
+  function applyNodePlanets(animate: boolean, deltaMs: number, time: number): void {
+    const active = view.level === "river";
+    const levelScale = Math.max(0.001, riverFade);
+
+    for (let index = 0; index < nodePlanets.length; index += 1) {
+      const node = nodePlanets[index];
+      const target = active && hoverIndex === index ? 1 : 0;
+      node.hover = animate
+        ? dampValue(node.hover, target, deltaMs, 120)
+        : target;
+
+      const pulse = 1 + Math.sin(time * 0.9 + index * 1.7) * 0.035;
+      node.root.scale.setScalar(levelScale * (1 + node.hover * 0.1));
+      node.root.visible = riverFade > 0.01;
+
+      node.body.rotation.y = time * (0.16 + index * 0.012) + index;
+      node.halo.scale.setScalar(nodePlanetRadius * 4.4 * pulse);
+      node.corona.scale.setScalar(nodePlanetRadius * 8.6 * (2 - pulse));
+      node.halo.material.opacity =
+        (node.haloBaseOpacity + node.hover * 0.35) * pulse;
+      node.corona.material.opacity =
+        (node.coronaBaseOpacity + node.hover * 0.12) * (2 - pulse);
+      (node.atmosphere.material as THREE.ShaderMaterial).uniforms.uStrength.value =
+        1.25 + node.hover * 0.65;
+      (node.body.material as THREE.MeshStandardMaterial).emissiveIntensity =
+        1.15 + node.hover * 0.8;
+
+      for (const satellite of node.satellites) {
+        const angle = time * satellite.speed + satellite.phase;
+        satellite.mesh.position.set(
+          Math.cos(angle) * satellite.radius,
+          Math.sin(angle) * satellite.radius * Math.cos(NODE_SATELLITE_TILT),
+          Math.sin(angle) * satellite.radius * Math.sin(NODE_SATELLITE_TILT),
+        );
+      }
+    }
+  }
+
   function render(elapsedMs: number, deltaMs: number, still = false): void {
     lastElapsed = elapsedMs;
     const animate = quality.animate && !still;
@@ -1677,6 +1931,8 @@ export function createOperationsScene(options: {
     accretionSpin.rotation.z =
       (still ? 0 : (elapsedMs / (BLACK_HOLE.diskSpinSeconds * 1000)) * TAU)
       * composition.spinSign;
+
+    applyNodePlanets(animate, deltaMs, time);
 
     for (const layer of galaxyLayers) {
       layer.material.uniforms.uTime.value = time;
@@ -1800,6 +2056,9 @@ export function createOperationsScene(options: {
           }
         }
       } else {
+        // ADR-116：返回河系必须拆掉星系层。否则恒星球/日冕会留在节点
+        // 星球背后，反复进出后叠成两层贴图（主人实测的「叠影」）。
+        if (view.level === "river") disposeSystem();
         if (view.level === "system" && view.nodeIndex !== null) {
           if (!system || system.nodeIndex !== view.nodeIndex
             || system.planets.length !== view.planetCount) {
@@ -1834,6 +2093,8 @@ export function createOperationsScene(options: {
         layer.material.dispose();
       }
       disposeObject3D(riverOrnaments);
+      for (const node of nodePlanets) disposeObject3D(node.root);
+      nodeSurfaceTexture.dispose();
       horizon.geometry.dispose();
       (horizon.material as THREE.Material).dispose();
       accretion.geometry.dispose();

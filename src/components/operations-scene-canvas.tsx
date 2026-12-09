@@ -39,6 +39,10 @@ export interface OperationsRuntimeStats {
   firstFrameMs: number;
   paused: boolean;
   animate: boolean;
+  /** 最近一帧黑洞的屏幕坐标，验收脚本用它检查盘面是否居中。 */
+  blackHole?: { x: number; y: number; radius: number };
+  /** 场景自检：往返后不应残留星系层（叠影回归）。 */
+  debug?: { systemActive: boolean; nodePlanets: number };
 }
 
 export function supportsWebGl(): boolean {
@@ -219,7 +223,11 @@ export function OperationsSceneCanvas({
           height: size.height,
           dpr,
           palette,
-          onFrame: (next) => onFrameRef.current(next),
+          onFrame: (next) => {
+            stats.blackHole = next.blackHole;
+            stats.debug = next.debug;
+            onFrameRef.current(next);
+          },
         });
         if (!created) return null;
 

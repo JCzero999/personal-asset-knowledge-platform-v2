@@ -6,6 +6,8 @@ import {
   OPERATIONS_GALAXY,
   OPERATIONS_LAST_HREF_STORAGE_KEY,
   OPERATIONS_LIST_DEFAULT_HREF,
+  OPERATIONS_COMPOSITION,
+  OPERATIONS_NODE_COLORS,
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
   OPERATIONS_SYSTEM,
@@ -22,6 +24,7 @@ import {
   resolveInitialOperationsView,
   resolveMoonCameraDistance,
   resolveOperationsComposition,
+  resolveOperationsLabelAlign,
   resolveSystemCameraDistance,
   ringArcPath,
   ringPoint,
@@ -353,6 +356,64 @@ describe("现有接口摘要提取", () => {
         leadCounts: { pending: 2 },
       }),
     ).toBe("今日阅读 120 · 互动 10 · 待处理线索 2");
+  });
+});
+
+describe("河系 2.3：词云随盘转 + 六颗发光星球（ADR-116）", () => {
+  it("黑洞在桌面与移动端都回到视口上下居中", () => {
+    expect(OPERATIONS_COMPOSITION.desktop.centerY).toBe(0.5);
+    expect(OPERATIONS_COMPOSITION.mobile.centerY).toBe(0.5);
+    for (const mobile of [false, true]) {
+      const composition = resolveOperationsComposition({ aspect: 1.5, mobile });
+      // 构图偏移为 0，黑洞中心与画布中心重合；六个节点对称分布在轨道上。
+      expect(composition.offsetY).toBeCloseTo(0, 6);
+      expect(composition.offsetX).toBeCloseTo(0, 6);
+    }
+  });
+
+  it("超宽屏按高度约束缩小盘面，六颗节点不被画布底边裁掉", () => {
+    const wide = resolveOperationsComposition({ aspect: 16 / 9, mobile: false });
+    // 16:9 的宽度构图会放大到超出画布高度，必须被高度约束接住。
+    expect(wide.scale).toBeLessThan(OPERATIONS_COMPOSITION.desktop.fill * wide.visibleWidth);
+    const extent = OPERATIONS_ORBIT.nodeRadius * Math.abs(Math.sin(wide.tiltRad))
+      + OPERATIONS_ORBIT.nodePlanetRadius;
+    expect(extent * wide.scale).toBeLessThan(wide.visibleHeight / 2);
+  });
+
+  it("六个节点各有一份固定身份色，互不重复", () => {
+    const ids = [...OPERATIONS_NODE_IDS];
+    const cores = ids.map((id) => OPERATIONS_NODE_COLORS[id].core);
+    expect(new Set(cores).size).toBe(ids.length);
+    for (const id of ids) {
+      const color = OPERATIONS_NODE_COLORS[id];
+      expect(color.core).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(color.accent).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(color.deep).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    }
+  });
+
+  it("词云落在三圈离散半径上，仍在黑洞之外、节点之内", () => {
+    const words = Array.from({ length: 64 }, (_, index) => wordOrbitPoint(index, 64));
+    const radii = new Set<string>();
+    for (const word of words) {
+      const radius = Math.hypot(word.x, word.y);
+      expect(radius).toBeGreaterThanOrEqual(
+        OPERATIONS_ORBIT.wordMinRadius * OPERATIONS_ORBIT.wordFlatten - 0.001,
+      );
+      expect(radius).toBeLessThanOrEqual(OPERATIONS_ORBIT.wordMaxRadius + 0.001);
+      expect(radius).toBeLessThan(
+        OPERATIONS_ORBIT.nodeRadius - OPERATIONS_ORBIT.nodePlanetRadius,
+      );
+      radii.add(Math.hypot(word.x, word.y / OPERATIONS_ORBIT.wordFlatten).toFixed(4));
+    }
+    expect(radii.size).toBe(OPERATIONS_ORBIT.wordRings);
+  });
+
+  it("节点标签接近画布边缘时贴边对齐", () => {
+    expect(resolveOperationsLabelAlign(50, 1200)).toBe("start");
+    expect(resolveOperationsLabelAlign(600, 1200)).toBe("center");
+    expect(resolveOperationsLabelAlign(1170, 1200)).toBe("end");
+    expect(resolveOperationsLabelAlign(Number.NaN, 1200)).toBe("center");
   });
 });
 
