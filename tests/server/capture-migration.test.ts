@@ -95,7 +95,7 @@ describe("0049 内容抓取迁移", () => {
     const count = upgraded.sqlite
       .prepare("select count(*) as n from __drizzle_migrations")
       .get() as { n: number };
-    expect(count.n).toBe(52);
+    expect(count.n).toBe(53);
 
     insertContentItem(upgraded.sqlite);
     expect(
@@ -156,7 +156,7 @@ describe("0049 内容抓取迁移", () => {
     const count = again.sqlite
       .prepare("select count(*) as n from __drizzle_migrations")
       .get() as { n: number };
-    expect(count.n).toBe(52);
+    expect(count.n).toBe(53);
     again.close();
   });
 });
