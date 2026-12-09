@@ -8,6 +8,7 @@ import {
   OPERATIONS_LIST_DEFAULT_HREF,
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
+  OPERATIONS_SYSTEM,
   OPERATIONS_VIEW_STORAGE_KEY,
   buildBreadcrumb,
   chordPath,
@@ -19,12 +20,18 @@ import {
   readOperationsViewPreference,
   readStoredOperationsView,
   resolveInitialOperationsView,
+  resolveMoonCameraDistance,
   resolveOperationsComposition,
+  resolveSystemCameraDistance,
   ringArcPath,
   ringPoint,
   satelliteById,
+  satellitePlacement,
   sanitizeOperationsListHref,
+  sceneCameraDistance,
   summaryFor,
+  systemOrbitPoint,
+  systemPlanetPlacement,
   wordOrbitPoint,
   writeOperationsLastHref,
   writeStoredOperationsView,
@@ -346,5 +353,100 @@ describe("现有接口摘要提取", () => {
         leadCounts: { pending: 2 },
       }),
     ).toBe("今日阅读 120 · 互动 10 · 待处理线索 2");
+  });
+});
+
+describe("星系 / 地月 3D 层（ADR-112）", () => {
+  it("行星轨道参数确定、铺开在有厚度的范围内", () => {
+    const placements = Array.from({ length: 7 }, (_, index) =>
+      systemPlanetPlacement(index, 7),
+    );
+
+    for (const placement of placements) {
+      expect(placement.orbitRadius).toBeGreaterThanOrEqual(
+        OPERATIONS_SYSTEM.planetOrbitMin - 1e-9,
+      );
+      expect(placement.orbitRadius).toBeLessThanOrEqual(
+        OPERATIONS_SYSTEM.planetOrbitMax + 1e-9,
+      );
+      expect(placement.radius).toBeGreaterThanOrEqual(
+        OPERATIONS_SYSTEM.planetRadiusMin - 1e-9,
+      );
+      expect(placement.radius).toBeLessThanOrEqual(
+        OPERATIONS_SYSTEM.planetRadiusMax + 1e-9,
+      );
+      // 轨道不是同一平面：每颗都有自己的小倾角。
+      expect(placement.inclination).toBeGreaterThan(0);
+    }
+
+    // 轨道半径随 index 单调铺开，首尾用满 min–max。
+    for (let index = 1; index < placements.length; index += 1) {
+      expect(placements[index].orbitRadius).toBeGreaterThan(
+        placements[index - 1].orbitRadius,
+      );
+    }
+
+    expect(systemPlanetPlacement(3, 7)).toEqual(systemPlanetPlacement(3, 7));
+    expect(systemPlanetPlacement(0, 1).orbitRadius).toBeGreaterThan(
+      OPERATIONS_SYSTEM.planetOrbitMin,
+    );
+  });
+
+  it("公转位置是 3D 的：有纵深、周期性、相邻时刻不同", () => {
+    const placement = systemPlanetPlacement(2, 5);
+    const start = systemOrbitPoint(placement, 0);
+    const quarter = systemOrbitPoint(placement, placement.periodSeconds / 4);
+    const wrapped = systemOrbitPoint(placement, placement.periodSeconds);
+
+    expect(start).not.toEqual(quarter);
+    expect(start.x).toBeCloseTo(wrapped.x, 6);
+    expect(start.y).toBeCloseTo(wrapped.y, 6);
+    expect(start.z).toBeCloseTo(wrapped.z, 6);
+
+    // 倾角把部分半径分到 Z 上，所以不是平面圆。
+    expect(Math.abs(quarter.z)).toBeGreaterThan(0.01);
+    const horizontal = Math.hypot(start.x, start.y, start.z);
+    expect(horizontal).toBeCloseTo(placement.orbitRadius, 6);
+  });
+
+  it("卫星等角铺开，轨道半径有错落", () => {
+    const satellites = Array.from({ length: 5 }, (_, index) =>
+      satellitePlacement(index, 5),
+    );
+    const phases = satellites.map((item) => item.phase);
+    for (let index = 1; index < phases.length; index += 1) {
+      expect(phases[index] - phases[index - 1]).toBeCloseTo(
+        (Math.PI * 2) / 5,
+        6,
+      );
+    }
+    expect(new Set(satellites.map((item) => item.orbitRadius.toFixed(4))).size)
+      .toBeGreaterThan(1);
+  });
+
+  it("相机距离随宽高比与轨道尺寸变化，并且真的把轨道装进画面", () => {
+    const desktop = resolveSystemCameraDistance(1.6, 5);
+    const portrait = resolveSystemCameraDistance(0.55, 5);
+    expect(portrait).toBeGreaterThan(desktop);
+    expect(resolveMoonCameraDistance(1.6, 5)).toBeGreaterThan(
+      OPERATIONS_SYSTEM.cameraMinDistance,
+    );
+
+    const fovTan = Math.tan((34 * Math.PI) / 180 / 2);
+    const scale = 5;
+    const horizontal =
+      (OPERATIONS_SYSTEM.planetOrbitMax
+        + OPERATIONS_SYSTEM.planetRadiusMax * 1.3) * scale;
+    const halfWidth = desktop * fovTan * 1.6;
+    expect(horizontal).toBeLessThanOrEqual(halfWidth);
+
+    expect(
+      sceneCameraDistance({
+        aspect: 1.6,
+        scale: 0.0001,
+        orbitRadius: 0.4,
+        bodyRadius: 0.03,
+      }),
+    ).toBe(OPERATIONS_SYSTEM.cameraMinDistance);
   });
 });

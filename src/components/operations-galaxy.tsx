@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -36,7 +37,10 @@ import {
   type GalaxySummary,
   type OperationsNodeId,
 } from "@/lib/operations-galaxy";
-import type { OperationsFrame } from "@/lib/operations-scene";
+import type {
+  OperationsFrame,
+  OperationsSceneView,
+} from "@/lib/operations-scene";
 
 import { Icon } from "./icon";
 import { OperationsSceneCanvas, supportsWebGl } from "./operations-scene-canvas";
@@ -507,6 +511,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const [nodeId, setNodeId] = useState<OperationsNodeId | null>(null);
   const [planetId, setPlanetId] = useState<string | null>(null);
   const [drawerSatelliteId, setDrawerSatelliteId] = useState<string | null>(null);
+  const [hoverBody, setHoverBody] = useState<number | null>(null);
   const [words, setWords] = useState<CloudWord[] | null>(null);
   const [wordsError, setWordsError] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
@@ -518,12 +523,25 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   );
 
   const nodeRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const bodyRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const wordRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const hasFrameRef = useRef(false);
 
   const node = nodeById(nodeId);
   const planet = planetById(node, planetId);
   const satellite = satelliteById(planet, drawerSatelliteId);
+  const planetIndex = node && planet
+    ? node.planets.findIndex((item) => item.id === planet.id)
+    : null;
+  const nodeIndex = nodeId ? OPERATIONS_NODE_IDS.indexOf(nodeId) : null;
+
+  const sceneView = useMemo<OperationsSceneView>(() => ({
+    level,
+    nodeIndex: level === "river" ? null : nodeIndex,
+    planetIndex: level === "moon" ? planetIndex : null,
+    planetCount: level === "river" ? 0 : node?.planets.length ?? 0,
+    satelliteCount: level === "moon" ? planet?.satellites.length ?? 0 : 0,
+  }), [level, nodeIndex, node, planetIndex, planet]);
 
   useEffect(() => {
     let cancelled = false;
@@ -544,14 +562,14 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   /** 3D 投影回写：直接改 transform / 位置，不触发 React 渲染。 */
   const handleFrame = useCallback((frame: OperationsFrame) => {
-    frame.nodes.forEach((node, index) => {
+    frame.nodes.forEach((nodeFrame, index) => {
       const element = nodeRefs.current[index];
       if (!element) return;
       element.style.left = "0px";
       element.style.top = "0px";
       element.style.transform =
-        `translate3d(${node.x.toFixed(1)}px, ${node.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${node.scale.toFixed(3)})`;
-      element.style.opacity = node.visible ? "1" : "0";
+        `translate3d(${nodeFrame.x.toFixed(1)}px, ${nodeFrame.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${nodeFrame.scale.toFixed(3)})`;
+      element.style.opacity = nodeFrame.visible ? "1" : "0";
     });
 
     frame.words.forEach((word, index) => {
@@ -562,6 +580,28 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       element.style.transform =
         `translate3d(${word.x.toFixed(1)}px, ${word.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
       element.style.opacity = word.visible ? word.opacity.toFixed(2) : "0";
+    });
+
+    frame.targets.forEach((target, index) => {
+      const element = bodyRefs.current[index];
+      if (!element) return;
+      const offset = target.radius + 10;
+      element.style.left = "0px";
+      element.style.top = "0px";
+      element.style.transform =
+        `translate3d(${target.x.toFixed(1)}px, ${target.y.toFixed(1)}px, 0)`;
+      element.style.opacity = target.visible ? target.opacity.toFixed(2) : "0";
+      element.style.pointerEvents = target.visible ? "" : "none";
+      element.style.setProperty("--og-body-r", `${Math.max(6, target.radius).toFixed(1)}px`);
+      element.style.setProperty(
+        "--og-label-x",
+        `${(target.dirX * offset).toFixed(1)}px`,
+      );
+      element.style.setProperty(
+        "--og-label-y",
+        `${(target.dirY * offset).toFixed(1)}px`,
+      );
+      element.style.setProperty("--og-label-scale", target.scale.toFixed(3));
     });
 
     if (!hasFrameRef.current) {
@@ -575,6 +615,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     setNodeId(null);
     setPlanetId(null);
     setDrawerSatelliteId(null);
+    setHoverBody(null);
   }, []);
 
   const openNode = useCallback((id: OperationsNodeId) => {
@@ -582,12 +623,14 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     setNodeId(id);
     setPlanetId(null);
     setDrawerSatelliteId(null);
+    setHoverBody(null);
   }, []);
 
   const openPlanet = useCallback((id: string) => {
     setLevel("moon");
     setPlanetId(id);
     setDrawerSatelliteId(null);
+    setHoverBody(null);
   }, []);
 
   const openSatellite = useCallback((id: string) => {
@@ -620,7 +663,6 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   }, [back]);
 
   const breadcrumb = buildBreadcrumb({ level, node, planet });
-  const focusIndex = nodeId ? OPERATIONS_NODE_IDS.indexOf(nodeId) : null;
   const nodeCount = OPERATIONS_GALAXY.length;
   const wordCount = words?.length ?? 0;
   const showFallbackBlackHole = stageMode === "static" || !hasFrame;
@@ -634,13 +676,17 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       setLevel("system");
       setPlanetId(null);
       setDrawerSatelliteId(null);
+      setHoverBody(null);
       return;
     }
     if (target === "moon" && planet) {
       setLevel("moon");
       setDrawerSatelliteId(null);
+      setHoverBody(null);
     }
   }
+
+  const showFallbackStage = stageMode === "static" || !hasFrame;
 
   return (
     <div className={`og-galaxy is-${level}`} data-mobile-query={MOBILE_QUERY}>
@@ -688,7 +734,8 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
         <OperationsSceneCanvas
           mode={stageMode}
           wordCount={wordCount}
-          focusIndex={focusIndex}
+          view={sceneView}
+          hoverIndex={hoverBody}
           onFrame={handleFrame}
         />
 
@@ -773,65 +820,156 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
           </>
         ) : null}
 
-        {level === "system" && node ? (
-          <div className="og-stage og-stage-system">
-            <span className="og-orbit og-orbit-outer" aria-hidden="true" />
-            <span className="og-orbit og-orbit-inner" aria-hidden="true" />
-            <div className="og-core is-star">
-              <span className="og-core-icon" aria-hidden="true">
-                <Icon name={node.icon} size={24} />
-              </span>
-              <strong>{node.label}</strong>
-              <span>{node.tagline}</span>
+        {level !== "river" ? <div className="og-focus-scrim" aria-hidden="true" /> : null}
+
+        {/* 无 WebGL / 场景未就绪：保留可点击的静态星系与地月层。 */}
+        {level !== "river" && node && showFallbackStage ? (
+          level === "system" ? (
+            <div className="og-stage og-stage-system">
+              <span className="og-orbit og-orbit-outer" aria-hidden="true" />
+              <span className="og-orbit og-orbit-inner" aria-hidden="true" />
+              <div className="og-core is-star">
+                <span className="og-core-icon" aria-hidden="true">
+                  <Icon name={node.icon} size={24} />
+                </span>
+                <strong>{node.label}</strong>
+                <span>{node.tagline}</span>
+              </div>
+              {node.planets.map((item, index) => {
+                const point = ringPoint(index, node.planets.length, 33);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="og-planet"
+                    style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                    aria-label={`${item.label}，${item.satellites.length} 个功能块`}
+                    onClick={() => openPlanet(item.id)}
+                  >
+                    <span className="og-planet-dot" aria-hidden="true" />
+                    <strong>{item.label}</strong>
+                    <span className="og-planet-meta">{item.satellites.length} 个功能</span>
+                  </button>
+                );
+              })}
             </div>
-            {node.planets.map((item, index) => {
-              const point = ringPoint(index, node.planets.length, 33);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="og-planet"
-                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
-                  aria-label={`${item.label}，${item.satellites.length} 个功能块`}
-                  onClick={() => openPlanet(item.id)}
-                >
-                  <span className="og-planet-dot" aria-hidden="true" />
-                  <strong>{item.label}</strong>
-                  <span className="og-planet-meta">{item.satellites.length} 个功能</span>
-                </button>
-              );
-            })}
-          </div>
+          ) : planet ? (
+            <div className="og-stage og-stage-moon">
+              <span className="og-orbit og-orbit-outer" aria-hidden="true" />
+              <div className="og-core is-planet">
+                <span className="og-core-icon" aria-hidden="true">
+                  <Icon name={node.icon} size={22} />
+                </span>
+                <strong>{planet.label}</strong>
+                <span>{planet.summary}</span>
+              </div>
+              {planet.satellites.map((item, index) => {
+                const point = ringPoint(index, planet.satellites.length, 33);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="og-satellite"
+                    style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                    aria-label={`打开${item.label}抽屉`}
+                    onClick={() => openSatellite(item.id)}
+                  >
+                    <span className="og-satellite-dot" aria-hidden="true" />
+                    <strong>{item.label}</strong>
+                    <span className="og-satellite-meta">打开</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null
         ) : null}
 
-        {level === "moon" && node && planet ? (
-          <div className="og-stage og-stage-moon">
-            <span className="og-orbit og-orbit-outer" aria-hidden="true" />
-            <div className="og-core is-planet">
-              <span className="og-core-icon" aria-hidden="true">
-                <Icon name={node.icon} size={22} />
-              </span>
-              <strong>{planet.label}</strong>
-              <span>{planet.summary}</span>
+        {/* WebGL 星系 / 地月：球体在 3D 里，标签按投影贴在球体外侧。 */}
+        {level !== "river" && node && !showFallbackStage ? (
+          <>
+            <div
+              className="og-bodies"
+              role="group"
+              aria-label={level === "system" ? "子区域行星" : "功能卫星"}
+            >
+              {level === "system"
+                ? node.planets.map((item, index) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`og-body${hoverBody === index ? " is-hover" : ""}`}
+                    data-body="planet"
+                    ref={(element) => {
+                      bodyRefs.current[index] = element;
+                    }}
+                    aria-label={`${item.label}，${item.satellites.length} 个功能块`}
+                    style={{ left: 0, top: 0 }}
+                    onPointerEnter={() => setHoverBody(index)}
+                    onPointerLeave={() => {
+                      setHoverBody((current) => (current === index ? null : current));
+                    }}
+                    onFocus={() => setHoverBody(index)}
+                    onBlur={() => {
+                      setHoverBody((current) => (current === index ? null : current));
+                    }}
+                    onClick={() => openPlanet(item.id)}
+                  >
+                    <span className="og-body-hit" aria-hidden="true" />
+                    <span className="og-body-label">
+                      <strong>{item.label}</strong>
+                      <span className="og-body-meta">{item.satellites.length} 个功能</span>
+                    </span>
+                  </button>
+                ))
+                : planet
+                  ? planet.satellites.map((item, index) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`og-body is-satellite${hoverBody === index ? " is-hover" : ""}`}
+                      data-body="satellite"
+                      ref={(element) => {
+                        bodyRefs.current[index] = element;
+                      }}
+                      aria-label={`打开${item.label}抽屉`}
+                      style={{ left: 0, top: 0 }}
+                      onPointerEnter={() => setHoverBody(index)}
+                      onPointerLeave={() => {
+                        setHoverBody((current) => (current === index ? null : current));
+                      }}
+                      onFocus={() => setHoverBody(index)}
+                      onBlur={() => {
+                        setHoverBody((current) => (current === index ? null : current));
+                      }}
+                      onClick={() => openSatellite(item.id)}
+                    >
+                      <span className="og-body-hit" aria-hidden="true" />
+                      <span className="og-body-label">
+                        <strong>{item.label}</strong>
+                        <span className="og-body-meta">打开</span>
+                      </span>
+                    </button>
+                  ))
+                  : null}
             </div>
-            {planet.satellites.map((item, index) => {
-              const point = ringPoint(index, planet.satellites.length, 33);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="og-satellite"
-                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
-                  aria-label={`打开${item.label}抽屉`}
-                  onClick={() => openSatellite(item.id)}
-                >
-                  <span className="og-satellite-dot" aria-hidden="true" />
-                  <strong>{item.label}</strong>
-                  <span className="og-satellite-meta">打开</span>
-                </button>
-              );
-            })}
-          </div>
+
+            <div className="og-core-caption" aria-live="polite">
+              <span className="og-core-caption-icon" aria-hidden="true">
+                <Icon name={node.icon} size={18} />
+              </span>
+              <div className="og-core-caption-copy">
+                <p className="og-core-caption-kicker">
+                  {level === "moon" && planet ? node.label : LEVEL_LABEL[level]}
+                </p>
+                <strong>{level === "moon" && planet ? planet.label : node.label}</strong>
+                <span>{level === "moon" && planet ? planet.summary : node.tagline}</span>
+              </div>
+            </div>
+
+            <p className="og-stage-hint">
+              {level === "system" ? "点行星进入地月" : "点卫星打开摘要 · ESC 返回"}
+            </p>
+          </>
         ) : null}
 
         <PositionRadar current={nodeId} level={level} onPick={openNode} />

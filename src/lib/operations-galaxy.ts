@@ -1104,3 +1104,221 @@ export function wordOrbitPoint(index: number, count: number): OrbitPoint {
     angle,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* 星系 / 地月 3D 层（ADR-112）                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 星系视图与地月视图的局部尺寸，单位与河系盘面一致（1 = 星系半径），
+ * 由 `resolveOperationsComposition().scale` 换算成世界单位（ADR-112）。
+ *
+ * 这里是唯一的尺寸来源：场景建星体、算相机距离、纯函数测试都读它。
+ */
+export const OPERATIONS_SYSTEM = {
+  /** 恒星半径。比行星大一个量级，屏幕上是明确的体积球。 */
+  starRadius: 0.085,
+  /** 子区域行星的公转轨道范围（本地单位）。 */
+  planetOrbitMin: 0.21,
+  planetOrbitMax: 0.4,
+  planetRadiusMin: 0.022,
+  planetRadiusMax: 0.031,
+  /** 每颗行星轨道面相对星系盘面的额外倾角（弧度）：轨道不是同一平面。 */
+  orbitInclinationMin: 0.08,
+  orbitInclinationMax: 0.26,
+  /** 基准公转周期（秒）；不同轨道略有差异。 */
+  orbitPeriodSeconds: 92,
+  /** 地月层：卫星绕行星的轨道半径与卫星半径。 */
+  satelliteOrbitRadius: 0.125,
+  satelliteOrbitJitter: 0.014,
+  satelliteRadius: 0.0085,
+  /** 卫星轨道相对星系盘面的额外倾角，让地月也看得出纵深。 */
+  satelliteInclination: 0.4,
+  satellitePeriodSeconds: 46,
+  /** 相机把外圈轨道放进画面的比例；余量留给外侧标签。 */
+  cameraFill: 0.68,
+  moonCameraFill: 0.64,
+  /** 轨道面在屏幕上的纵向投影系数：星系盘面 64° 倾角 + 层内附加倾角。 */
+  orbitVerticalSquash: 0.55,
+  moonVerticalSquash: 0.78,
+  /** 相机不可能比这更近，避免低宽高比时钻进行星。 */
+  cameraMinDistance: 2.2,
+  /** 悬停时球体放大的比例。 */
+  hoverScale: 0.08,
+} as const;
+
+export interface SystemBodyPlacement {
+  /** 轨道半径（本地单位）。 */
+  orbitRadius: number;
+  /** 球体半径（本地单位）。 */
+  radius: number;
+  /** 轨道面倾角（弧度），绕 X 轴。 */
+  inclination: number;
+  /** 初始相位（弧度），0 = 正右。 */
+  phase: number;
+  /** 公转周期（秒）；不同轨道不完全相同。 */
+  periodSeconds: number;
+}
+
+function clamp01(value: number): number {
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+/**
+ * 第 `index` 颗子区域行星的轨道参数：轨道半径按数量在 min–max 之间铺开，
+ * 行星半径、倾角与周期用确定性的小差异，避免一眼看出复制粘贴。
+ */
+export function systemPlanetPlacement(
+  index: number,
+  count: number,
+): SystemBodyPlacement {
+  const safeCount = Math.max(1, Math.floor(count));
+  const safeIndex = Math.min(safeCount - 1, Math.max(0, Math.floor(index)));
+  const orbitT = safeCount === 1 ? 0.58 : safeIndex / (safeCount - 1);
+  const radiusT = safeCount === 1 ? 0.6 : ((safeIndex * 5) % safeCount) / Math.max(1, safeCount - 1);
+  const inclinationT = ((safeIndex * 3) % 4) / 3;
+
+  return {
+    orbitRadius: OPERATIONS_SYSTEM.planetOrbitMin
+      + (OPERATIONS_SYSTEM.planetOrbitMax - OPERATIONS_SYSTEM.planetOrbitMin) * orbitT,
+    radius: OPERATIONS_SYSTEM.planetRadiusMin
+      + (OPERATIONS_SYSTEM.planetRadiusMax - OPERATIONS_SYSTEM.planetRadiusMin)
+        * (0.25 + 0.75 * clamp01(radiusT)),
+    inclination: OPERATIONS_SYSTEM.orbitInclinationMin
+      + (OPERATIONS_SYSTEM.orbitInclinationMax - OPERATIONS_SYSTEM.orbitInclinationMin)
+        * inclinationT,
+    // 等角铺开，首帧的标签不会挤成一团；周期略有差异。
+    phase: -Math.PI / 2 + (Math.PI * 2 * safeIndex) / safeCount,
+    periodSeconds: OPERATIONS_SYSTEM.orbitPeriodSeconds
+      + ((safeIndex * 7) % 5) * 3 - 6,
+  };
+}
+
+/**
+ * 轨道上的位置（本地单位，XY 为轨道面、Z 为倾角带来的纵深）。
+ * 同一个秒数永远得到同一个位置，场景与测试共用。
+ */
+export function systemOrbitPoint(
+  placement: SystemBodyPlacement,
+  seconds: number,
+): OrbitPoint {
+  const angle = placement.phase
+    + (Math.PI * 2 * seconds) / Math.max(0.001, placement.periodSeconds);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const cosInc = Math.cos(placement.inclination);
+  const sinInc = Math.sin(placement.inclination);
+
+  return {
+    x: cos * placement.orbitRadius,
+    y: sin * placement.orbitRadius * cosInc,
+    z: sin * placement.orbitRadius * sinInc,
+    angle,
+  };
+}
+
+export type SatellitePlacement = SystemBodyPlacement;
+
+/** 地月层：卫星等角铺开在同一圈轨道附近，半径略有错开。 */
+export function satellitePlacement(
+  index: number,
+  count: number,
+): SatellitePlacement {
+  const safeCount = Math.max(1, Math.floor(count));
+  const safeIndex = Math.min(safeCount - 1, Math.max(0, Math.floor(index)));
+
+  return {
+    orbitRadius: OPERATIONS_SYSTEM.satelliteOrbitRadius
+      + (((safeIndex * 3) % 5) - 2) * OPERATIONS_SYSTEM.satelliteOrbitJitter,
+    radius: OPERATIONS_SYSTEM.satelliteRadius
+      * (0.86 + 0.28 * (((safeIndex * 7) % 3) / 2)),
+    inclination: OPERATIONS_SYSTEM.satelliteInclination
+      + (((safeIndex * 5) % 3) - 1) * 0.16,
+    phase: -Math.PI / 2 + (Math.PI * 2 * safeIndex) / safeCount,
+    periodSeconds: OPERATIONS_SYSTEM.satellitePeriodSeconds,
+  };
+}
+
+export function satelliteOrbitPoint(
+  placement: SatellitePlacement,
+  seconds: number,
+): OrbitPoint {
+  return systemOrbitPoint(placement, seconds);
+}
+
+/**
+ * 相机距离：让「轨道 + 天体 + 一点标签余量」刚好落在画面内。
+ *
+ * `scale` 是河系构图系数（本地单位 → 世界单位）；`fill` 越小留白越多。
+ * 轨道面是倾斜的，纵向投影会被压扁，所以分别用横向半径与
+ * `orbitRadius * verticalSquash` 去卡宽高，避免为了高度白白后退。
+ * 窄屏按宽度收敛，手机竖屏自动后退，不会把行星挤出画面。
+ */
+export function sceneCameraDistance(input: {
+  aspect: number;
+  scale: number;
+  orbitRadius: number;
+  bodyRadius: number;
+  /** 轨道面纵向投影系数（0–1，1 = 正对相机）。 */
+  verticalSquash?: number;
+  fill?: number;
+  fovDeg?: number;
+  minDistance?: number;
+}): number {
+  const aspect = Number.isFinite(input.aspect)
+    ? Math.min(3.6, Math.max(0.3, input.aspect))
+    : 1.6;
+  const fovDeg = input.fovDeg ?? GALAXY_CONFIG.camera.fovDeg;
+  const tanHalf = Math.tan((fovDeg * DEG) / 2);
+  const fill = Math.min(0.95, Math.max(0.3, input.fill ?? OPERATIONS_SYSTEM.cameraFill));
+  const squash = Math.min(1, Math.max(0.1, input.verticalSquash ?? 1));
+  const scale = Math.max(0.0001, input.scale);
+  const padding = Math.max(0, input.bodyRadius) * 1.3;
+  const horizontal = (Math.max(0, input.orbitRadius) + padding) * scale;
+  const vertical = (Math.max(0, input.orbitRadius) * squash + padding) * scale;
+  const needForHeight = vertical / Math.max(0.0001, tanHalf * fill);
+  const needForWidth =
+    horizontal / Math.max(0.0001, tanHalf * aspect * fill);
+
+  return Math.max(
+    input.minDistance ?? OPERATIONS_SYSTEM.cameraMinDistance,
+    needForHeight,
+    needForWidth,
+  );
+}
+
+/** 星系视角：装下最外圈行星轨道。`fill` 可放宽手机上的留白。 */
+export function resolveSystemCameraDistance(
+  aspect: number,
+  scale: number,
+  fill?: number,
+): number {
+  return sceneCameraDistance({
+    aspect,
+    scale,
+    orbitRadius: OPERATIONS_SYSTEM.planetOrbitMax,
+    bodyRadius: OPERATIONS_SYSTEM.planetRadiusMax,
+    verticalSquash: OPERATIONS_SYSTEM.orbitVerticalSquash,
+    fill: fill ?? OPERATIONS_SYSTEM.cameraFill,
+    minDistance: OPERATIONS_SYSTEM.cameraMinDistance,
+  });
+}
+
+/** 地月视角：装下最外圈卫星，同时让行星占据足够大的画面。 */
+export function resolveMoonCameraDistance(
+  aspect: number,
+  scale: number,
+  fill?: number,
+): number {
+  return sceneCameraDistance({
+    aspect,
+    scale,
+    orbitRadius:
+      OPERATIONS_SYSTEM.satelliteOrbitRadius
+      + OPERATIONS_SYSTEM.satelliteOrbitJitter * 2,
+    bodyRadius: OPERATIONS_SYSTEM.satelliteRadius,
+    verticalSquash: OPERATIONS_SYSTEM.moonVerticalSquash,
+    fill: fill ?? OPERATIONS_SYSTEM.moonCameraFill,
+    minDistance: OPERATIONS_SYSTEM.cameraMinDistance,
+  });
+}

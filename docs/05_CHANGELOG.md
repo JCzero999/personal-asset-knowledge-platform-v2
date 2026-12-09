@@ -1631,3 +1631,13 @@
 - **测试与验收**：`tests/lib/operations-galaxy.test.ts` 扩到 19 条（视图解析、last-href 清洗、3D 轨道与词云环带），`nav-items` 6 条改为新入口；全量 154 文件 / 1673 条通过，3 文件 / 5 条跳过；`lint` 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 8 块与对比度 41/41 通过。`scripts/verify-operations-galaxy.mjs` 用 40 条 7 天内需求夹具生成 67 词，实测 1440 / 1920 节点重叠 0、雷达在右上、DPR 3→2、无 WebGL 静态降级、减弱动效 1 帧、移动端默认列表且 390px 溢出 0、深链 `/admin/media#media-data` 往返回到原锚点，console error 0。
 - **截图**：`docs/screenshots/operations-galaxy-v2-{river-1440,river-1920,system-1440,moon-1440,drawer-1440,radar-1440,list-1440,theme-pine-1440,static-fallback-1440,reduced-1440,mobile-list-390,mobile-river-390}.png` 与 `home-galaxy-compare-1440.png`。性能（无头 SwiftShader）：首帧约 78ms、平均绘制约 2.1ms。
 - **未做**：不改六个列表页的 URL / 内容 / 第二列；不删三层放大、抽屉、快捷审核与白洞 / ESC；词云仍是标签，不做点击筛选；移动端不默认进河系；不做节点拖拽 / 缩放；真实 GPU 的帧率体感未量化；不新增后端表或写接口；不推送远程仓库。见 ADR-111。
+
+## 2026-12-09（运营河系视图 2.1：星系与地月 3D 化）
+
+- **一个场景一台相机**：星系与地月不再新建 canvas 或跳页面，`OperationsScene` 增加 `level / nodeIndex / planetIndex / planetCount / satelliteCount`；点节点升起恒星，点行星冻结公转并让卫星绕它运行，相机在同一个场景里阻尼推近，路由、面包屑、白洞、雷达、抽屉与快捷审核全部不变。
+- **星系层**：带临边昏暗着色与日冕 / 光晕 sprite 的恒星，0.21–0.40 本地半径的倾斜轨道（各自倾角与周期）上公转的球体行星，程序表面贴图 + 标准材质高光 + 菲涅尔大气边缘光，恒星点光源加相机方向补光；每颗行星缓慢自转。
+- **地月层**：点中的行星放大 1.2 倍并加一圈透明度 0.12 的加色细环带，等角相位、半径错落的卫星绕行星公转，卫星小球带加色光晕；行星 / 卫星标签由场景每帧投影世界坐标回屏幕，DOM 只写 `transform` 与 CSS 变量，不触发 React 渲染，外排方向 + 屏幕半径避免压住球体，大字号下实测 0 重叠。
+- **降级与复用**：复用 ADR-111 的画质分档、DPR 上限、60fps 上限、主题调色板与静态海报；无 WebGL / 低性能时星系与地月退回原静态舞台仍可点击，`prefers-reduced-motion` 建场景但只渲染一帧；进入深层时粒子银河与河系轨道按层级收暗（星系 26% / 3%，地月 12% / 0），不给整个 canvas 加 CSS opacity。
+- **测试与验收**：`tests/lib/operations-galaxy.test.ts` 扩到 23 条（新增行星轨道铺开且确定、公转带 Z 纵深与周期性、卫星等角、相机距离把轨道装进画面）；全量 154 / 157 文件通过、3 跳过，1677 / 1682 条通过、5 跳过；`lint` 0 error（23 条既有 warning）、`tsc --noEmit`、`next build`、主题 8 块与对比度 41/41 通过。`scripts/verify-operations-galaxy.mjs` 实测交付与经营 7 颗 3D 行星、花费 3 颗 3D 卫星、河系 → 星系 → 地月 → 抽屉始终同一画布、xl 字号标签重叠 0、无 WebGL 静态层可点、减弱动效帧数 1→1、390px 溢出 0、console error 0。
+- **截图**：`docs/screenshots/operations-galaxy-v2-{system-1440,system-xl-1440,moon-1440,mobile-system-390,mobile-moon-390,static-system-1440,static-moon-1440,reduced-system-1440}.png`，河系与首页对照图同步刷新。性能（无头 SwiftShader）：58,600 粒子下约 121 次 rAF / 秒、平均绘制约 2.1ms、首帧约 75ms。
+- **未做**：不做行星拖拽 / 缩放 / 自由漫游；不做真实 GPU 帧率基准；不新增后端表或接口；不改六个列表页与 `/admin/operations` 的入口、路由与交互；不 push 远程仓库。见 ADR-112。

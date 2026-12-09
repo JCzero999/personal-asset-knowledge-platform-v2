@@ -5374,3 +5374,38 @@ ADR-110 的河系挂在 `/admin/media` 内部，第二列目录仍在；为了�
 ### 不做
 
 不改六个列表页的 URL、内容、第二列与页内目录；不删 ADR-110 的三层放大、抽屉、快捷审核与白洞 / ESC；不把词云做成可点击筛选（词仍是标签）；不在移动端默认进河系；不做节点拖拽 / 缩放 / 手势；不做真实 GPU 帧率基准；不新增后端表或写接口；不推送远程仓库。
+
+## ADR-112｜运营河系视图 2.1：星系与地月层的 3D 化
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 52、ADR-111（运营河系 2.0）；沿用 ADR-111 的入口、偏好、面包屑、白洞、雷达、抽屉与快捷审核。相关文件：`src/lib/operations-galaxy.ts`、`src/lib/operations-scene.ts`、`src/components/operations-scene-canvas.tsx`、`src/components/operations-galaxy.tsx`、`src/app/globals.css`、`tests/lib/operations-galaxy.test.ts`、`scripts/verify-operations-galaxy.mjs`
+
+### 背景
+
+ADR-111 把河系层做成了与首页同源的 3D 银河，但点进节点后的「星系视角」和再进去的「地月视角」仍是 DOM 卡片：中心一个渐变圆、行星与卫星沿百分比圆环平铺，没有体积、没有透视、没有真正的轨道。主人 2026-12-09 反馈这两层「还是平的、像贴上去的纸」，要求参考《戴森球计划》的星系 / 行星视觉：恒星有体积，行星在倾斜的 3D 轨道上公转，地月层从星系连续推近。
+
+约束：不改导航信息架构与功能入口；不 push；commit 到 master；不引入付费库；字体与主题跟随全局；大字号下 3D 标签不重叠；全量测试、lint、typecheck、build、主题 / 对比度通过；无 WebGL 时仍可用。
+
+### 决策
+
+1. **一个场景、一个渲染器、一台相机。** 星系与地月不再新开 canvas 或页面：`OperationsScene` 增加 `level: river | system | moon` 与 `nodeIndex / planetIndex / planetCount / satelliteCount`。进入星系时，被点中的节点位置升起恒星；进入地月时，点中的行星停止公转，卫星绕它运行。河系 / 星系 / 地月的切换只改场景状态与相机目标，DOM 只换标签层，画布与 WebGL 上下文始终是同一个。
+2. **星系层：恒星 + 倾斜轨道 + 球体行星。** 恒星用带临边昏暗的着色球（中心亮、边缘收暗）叠两层 sprite 光晕与放射状日冕贴图，约 1.35 秒一次的轻微脉动；不画成长曝光贴图。子区域行星按数量在 0.21–0.40（本地单位）的轨道上铺开，每条轨道有自己的倾角（0.08–0.26 rad）与略有差异的周期，行星位置由 `systemOrbitPoint` 计算，带 Z 纵深；行星球体使用程序生成的行星表面贴图（纬度色带 + 斑块）、标准材质高光与菲涅尔大气边缘光，并缓慢自转。点光源放在恒星中心，另加相机方向补光，保证背光面仍能读出表面。
+3. **地月层：行星环带 + 环绕卫星。** 点中的行星再放大 1.2 倍，外加一圈贴在其轨道面上的细环带（进入地月才淡入；加色混合，透明度 0.12）。卫星按等角相位铺开，半径有少量错落，绕行星公转；小球的加色光晕让它在深空里像光点。卫星的标签以行星中心为原点向外排布，和行星标签同一套投影。
+4. **标签仍是 DOM，天然朝向相机。** 场景每帧把行星 / 卫星的世界坐标投影回屏幕，`onFrame` 返回 `x / y / 屏幕半径 / 外排方向 / 近大远小系数 / 遮挡透明度`；DOM 按钮只写 `left/top` 之外的 `transform`、CSS 变量与透明度，不触发 React 渲染。屏幕半径用于把标签放到球体外面，外排方向避免标签压住球体；标签字号继续用 `--fs-*`，随全局四档缩放，透视只做 0.78–1.08 的轻微缩放。
+5. **悬停高亮与点击推进。** 悬停 / 键盘聚焦行星或卫星时，场景把对应球体放大 8%（卫星 16%）、提高自发光与光晕，DOM 标签同步换成强调色；离开即回落。点行星进入地月，点卫星仍打开 ADR-110 的右侧抽屉；面包屑、白洞、返回上一层、ESC 与位置雷达行为不变。
+6. **同一场景内的相机过渡。** 相机位置与注视点都改为阻尼插值：河系看原点、距离 10；星系看恒星、距离按宽高比与轨道尺寸计算；地月看当前行星、距离按卫星轨道计算。点行星时相机一边推近一边把注视点从恒星移到行星，约半秒完成，不切路由、不重建场景；`prefers-reduced-motion` 下直接跳到目标并只渲染一帧。相机的近远由纯函数 `sceneCameraDistance` 统一计算，窄屏 / 竖屏会自动后退，移动端不再把行星挤出画面。
+7. **背景让位，而不是整体降透明度。** 进入星系 / 地月时，粒子银河的 `uOpacity`、河系轨道与箭头、节点光晕都按层级阻尼收暗（星系 26% / 3%，地月 12% / 0），不再给 canvas 整体加 CSS `opacity`，否则恒星与行星也会一起变灰；覆盖层加一层很淡的 `--cosmic-vignette` 聚焦。
+8. **降级与复用不另起一套。** 仍然复用 ADR-111 的 `resolveGalaxyQuality / effectivePixelRatio`、主题调色板、DPR 上限、60fps 上限、海报与 CSS 星点。低性能或没有 WebGL 时不建场景，星系 / 地月退回原来可点击的静态舞台（`.og-stage-system / .og-stage-moon`）；减弱动效下建场景但只画一帧。新增的贴图全部用 canvas 程序生成，不引入付费库或远程资源。
+
+### 后果
+
+- `operations-galaxy.ts` 新增 `OPERATIONS_SYSTEM` 与纯函数 `systemPlanetPlacement / systemOrbitPoint / satellitePlacement / satelliteOrbitPoint / sceneCameraDistance / resolveSystemCameraDistance / resolveMoonCameraDistance`；`operations-scene.ts` 增加星体、轨道、卫星、环带、相机过渡与层级淡出；`operations-scene-canvas.tsx` 的 `focusIndex` 换成 `view + hoverIndex`；`operations-galaxy.tsx` 在 WebGL 分支渲染投影标签，静态分支保留原舞台；`globals.css` 增加 `.og-bodies / .og-body / .og-core-caption / .og-stage-hint / .og-focus-scrim`。
+- 测试：`tests/lib/operations-galaxy.test.ts` 23 条（新增 4 条：行星轨道参数铺开且确定、公转位置有 Z 纵深与周期性、卫星等角铺开、相机距离随宽高比变化且真的把轨道装进画面）。全量 154 / 157 个文件通过、3 跳过，1677 / 1682 条通过、5 跳过；`lint` 0 error、`tsc --noEmit`、`next build`、`check:theme`（8 主题 98 token）与 `check:contrast`（41/41）通过。
+- 验收脚本（临时库 + `AUTH_MODE=mock` + 3145 + `.next-galaxy`）：交付与经营渲染 7 颗 3D 行星；花费渲染 3 颗 3D 卫星；河系 → 星系 → 地月 → 抽屉全程画布仍是同一个；xl 字号下星系 / 地月 / 移动端标签重叠均为 0；无 WebGL 时静态星系 / 地月仍可点；减弱动效进入星系后帧数不增长；移动端 390px 横向溢出 0；console error 0。
+- 性能（无头 Chrome + SwiftShader）：58,600 粒子场景下星系层测得约 121 次 rAF / 秒（脚本统计的是浏览器帧，不是 GPU 绘制时间），平均绘制约 2.1ms，首帧约 75ms；与河系同量级。真实 GPU 体感仍未量化。
+- 截图（`docs/screenshots/`）：`operations-galaxy-v2-system-1440.png`、`-system-xl-1440.png`、`-moon-1440.png`、`-mobile-system-390.png`、`-mobile-moon-390.png`、`-static-system-1440.png`、`-static-moon-1440.png`、`-reduced-system-1440.png`，并保留河系与首页银河对照图。
+- 已知取舍：月亮层中心行星的受光面朝向恒星，镜头在行星外侧，因此用相机补光保证可读；这不是严格物理光照。行星环带是风格化细环，不做遮挡阴影。
+
+### 不做
+
+不改六个列表页与 `/admin/operations` 的入口、路由、面包屑、白洞、雷达或 ESC；不删抽屉、快捷审核与摘要；不做行星拖拽 / 缩放 / 自由漫游；不做真实 GPU 帧率基准；不新增后端表或接口；不把抽屉里的摘要变成新指标；不 push 远程仓库。

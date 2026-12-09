@@ -9,19 +9,24 @@ import {
   resolveGalaxyQuality,
   type GalaxyQuality,
 } from "@/lib/galaxy";
-import type { OperationsFrame, OperationsScene } from "@/lib/operations-scene";
+import type {
+  OperationsFrame,
+  OperationsScene,
+  OperationsSceneView,
+} from "@/lib/operations-scene";
 import { useThemeId } from "@/lib/use-theme";
 
 /**
- * 运营河系的 3D 画布（ADR-111）。
+ * 运营河系的 3D 画布（ADR-111 / ADR-112）。
  *
  * 与首页共用 `resolveGalaxyQuality` / `effectivePixelRatio` 与同一套降级链：
  * 1. 低性能设备或没有 WebGL → 静态海报 + CSS 星点，不建场景；
  * 2. `prefers-reduced-motion` → 建场景但只渲染一帧，不挂 rAF；
  * 3. 正常 → 先显示海报，场景就绪后淡入并开始自转 / 视差。
  *
- * 容器尺寸由 ResizeObserver 驱动，节点与词云的屏幕坐标通过 `onFrame`
- * 交回覆层；这些坐标只写 DOM transform，不触发 React 渲染。
+ * 河系 / 星系 / 地月三层共用同一个场景与渲染器：视图状态通过 `setView`
+ * 推进相机，节点、词云与天体标签的屏幕坐标通过 `onFrame` 交回覆层；
+ * 这些坐标只写 DOM transform，不触发 React 渲染。
  */
 export interface OperationsRuntimeStats {
   mode: "pending" | "webgl" | "static";
@@ -65,13 +70,17 @@ export function shouldUseStaticStage(input: {
 export function OperationsSceneCanvas({
   mode,
   wordCount,
-  focusIndex,
+  view,
+  hoverIndex,
   onFrame,
 }: {
   /** `static` 只画海报；其余挂 Three.js 场景。 */
   mode: "webgl" | "static";
   wordCount: number;
-  focusIndex: number | null;
+  /** 当前层级与选中项；变化时相机在同一场景里过渡。 */
+  view: OperationsSceneView;
+  /** 当前层里被悬停的天体下标。 */
+  hoverIndex: number | null;
   onFrame: (frame: OperationsFrame) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -82,9 +91,9 @@ export function OperationsSceneCanvas({
   );
   const onFrameRef = useRef(onFrame);
   const wordCountRef = useRef(wordCount);
-  const focusRef = useRef(focusIndex);
+  const viewRef = useRef(view);
+  const hoverRef = useRef(hoverIndex);
   const sceneRef = useRef<OperationsScene | null>(null);
-  const animateRef = useRef(true);
 
   useEffect(() => {
     onFrameRef.current = onFrame;
@@ -95,8 +104,14 @@ export function OperationsSceneCanvas({
   }, [wordCount]);
 
   useEffect(() => {
-    focusRef.current = focusIndex;
-  }, [focusIndex]);
+    viewRef.current = view;
+    sceneRef.current?.setView(view);
+  }, [view]);
+
+  useEffect(() => {
+    hoverRef.current = hoverIndex;
+    sceneRef.current?.setHover(hoverIndex);
+  }, [hoverIndex]);
 
   const poster = galaxyPosterFor(themeId);
 
@@ -123,7 +138,6 @@ export function OperationsSceneCanvas({
       reducedMotion: motionQuery.matches,
       lowPerformance: false,
     });
-    animateRef.current = quality.animate;
 
     const stats: OperationsRuntimeStats = {
       mode: "pending",
@@ -212,7 +226,8 @@ export function OperationsSceneCanvas({
         scene = created;
         sceneRef.current = created;
         created.setWordCount(wordCountRef.current);
-        created.setFocus(focusRef.current);
+        created.setView(viewRef.current);
+        created.setHover(hoverRef.current);
 
         const drawStart = performance.now();
         created.render(0, 16, !quality.animate);
@@ -233,7 +248,6 @@ export function OperationsSceneCanvas({
         scene?.dispose();
         scene = null;
         sceneRef.current = null;
-        animateRef.current = false;
         setDataMode("static");
       });
 
@@ -288,13 +302,6 @@ export function OperationsSceneCanvas({
   useEffect(() => {
     sceneRef.current?.setWordCount(wordCount);
   }, [wordCount]);
-
-  useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    scene.setFocus(focusIndex);
-    if (!animateRef.current) scene.render(0, 16, true);
-  }, [focusIndex]);
 
   return (
     <div className="og-3d" data-mode={dataMode} ref={wrapRef} aria-hidden="true">

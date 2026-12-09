@@ -513,22 +513,72 @@ async function main() {
     /* ---------- 3. 星系 / 地月 / 抽屉 ---------- */
     await page.setViewport({ width: 1440, height: 1000 });
     await openGalaxy(page);
+    await page.evaluate(`
+      window.__ogCanvas = document.querySelector(".og-3d-canvas");
+      window.__ogCanvasCount = document.querySelectorAll(".og-3d-canvas").length;
+    `);
     await clickByText(page, ".og-node", "交付与经营");
-    if (!(await page.waitFor(`document.querySelectorAll(".og-planet").length >= 7`))) {
-      fail("交付与经营没有渲染七颗行星");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+      fail("交付与经营没有渲染七颗 3D 行星");
+    }
+    if (!(await page.waitFor(`document.querySelector(".og-core-caption")?.textContent?.includes("交付与经营")`))) {
+      fail("星系视角没有出现核心说明");
     }
     await sleep(900);
-    note("delivery-planets", await page.evaluate(`document.querySelectorAll(".og-planet").length`));
+    note("delivery-planets", await page.evaluate(`document.querySelectorAll('.og-body[data-body="planet"]').length`));
+    note("delivery-planet-labels", await page.evaluate(`document.querySelectorAll('.og-body[data-body="planet"] .og-body-label').length`));
+    note("system-static-stage", await page.evaluate(`document.querySelector(".og-stage-system") === null`));
+    note("system-label-radii", await page.evaluate(`
+      Array.from(document.querySelectorAll('.og-body[data-body="planet"]'))
+        .map((node) => node.style.getPropertyValue("--og-body-r"))
+    `));
+    note("system-fps", await measureFps(page));
     await page.shot("operations-galaxy-v2-system-1440");
 
-    await clickByText(page, ".og-planet", "花费");
-    if (!(await page.waitFor(`document.querySelectorAll(".og-satellite").length === 3`))) {
-      fail("花费没有渲染余额 / 今日消耗 / 近 7 天");
+    // 大字号下 3D 标签不重叠。
+    await page.evaluate(`document.documentElement.dataset.fontSize = "xl"`);
+    await sleep(400);
+    const xlSystemOverlaps = parseRects(await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-body-label")).map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      })
+    `));
+    note("system-label-overlaps-xl", xlSystemOverlaps);
+    if (xlSystemOverlaps > 0) fail("xl 字号下星系 3D 标签重叠");
+    await page.shot("operations-galaxy-v2-system-xl-1440");
+    await page.evaluate(`document.documentElement.dataset.fontSize = "md"`);
+    await sleep(300);
+
+    await clickByText(page, '.og-body[data-body="planet"]', "花费");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="satellite"]').length === 3`))) {
+      fail("花费没有渲染余额 / 今日消耗 / 近 7 天三颗 3D 卫星");
+    }
+    if (!(await page.waitFor(`document.querySelector(".og-core-caption")?.textContent?.includes("花费")`))) {
+      fail("地月视角没有出现行星说明");
     }
     await sleep(700);
+    note("same-canvas-across-levels", await page.evaluate(
+      `window.__ogCanvas === document.querySelector(".og-3d-canvas") && window.__ogCanvasCount === 1`,
+    ));
+    note("moon-camera-same-canvas", await page.evaluate(`document.querySelectorAll(".og-3d-canvas").length`));
+    note("system-static-stage-after-moon", await page.evaluate(`document.querySelector(".og-stage-moon") === null`));
     await page.shot("operations-galaxy-v2-moon-1440");
 
-    await clickByText(page, ".og-satellite", "余额");
+    await page.evaluate(`document.documentElement.dataset.fontSize = "xl"`);
+    await sleep(400);
+    const xlMoonOverlaps = parseRects(await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-body-label")).map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      })
+    `));
+    note("moon-label-overlaps-xl", xlMoonOverlaps);
+    if (xlMoonOverlaps > 0) fail("xl 字号下地月 3D 标签重叠");
+    await page.evaluate(`document.documentElement.dataset.fontSize = "md"`);
+    await sleep(300);
+
+    await clickByText(page, '.og-body[data-body="satellite"]', "余额");
     await page.waitFor(`document.querySelector(".og-drawer-summary-text") && !document.querySelector(".og-drawer-summary-text").textContent.includes("正在读取")`);
     note("drawer-title", await page.evaluate(`document.querySelector(".og-drawer-title")?.textContent`));
     note("drawer-summary", await page.evaluate(`document.querySelector(".og-drawer-summary-text")?.textContent`));
@@ -537,13 +587,18 @@ async function main() {
     await pressEscape(page);
     if (!(await page.waitFor(`document.querySelector(".og-drawer") === null`))) fail("ESC 没有关闭抽屉");
     await pressEscape(page);
-    if (!(await page.waitFor(`document.querySelector(".og-stage-system") !== null`))) fail("ESC 没有从地月返回星系");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+      fail("ESC 没有从地月返回星系");
+    }
+    note("back-to-system-canvas", await page.evaluate(
+      `window.__ogCanvas === document.querySelector(".og-3d-canvas")`,
+    ));
 
     // 雷达直达需求主题。
     await clickByText(page, ".og-tool-button.is-primary", "白洞");
     await page.waitFor(`document.querySelectorAll(".og-node").length === 6`);
     await page.evaluate(`document.querySelector('.og-radar-dot[aria-label="跳到需求主题"]')?.click()`);
-    if (!(await page.waitFor(`document.querySelector(".og-stage-system .og-core")?.textContent?.includes("需求主题")`))) {
+    if (!(await page.waitFor(`document.querySelector(".og-core-caption")?.textContent?.includes("需求主题")`))) {
       fail("位置雷达没有跳到需求主题");
     }
     await sleep(800);
@@ -626,6 +681,19 @@ async function main() {
       fail("无 WebGL 时没有降级到静态星河");
     }
     await page.shot("operations-galaxy-v2-static-fallback-1440");
+    await clickByText(page, ".og-node", "需求主题");
+    if (!(await page.waitFor(`document.querySelector(".og-stage-system")?.textContent?.includes("需求主题")`))) {
+      fail("无 WebGL 时星系层没有静态降级");
+    }
+    note("static-system", await page.evaluate(`document.querySelector(".og-stage-system")?.textContent?.includes("需求主题")`));
+    note("static-system-no-3d-labels", await page.evaluate(`document.querySelectorAll(".og-body").length === 0`));
+    await sleep(300);
+    await page.shot("operations-galaxy-v2-static-system-1440");
+    await clickByText(page, ".og-planet", "需求队列");
+    if (!(await page.waitFor(`document.querySelector(".og-stage-moon")?.textContent?.includes("需求队列")`))) {
+      fail("无 WebGL 时地月层没有静态降级");
+    }
+    await page.shot("operations-galaxy-v2-static-moon-1440");
     await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: blockWebGl });
 
     /* ---------- 6. 减弱动效：只渲染静态一帧 ---------- */
@@ -639,6 +707,16 @@ async function main() {
       await page.evaluate(`getComputedStyle(document.querySelector(".og-radar-sweep")).animationName`),
     );
     await page.shot("operations-galaxy-v2-reduced-1440");
+    await clickByText(page, ".og-node", "需求主题");
+    await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length > 0`);
+    const reducedFramesBefore = await page.evaluate(`window.__operationsGalaxyStats?.frames ?? 0`);
+    await sleep(700);
+    const reducedFramesAfter = await page.evaluate(`window.__operationsGalaxyStats?.frames ?? 0`);
+    note("reduced-frames-system", { before: reducedFramesBefore, after: reducedFramesAfter });
+    if (reducedFramesAfter > reducedFramesBefore + 2) {
+      fail("减弱动效下进入星系仍在持续渲染");
+    }
+    await page.shot("operations-galaxy-v2-reduced-system-1440");
     await page.send("Emulation.setEmulatedMedia", { features: [] });
 
     /* ---------- 7. 移动端：默认列表，主动切河系可用 ---------- */
@@ -666,6 +744,42 @@ async function main() {
       Array.from(document.querySelectorAll(".og-word")).filter((word) => getComputedStyle(word).display !== "none").length
     `));
     await page.shot("operations-galaxy-v2-mobile-river-390");
+
+    // 手机上的 3D 星系 / 地月（WebGL 可用时）与标签避让。
+    await clickByText(page, ".og-node", "交付与经营");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+      fail("移动端星系层没有渲染 3D 行星");
+    }
+    await sleep(900);
+    note("mobile-system-labels", await page.evaluate(`document.querySelectorAll(".og-body-label").length`));
+    note("mobile-system-overlaps", parseRects(await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-body-label")).map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      })
+    `)));
+    note("mobile-horizontal-overflow-system", await page.evaluate(`document.documentElement.scrollWidth - window.innerWidth`));
+    await page.shot("operations-galaxy-v2-mobile-system-390");
+
+    await page.evaluate(`document.documentElement.dataset.fontSize = "xl"`);
+    await sleep(400);
+    const mobileXlOverlaps = parseRects(await page.evaluate(`
+      Array.from(document.querySelectorAll(".og-body-label")).map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      })
+    `));
+    note("mobile-system-label-overlaps-xl", mobileXlOverlaps);
+    if (mobileXlOverlaps > 0) fail("移动端 xl 字号下星系 3D 标签重叠");
+    await page.evaluate(`document.documentElement.dataset.fontSize = "md"`);
+    await sleep(300);
+
+    await clickByText(page, '.og-body[data-body="planet"]', "花费");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="satellite"]').length === 3`))) {
+      fail("移动端地月层没有渲染 3D 卫星");
+    }
+    await sleep(700);
+    await page.shot("operations-galaxy-v2-mobile-moon-390");
 
     if (page.consoleErrors.length > 0) {
       note("console-errors", page.consoleErrors.slice(0, 8));

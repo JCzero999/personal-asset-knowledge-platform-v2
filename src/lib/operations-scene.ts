@@ -16,18 +16,31 @@ import {
   OPERATIONS_FLOW_EDGES,
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
+  OPERATIONS_SYSTEM,
   nodeOrbitPoint,
+  resolveMoonCameraDistance,
   resolveOperationsComposition,
+  resolveSystemCameraDistance,
+  satelliteOrbitPoint,
+  satellitePlacement,
+  systemOrbitPoint,
+  systemPlanetPlacement,
   wordOrbitPoint,
+  type SystemBodyPlacement,
 } from "./operations-galaxy";
 
 /**
- * 运营河系的 Three.js 场景（ADR-111）。
+ * 运营河系的 Three.js 场景（ADR-111 / ADR-112）。
  *
- * 与首页共用同一套粒子几何、着色器、配色与相机参数（`galaxy.ts` /
- * `galaxy-three.ts`），在盘面中心加一颗带吸积盘与光子环的黑洞，
- * 六个运营节点固定在盘面轨道上。DOM 覆层（节点按钮、词云、雷达）
- * 通过 `onFrame` 拿到投影后的屏幕坐标，自己写 transform，不触发 React 渲染。
+ * 三层共用同一个渲染器与同一个相机：
+ * - 河系：与首页同源的粒子银河 + 中心黑洞，六个节点在盘面轨道上；
+ * - 星系：被点中的节点位置升起一颗有体积的恒星，子区域行星在倾斜的
+ *   3D 轨道上公转；
+ * - 地月：点中的行星停住公转，卫星在自己的轨道面上环绕，相机在同一
+ *   场景里连续推近，不切页面、不换 canvas。
+ *
+ * 标签不画在 WebGL 里：每帧把天体世界坐标投影回屏幕，DOM 覆层只写
+ * transform / opacity，保持文字清晰、可聚焦、可点击，也天然朝向相机。
  *
  * 不引入付费库；只在客户端动态 import。
  */
@@ -43,6 +56,109 @@ const BLACK_HOLE = {
   diskSpinSeconds: 16,
   haloScale: 0.62,
 } as const;
+
+/** 星系层相对河系盘面的额外俯仰，让轨道更开、更像立体的星系仪。 */
+const SYSTEM_PLANE_TILT = -0.12;
+/** 地月层相对星系轨道面的额外倾角。 */
+const SATELLITE_PLANE_TILT = -0.34;
+const SATELLITE_PLANE_ROLL = 0.16;
+
+const ATMOSPHERE_VERTEX = `
+  varying vec3 vNormal;
+  varying vec3 vView;
+
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vNormal = normalize(normalMatrix * normal);
+    vView = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const STAR_VERTEX = `
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vView;
+
+  void main() {
+    vUv = uv;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vNormal = normalize(normalMatrix * normal);
+    vView = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const STAR_FRAGMENT = `
+  uniform sampler2D uMap;
+  uniform vec3 uTint;
+
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vView;
+
+  void main() {
+    vec3 tex = texture2D(uMap, vUv).rgb;
+    float facing = max(dot(normalize(vNormal), normalize(vView)), 0.0);
+    // 临边昏暗：中心最亮，边缘收暗，球体才有体积而不是一张白圆片。
+    float limb = 0.56 + 0.44 * pow(facing, 0.5);
+    gl_FragColor = vec4(tex * uTint * limb, 1.0);
+  }
+`;
+
+const ATMOSPHERE_FRAGMENT = `
+  uniform vec3 uColor;
+  uniform float uPower;
+  uniform float uStrength;
+
+  varying vec3 vNormal;
+  varying vec3 vView;
+
+  void main() {
+    float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), uPower);
+    gl_FragColor = vec4(uColor, rim * uStrength);
+  }
+`;
+
+const RING_VERTEX = `
+  varying vec2 vUv;
+
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const RING_FRAGMENT = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+
+  varying vec2 vUv;
+
+  void main() {
+    float radius = length(vUv - vec2(0.5)) * 2.0;
+    float bands = 0.55 + 0.45 * sin(radius * 36.0);
+    float edge = smoothstep(0.56, 0.72, radius) * smoothstep(1.0, 0.92, radius);
+    gl_FragColor = vec4(uColor, edge * bands * uOpacity);
+  }
+`;
+
+/** 调色板里的颜色是取样出来的 sRGB；这里不做二次色彩转换。 */
+function rawColor(hex: string): THREE.Color {
+  return new THREE.Color().setStyle(hex, THREE.LinearSRGBColorSpace);
+}
+
+export type OperationsSceneLevel = "river" | "system" | "moon";
+
+export interface OperationsSceneView {
+  level: OperationsSceneLevel;
+  /** 当前节点在 `OPERATIONS_NODE_IDS` 里的下标；河系层为 null。 */
+  nodeIndex: number | null;
+  /** 当前行星在节点 `planets` 里的下标；非地月层为 null。 */
+  planetIndex: number | null;
+  planetCount: number;
+  satelliteCount: number;
+}
 
 export interface OperationsNodeFrame {
   /** 相对画布左上角的像素坐标。 */
@@ -60,11 +176,32 @@ export interface OperationsWordFrame {
   visible: boolean;
 }
 
+/**
+ * 3D 天体的投影结果：DOM 标签放在球体外侧，所以除了屏幕坐标还要给出
+ * 屏幕半径与「从星系中心指向该天体」的单位方向。
+ */
+export interface OperationsBodyFrame {
+  x: number;
+  y: number;
+  /** 球体在屏幕上的半径（像素）。 */
+  radius: number;
+  /** 标签应该朝向的单位方向（屏幕坐标，已归一化）。 */
+  dirX: number;
+  dirY: number;
+  /** 标签字号缩放（近大远小）。 */
+  scale: number;
+  /** 被前景恒星 / 行星挡住时压暗，但仍可点击。 */
+  opacity: number;
+  visible: boolean;
+}
+
 export interface OperationsFrame {
   width: number;
   height: number;
   nodes: OperationsNodeFrame[];
   words: OperationsWordFrame[];
+  /** 星系层的行星 / 地月层的卫星，顺序与配置数组一致。 */
+  targets: OperationsBodyFrame[];
 }
 
 export interface OperationsScene {
@@ -73,9 +210,177 @@ export interface OperationsScene {
   setViewport(width: number, height: number, dpr: number): void;
   setPointer(normalizedX: number, normalizedY: number): void;
   setWordCount(count: number): void;
-  /** 推近到第 index 个节点；传 null 拉回河系全景。 */
-  setFocus(index: number | null): void;
+  /** 切换河系 / 星系 / 地月；相机在同一场景里过渡。 */
+  setView(view: OperationsSceneView): void;
+  /** 悬停高亮当前层的第 index 个天体；null 取消。 */
+  setHover(index: number | null): void;
   dispose(): void;
+}
+
+/* ------------------------------------------------------------------ */
+/* 画布贴图：星面、行星表面、日冕                                      */
+/* ------------------------------------------------------------------ */
+
+function createStarTexture(palette: GalaxyPalette): THREE.CanvasTexture {
+  const width = 512;
+  const height = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+
+  if (context) {
+    const base = context.createLinearGradient(0, 0, 0, height);
+    base.addColorStop(0, palette.coreWarm);
+    base.addColorStop(0.42, palette.coreWhite);
+    base.addColorStop(0.56, palette.coreWhite);
+    base.addColorStop(1, palette.coreWarm);
+    context.fillStyle = base;
+    context.fillRect(0, 0, width, height);
+
+    // 可重复的米粒组织：不是随机数，刷新与测试都稳定。
+    for (let index = 0; index < 150; index += 1) {
+      const x = ((index * 193) % width) + 8;
+      const y = ((index * 311) % height) + 6;
+      const radius = 5 + ((index * 7) % 17);
+      const glow = context.createRadialGradient(x, y, 0, x, y, radius);
+      const alpha = 0.08 + ((index * 5) % 9) / 9 * 0.16;
+      glow.addColorStop(0, withAlpha(palette.coreWhite, alpha));
+      glow.addColorStop(0.55, withAlpha(palette.coreWarm, alpha * 0.6));
+      glow.addColorStop(1, withAlpha(palette.gold, 0));
+      context.fillStyle = glow;
+      context.beginPath();
+      context.arc(x, y, radius, 0, TAU);
+      context.fill();
+    }
+
+    for (let index = 0; index < 60; index += 1) {
+      const x = ((index * 271) % width) + 5;
+      const y = ((index * 167) % height) + 4;
+      const radius = 2 + ((index * 3) % 6);
+      context.fillStyle = withAlpha(palette.goldDeep, 0.1 + ((index * 7) % 5) / 5 * 0.12);
+      context.beginPath();
+      context.arc(x, y, radius, 0, TAU);
+      context.fill();
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+
+  return texture;
+}
+
+/** 行星表面：纬度色带 + 细碎斑块，球体自转时能看出体积。 */
+function createPlanetTexture(
+  palette: GalaxyPalette,
+  tintIndex: number,
+  seed: number,
+): THREE.CanvasTexture {
+  const width = 512;
+  const height = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  const tints = [
+    palette.gold,
+    palette.violetGrey,
+    palette.coreWarm,
+    palette.dust,
+    palette.violetDeep,
+    palette.goldDeep,
+    palette.coreWhite,
+  ];
+  const tint = tints[Math.abs(tintIndex) % tints.length];
+
+  if (context) {
+    const base = context.createLinearGradient(0, 0, 0, height);
+    base.addColorStop(0, palette.dustDeep);
+    base.addColorStop(0.18, tint);
+    base.addColorStop(0.5, palette.coreWarm);
+    base.addColorStop(0.82, tint);
+    base.addColorStop(1, palette.voidBase);
+    context.globalAlpha = 0.9;
+    context.fillStyle = base;
+    context.fillRect(0, 0, width, height);
+    context.globalAlpha = 1;
+
+    // 纬度带：宽窄、明暗都不同，避免像塑料球。
+    for (let band = 0; band < 16; band += 1) {
+      const y = (band / 16) * height;
+      const bandHeight = height / 16 * (0.4 + ((band * 7 + seed) % 9) / 9 * 0.9);
+      context.fillStyle = withAlpha(
+        band % 3 === 0 ? palette.coreWhite : band % 3 === 1 ? palette.dustDeep : tint,
+        0.04 + ((band * 5 + seed) % 7) / 7 * 0.1,
+      );
+      context.fillRect(0, y, width, bandHeight);
+    }
+
+    // 小斑块 / 陨石坑。
+    for (let index = 0; index < 180; index += 1) {
+      const x = ((index * 197 + seed * 37) % width) + 3;
+      const y = ((index * 313 + seed * 71) % height) + 3;
+      const radius = 1 + ((index * 3 + seed) % 7);
+      context.fillStyle = withAlpha(
+        index % 2 === 0 ? palette.voidDeep : palette.coreWhite,
+        0.05 + ((index * 11 + seed) % 5) / 5 * 0.09,
+      );
+      context.beginPath();
+      context.arc(x, y, radius, 0, TAU);
+      context.fill();
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+
+  return texture;
+}
+
+/** 日冕：一圈长短不一的放射状光线，贴在 additive sprite 上。 */
+function createCoronaTexture(palette: GalaxyPalette): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+
+  if (context) {
+    const half = size / 2;
+    context.translate(half, half);
+
+    for (let index = 0; index < 44; index += 1) {
+      const angle = (index / 44) * TAU;
+      const length = half * (0.3 + ((index * 7) % 13) / 13 * 0.62);
+      const width = 0.8 + ((index * 5) % 7) / 7 * 2.6;
+      const alpha = 0.1 + ((index * 3) % 9) / 9 * 0.24;
+      context.beginPath();
+      context.moveTo(Math.cos(angle) * half * 0.2, Math.sin(angle) * half * 0.2);
+      context.lineTo(Math.cos(angle) * length, Math.sin(angle) * length);
+      context.strokeStyle = withAlpha(
+        index % 4 === 0 ? palette.coreWhite : palette.gold,
+        alpha,
+      );
+      context.lineWidth = width;
+      context.stroke();
+    }
+
+    const glow = context.createRadialGradient(0, 0, half * 0.08, 0, 0, half * 0.72);
+    glow.addColorStop(0, withAlpha(palette.coreWhite, 0.6));
+    glow.addColorStop(0.3, withAlpha(palette.coreWarm, 0.28));
+    glow.addColorStop(0.62, withAlpha(palette.gold, 0.1));
+    glow.addColorStop(1, withAlpha(palette.voidDeep, 0));
+    context.fillStyle = glow;
+    context.beginPath();
+    context.arc(0, 0, half, 0, TAU);
+    context.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+
+  return texture;
 }
 
 function createAccretionTexture(palette: GalaxyPalette): THREE.CanvasTexture {
@@ -132,6 +437,10 @@ function createAccretionTexture(palette: GalaxyPalette): THREE.CanvasTexture {
 
   return texture;
 }
+
+/* ------------------------------------------------------------------ */
+/* 河系装饰                                                            */
+/* ------------------------------------------------------------------ */
 
 /** 节点在盘面轨道上的辉光（billboard）。 */
 function createNodeHalo(
@@ -239,16 +548,17 @@ function createOrbitRing(
   radius: number,
   palette: GalaxyPalette,
   opacity: number,
+  color?: string,
 ): THREE.LineLoop {
   const points: THREE.Vector3[] = [];
   const segments = 180;
   for (let index = 0; index < segments; index += 1) {
     const angle = (index / segments) * TAU;
-    points.push(new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, 0.008));
+    points.push(new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, 0));
   }
   const geometry = new THREE.BufferGeometry().setFromPoints(points);
   const material = new THREE.LineBasicMaterial({
-    color: new THREE.Color(palette.gold),
+    color: new THREE.Color(color ?? palette.gold),
     transparent: true,
     opacity,
     depthTest: false,
@@ -258,6 +568,73 @@ function createOrbitRing(
   ring.renderOrder = 11;
 
   return ring;
+}
+
+/* ------------------------------------------------------------------ */
+/* 场景                                                                */
+/* ------------------------------------------------------------------ */
+
+interface PlanetVisual {
+  pivot: THREE.Group;
+  mesh: THREE.Mesh;
+  shell: THREE.Mesh;
+  glow: THREE.Sprite;
+  placement: SystemBodyPlacement;
+  seed: number;
+  hover: number;
+  glowBase: number;
+}
+
+interface SatelliteVisual {
+  pivot: THREE.Group;
+  mesh: THREE.Mesh;
+  glow: THREE.Sprite;
+  placement: SystemBodyPlacement;
+  hover: number;
+  glowBase: number;
+}
+
+interface SystemVisual {
+  nodeIndex: number;
+  root: THREE.Group;
+  star: {
+    core: THREE.Mesh;
+    corona: THREE.Sprite;
+    haloInner: THREE.Sprite;
+    haloOuter: THREE.Sprite;
+    coronaScale: number;
+    innerScale: number;
+    outerScale: number;
+  };
+  planets: PlanetVisual[];
+  satellites: SatelliteVisual[];
+  satellitePlanetIndex: number | null;
+  satellitesRoot: THREE.Group | null;
+  ring: THREE.Mesh | null;
+  ringMaterial: THREE.ShaderMaterial | null;
+  ringOpacity: number;
+  frozenPhase: number | null;
+  orbitEpochMs: number;
+}
+
+function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
+  if (Array.isArray(material)) {
+    for (const item of material) item.dispose();
+    return;
+  }
+  material.dispose();
+}
+
+/** 只释放几何与材质；贴图由 `ownedTextures` 统一管理，避免误删共享光晕。 */
+function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    const candidate = object as THREE.Object3D & {
+      geometry?: THREE.BufferGeometry;
+      material?: THREE.Material | THREE.Material[];
+    };
+    candidate.geometry?.dispose();
+    if (candidate.material) disposeMaterial(candidate.material);
+  });
 }
 
 export function createOperationsScene(options: {
@@ -296,12 +673,14 @@ export function createOperationsScene(options: {
     aspect: width / Math.max(1, height),
     mobile: quality.mobile,
   });
+  let compositionScale = composition.scale;
 
   const pivot = new THREE.Group();
   const root = new THREE.Group();
   const facing = new THREE.Group();
   const tilt = new THREE.Group();
   const spin = new THREE.Group();
+  const riverOrnaments = new THREE.Group();
   const nodesGroup = new THREE.Group();
   const blackHole = new THREE.Group();
   const accretionSpin = new THREE.Group();
@@ -316,8 +695,15 @@ export function createOperationsScene(options: {
   root.add(facing);
   facing.add(tilt);
   tilt.add(spin, nodesGroup, blackHole);
+  nodesGroup.add(riverOrnaments);
   blackHole.add(accretionSpin);
   scene.add(pivot);
+
+  scene.add(new THREE.AmbientLight(rawColor(palette.coreWarm), 0.5));
+  // 相机侧补光：行星被恒星照亮的一面之外，仍能看出表面与体积。
+  const fillLight = new THREE.DirectionalLight(rawColor(palette.coreWarm), 1.25);
+  fillLight.position.set(0.6, 0.8, 1);
+  scene.add(fillLight);
 
   /* ---------- 与首页同一套粒子层 ---------- */
   const arms = buildSpiralArms(quality.arms, palette);
@@ -372,6 +758,11 @@ export function createOperationsScene(options: {
 
   spin.add(hazeLayer.points, armsLayer.points, dustLayer.points);
   pivot.add(starLayer.points);
+
+  const galaxyLayers = [hazeLayer, armsLayer, starLayer, dustLayer];
+  const galaxyBaseOpacity = new Map(
+    galaxyLayers.map((layer) => [layer.material, layer.material.uniforms.uOpacity.value as number]),
+  );
 
   /* ---------- 中心黑洞 ---------- */
   const glowTexture = createGlowTexture(palette);
@@ -451,45 +842,404 @@ export function createOperationsScene(options: {
   blackHole.add(outerHalo);
 
   /* ---------- 轨道、闭环与节点辉光 ---------- */
-  nodesGroup.add(createFlowLines(palette));
-  nodesGroup.add(createOrbitRing(OPERATIONS_ORBIT.nodeRadius, palette, 0.22));
-  nodesGroup.add(createOrbitRing(OPERATIONS_ORBIT.nodeRadius + 0.1, palette, 0.1));
+  riverOrnaments.add(createFlowLines(palette));
+  riverOrnaments.add(createOrbitRing(OPERATIONS_ORBIT.nodeRadius, palette, 0.22));
+  riverOrnaments.add(createOrbitRing(OPERATIONS_ORBIT.nodeRadius + 0.1, palette, 0.1));
 
   const nodePositions = OPERATIONS_NODE_IDS.map((_, index) =>
     nodeOrbitPoint(index, OPERATIONS_NODE_IDS.length),
   );
-  const nodeSprites = nodePositions.map((point) => {
+  nodePositions.forEach((point) => {
     const sprite = createNodeHalo(glowTexture, palette);
     sprite.position.set(point.x, point.y, 0.02);
     sprite.renderOrder = 24;
-    nodesGroup.add(sprite);
+    riverOrnaments.add(sprite);
     const halo = createNodeHalo(glowTexture, palette);
     halo.material.color = new THREE.Color(palette.gold);
     halo.material.opacity = 0.32;
     halo.scale.setScalar(0.3);
     halo.position.set(point.x, point.y, 0.01);
     halo.renderOrder = 23;
-    nodesGroup.add(halo);
-
-    return sprite;
+    riverOrnaments.add(halo);
   });
+
+  const riverFadeEntries: Array<{ material: THREE.Material; base: number }> = [];
+  riverOrnaments.traverse((object) => {
+    const material = (object as THREE.Mesh).material as
+      | THREE.Material
+      | THREE.Material[]
+      | undefined;
+    const list = Array.isArray(material) ? material : material ? [material] : [];
+    for (const item of list) {
+      if (!riverFadeEntries.some((entry) => entry.material === item)) {
+        riverFadeEntries.push({ material: item, base: item.opacity });
+      }
+    }
+  });
+
+  /* ---------- 星系 / 地月：星体与轨道 ---------- */
+  const ownedTextures: THREE.Texture[] = [];
+  const starWorld = new THREE.Vector3();
+  const bodyWorld = new THREE.Vector3();
+  const worldScale = new THREE.Vector3();
+  let system: SystemVisual | null = null;
+
+  function disposeSystem(): void {
+    if (!system) return;
+    nodesGroup.remove(system.root);
+    disposeObject3D(system.root);
+    system = null;
+    for (const texture of ownedTextures) texture.dispose();
+    ownedTextures.length = 0;
+  }
+
+  function createPlanetVisual(
+    index: number,
+    count: number,
+    orbitRoot: THREE.Group,
+  ): PlanetVisual {
+    const placement = systemPlanetPlacement(index, count);
+    const pivotGroup = new THREE.Group();
+    orbitRoot.add(pivotGroup);
+
+    const texture = createPlanetTexture(palette, index, index * 13 + 3);
+    ownedTextures.push(texture);
+    const tint = rawColor(
+      [palette.gold, palette.violetGrey, palette.coreWarm, palette.dust][index % 4],
+    );
+    const material = new THREE.MeshStandardMaterial({
+      map: texture,
+      roughness: 0.82,
+      metalness: 0.08,
+      emissive: tint.clone().multiplyScalar(0.22),
+      emissiveIntensity: 1.0,
+    });
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(placement.radius, 32, 24),
+      material,
+    );
+    mesh.rotation.z = 0.1 + (index % 3) * 0.12;
+    pivotGroup.add(mesh);
+
+    const atmosphere = new THREE.Mesh(
+      new THREE.SphereGeometry(placement.radius * 1.09, 28, 20),
+      new THREE.ShaderMaterial({
+        vertexShader: ATMOSPHERE_VERTEX,
+        fragmentShader: ATMOSPHERE_FRAGMENT,
+        uniforms: {
+          uColor: { value: tint.clone() },
+          uPower: { value: 2.2 },
+          uStrength: { value: 0.95 },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      }),
+    );
+    pivotGroup.add(atmosphere);
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: tint.clone(),
+        blending: THREE.AdditiveBlending,
+        depthTest: true,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.36,
+      }),
+    );
+    const glowBase = 0.32;
+    glow.scale.setScalar(placement.radius * 3.4);
+    glow.renderOrder = 5;
+    pivotGroup.add(glow);
+
+    const orbitRing = createOrbitRing(
+      placement.orbitRadius,
+      palette,
+      0.26,
+      index % 2 === 0 ? palette.gold : palette.violetGrey,
+    );
+    orbitRing.rotation.x = placement.inclination;
+    orbitRoot.add(orbitRing);
+
+    return {
+      pivot: pivotGroup,
+      mesh,
+      shell: atmosphere,
+      glow,
+      placement,
+      seed: index * 0.37 + 0.2,
+      hover: 0,
+      glowBase,
+    };
+  }
+
+  function buildSystem(nodeIndex: number, planetCount: number): void {
+    disposeSystem();
+    const count = Math.max(1, Math.floor(planetCount));
+    const group = new THREE.Group();
+    const orbit = nodeOrbitPoint(nodeIndex, OPERATIONS_NODE_IDS.length);
+    group.position.set(orbit.x, orbit.y, orbit.z);
+    group.rotation.x = SYSTEM_PLANE_TILT;
+    nodesGroup.add(group);
+
+    const starRadius = OPERATIONS_SYSTEM.starRadius;
+    const starTexture = createStarTexture(palette);
+    ownedTextures.push(starTexture);
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(starRadius, 40, 28),
+      new THREE.ShaderMaterial({
+        vertexShader: STAR_VERTEX,
+        fragmentShader: STAR_FRAGMENT,
+        uniforms: {
+          uMap: { value: starTexture },
+          uTint: { value: new THREE.Color(1, 0.975, 0.93) },
+        },
+      }),
+    );
+    group.add(core);
+
+    const coronaTexture = createCoronaTexture(palette);
+    ownedTextures.push(coronaTexture);
+    const corona = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: coronaTexture,
+        color: rawColor(palette.coreWarm),
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.72,
+      }),
+    );
+    const coronaScale = starRadius * 7.2;
+    corona.scale.setScalar(coronaScale);
+    corona.renderOrder = 8;
+    group.add(corona);
+
+    const haloInner = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: rawColor(palette.coreWhite),
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.92,
+      }),
+    );
+    const innerScale = starRadius * 3.6;
+    haloInner.scale.setScalar(innerScale);
+    haloInner.renderOrder = 9;
+    group.add(haloInner);
+
+    const haloOuter = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: rawColor(palette.gold),
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.24,
+      }),
+    );
+    const outerScale = starRadius * 8.6;
+    haloOuter.scale.setScalar(outerScale);
+    haloOuter.renderOrder = 7;
+    group.add(haloOuter);
+
+    const light = new THREE.PointLight(rawColor(palette.coreWarm), 8.5, 18, 1.6);
+    group.add(light);
+
+    const planets: PlanetVisual[] = [];
+    for (let index = 0; index < count; index += 1) {
+      planets.push(createPlanetVisual(index, count, group));
+    }
+
+    system = {
+      nodeIndex,
+      root: group,
+      star: {
+        core,
+        corona,
+        haloInner,
+        haloOuter,
+        coronaScale,
+        innerScale,
+        outerScale,
+      },
+      planets,
+      satellites: [],
+      satellitePlanetIndex: null,
+      satellitesRoot: null,
+      ring: null,
+      ringMaterial: null,
+      ringOpacity: 0,
+      frozenPhase: null,
+      orbitEpochMs: Math.max(0, lastElapsed),
+    };
+  }
+
+  function disposeSatellites(): void {
+    if (!system || !system.satellitesRoot) return;
+    const parent = system.satellitesRoot.parent;
+    parent?.remove(system.satellitesRoot);
+    disposeObject3D(system.satellitesRoot);
+    system.satellitesRoot = null;
+    system.satellites = [];
+    system.satellitePlanetIndex = null;
+    system.ring = null;
+    system.ringMaterial = null;
+    system.ringOpacity = 0;
+  }
+
+  function buildSatellites(planetIndex: number, satelliteCount: number): void {
+    if (!system) return;
+    if (
+      system.satellitePlanetIndex === planetIndex
+      && system.satellites.length === satelliteCount
+      && system.satellitesRoot
+    ) {
+      return;
+    }
+    disposeSatellites();
+    const planet = system.planets[planetIndex];
+    if (!planet) return;
+    const count = Math.max(1, Math.floor(satelliteCount));
+    const satellitesRoot = new THREE.Group();
+    satellitesRoot.rotation.set(SATELLITE_PLANE_TILT, 0, SATELLITE_PLANE_ROLL);
+    planet.pivot.add(satellitesRoot);
+
+    const satellites: SatelliteVisual[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const placement = satellitePlacement(index, count);
+      const pivotGroup = new THREE.Group();
+      satellitesRoot.add(pivotGroup);
+
+      const tint = rawColor(index % 2 === 0 ? palette.coreWarm : palette.violetGrey);
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(placement.radius, 20, 14),
+        new THREE.MeshStandardMaterial({
+          color: tint.clone(),
+          roughness: 0.6,
+          metalness: 0.2,
+          emissive: tint.clone().multiplyScalar(0.42),
+          emissiveIntensity: 0.9,
+        }),
+      );
+      pivotGroup.add(mesh);
+
+      const glow = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: glowTexture,
+          color: tint.clone(),
+          blending: THREE.AdditiveBlending,
+          depthTest: true,
+          depthWrite: false,
+          transparent: true,
+          opacity: 0.9,
+        }),
+      );
+      const glowBase = 0.82;
+      glow.scale.setScalar(placement.radius * 6.4);
+      glow.renderOrder = 10;
+      pivotGroup.add(glow);
+
+      const orbitRing = createOrbitRing(
+        placement.orbitRadius,
+        palette,
+        0.22,
+        palette.coreWhite,
+      );
+      orbitRing.rotation.x = placement.inclination;
+      satellitesRoot.add(orbitRing);
+
+      satellites.push({
+        pivot: pivotGroup,
+        mesh,
+        glow,
+        placement,
+        hover: 0,
+        glowBase,
+      });
+    }
+
+    // 行星环：贴在地月轨道面上，进入地月才淡入。
+    const ringMaterial = new THREE.ShaderMaterial({
+      vertexShader: RING_VERTEX,
+      fragmentShader: RING_FRAGMENT,
+      uniforms: {
+        uColor: { value: rawColor(palette.gold) },
+        uOpacity: { value: 0 },
+      },
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(
+        planet.placement.radius * 1.45,
+        planet.placement.radius * 2.1,
+        128,
+      ),
+      ringMaterial,
+    );
+    ring.renderOrder = 6;
+    satellitesRoot.add(ring);
+
+    system.satellites = satellites;
+    system.satellitePlanetIndex = planetIndex;
+    system.satellitesRoot = satellitesRoot;
+    system.ring = ring;
+    system.ringMaterial = ringMaterial;
+    system.ringOpacity = 0;
+  }
 
   /* ---------- 指针视差与相机过渡 ---------- */
   const pointer = { targetX: 0, targetY: 0, currentX: 0, currentY: 0 };
   const maxParallax = (GALAXY_CONFIG.parallax.maxDeg * Math.PI) / 180;
   const cameraState = {
-    distance: GALAXY_CONFIG.camera.distance,
-    targetDistance: GALAXY_CONFIG.camera.distance,
-    x: 0,
-    y: 0,
-    targetX: 0,
-    targetY: 0,
+    position: new THREE.Vector3(0, 0, GALAXY_CONFIG.camera.distance),
+    targetPosition: new THREE.Vector3(0, 0, GALAXY_CONFIG.camera.distance),
+    look: new THREE.Vector3(0, 0, 0),
+    targetLook: new THREE.Vector3(0, 0, 0),
   };
+  let view: OperationsSceneView = {
+    level: "river",
+    nodeIndex: null,
+    planetIndex: null,
+    planetCount: 0,
+    satelliteCount: 0,
+  };
+  let hoverIndex: number | null = null;
   let wordCount = 0;
   let lastElapsed = 0;
+  let galaxyFade = 1;
+  let riverFade = 1;
 
   const projected = new THREE.Vector3();
   const world = new THREE.Vector3();
+  const tempVector = new THREE.Vector3();
+
+  function projectWorld(point: THREE.Vector3): {
+    x: number;
+    y: number;
+    depth: number;
+    visible: boolean;
+  } {
+    projected.copy(point).project(camera);
+
+    return {
+      x: (projected.x * 0.5 + 0.5) * viewWidth,
+      y: (-projected.y * 0.5 + 0.5) * viewHeight,
+      depth: camera.position.distanceTo(point),
+      visible: projected.z < 1 && projected.z > -1,
+    };
+  }
 
   function projectPoint(
     point: { x: number; y: number; z: number },
@@ -507,14 +1257,60 @@ export function createOperationsScene(options: {
     };
   }
 
-  function publishFrame() {
+  function screenRadius(worldRadius: number, depth: number): number {
+    const tanHalf = Math.tan((GALAXY_CONFIG.camera.fovDeg * Math.PI) / 360);
+    const halfHeight = Math.max(0.0001, depth * tanHalf);
+
+    return (Math.max(0, worldRadius) / halfHeight) * (viewHeight / 2);
+  }
+
+  function labelScale(depth: number): number {
+    return Math.min(1.08, Math.max(0.78, 4.4 / Math.max(0.0001, depth)));
+  }
+
+  function bodyFrame(
+    point: THREE.Vector3,
+    worldRadius: number,
+    centerX: number,
+    centerY: number,
+    hideBehind: { depth: number; radius: number } | null,
+    visible: boolean,
+  ): OperationsBodyFrame {
+    const projectedPoint = projectWorld(point);
+    const dx = projectedPoint.x - centerX;
+    const dy = projectedPoint.y - centerY;
+    const length = Math.hypot(dx, dy);
+    const dirX = length > 1 ? dx / length : 0;
+    const dirY = length > 1 ? dy / length : 1;
+    const occluded = Boolean(
+      hideBehind
+      && projectedPoint.depth > hideBehind.depth
+      && Math.hypot(dx, dy) < hideBehind.radius * 0.9,
+    );
+
+    return {
+      x: projectedPoint.x,
+      y: projectedPoint.y,
+      radius: screenRadius(worldRadius, projectedPoint.depth),
+      dirX,
+      dirY,
+      scale: labelScale(projectedPoint.depth),
+      opacity: occluded ? 0.22 : 1,
+      visible: visible && projectedPoint.visible,
+    };
+  }
+
+  function publishFrame(): void {
     if (!onFrame) return;
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
 
     const nodes = nodePositions.map((point) => {
       const result = projectPoint(point, nodesGroup);
-      const scale = Math.min(1.25, Math.max(0.62, GALAXY_CONFIG.camera.distance / Math.max(1, result.depth)));
+      const scale = Math.min(
+        1.25,
+        Math.max(0.62, GALAXY_CONFIG.camera.distance / Math.max(1, result.depth)),
+      );
 
       return { x: result.x, y: result.y, scale, visible: result.visible };
     });
@@ -533,27 +1329,187 @@ export function createOperationsScene(options: {
       });
     }
 
-    onFrame({ width: viewWidth, height: viewHeight, nodes, words });
+    const targets: OperationsBodyFrame[] = [];
+    if (system && view.level !== "river") {
+      if (view.level === "system") {
+        system.root.getWorldPosition(starWorld);
+        const starFrame = projectWorld(starWorld);
+        const starRadius = screenRadius(
+          OPERATIONS_SYSTEM.starRadius * compositionScale,
+          starFrame.depth,
+        );
+
+        for (const planet of system.planets) {
+          planet.mesh.getWorldPosition(bodyWorld);
+          planet.mesh.getWorldScale(worldScale);
+          targets.push(bodyFrame(
+            bodyWorld,
+            planet.placement.radius * Math.abs(worldScale.x),
+            starFrame.x,
+            starFrame.y,
+            { depth: starFrame.depth, radius: starRadius },
+            true,
+          ));
+        }
+      } else if (view.planetIndex !== null) {
+        const planet = system.planets[view.planetIndex];
+        if (planet) {
+          planet.mesh.getWorldPosition(bodyWorld);
+          planet.mesh.getWorldScale(worldScale);
+          const planetFrame = projectWorld(bodyWorld);
+          const planetRadius = screenRadius(
+            planet.placement.radius * Math.abs(worldScale.x),
+            planetFrame.depth,
+          );
+
+          for (const satellite of system.satellites) {
+            satellite.mesh.getWorldPosition(tempVector);
+            satellite.mesh.getWorldScale(worldScale);
+            targets.push(bodyFrame(
+              tempVector,
+              satellite.placement.radius * Math.abs(worldScale.x),
+              planetFrame.x,
+              planetFrame.y,
+              { depth: planetFrame.depth, radius: planetRadius },
+              system.satellitesRoot?.visible !== false,
+            ));
+          }
+        }
+      }
+    }
+
+    onFrame({ width: viewWidth, height: viewHeight, nodes, words, targets });
   }
 
-  function applyCamera(instant: boolean) {
-    if (instant) {
-      cameraState.distance = cameraState.targetDistance;
-      cameraState.x = cameraState.targetX;
-      cameraState.y = cameraState.targetY;
-    }
-    camera.position.set(cameraState.x, cameraState.y, cameraState.distance);
-    camera.lookAt(0, 0, 0);
+  function applyCamera(): void {
+    camera.position.copy(cameraState.position);
+    camera.lookAt(cameraState.look);
     camera.updateMatrixWorld(true);
     camera.updateProjectionMatrix();
   }
 
-  applyCamera(true);
+  function updatePlanetPositions(phaseSeconds: number, satelliteSeconds: number): void {
+    if (!system) return;
+    for (const planet of system.planets) {
+      const point = systemOrbitPoint(planet.placement, phaseSeconds);
+      planet.pivot.position.set(point.x, point.y, point.z);
+      planet.mesh.rotation.y = phaseSeconds * 0.32 + planet.seed;
+    }
+    if (system.satellitesRoot) {
+      for (const satellite of system.satellites) {
+        const point = satelliteOrbitPoint(satellite.placement, satelliteSeconds);
+        satellite.pivot.position.set(point.x, point.y, point.z);
+        satellite.mesh.rotation.y = satelliteSeconds * 0.8;
+      }
+    }
+  }
 
-  function render(elapsedMs: number, deltaMs: number, still = false) {
+  function orbitPhase(): number {
+    if (!system) return 0;
+    if (system.frozenPhase !== null) return system.frozenPhase;
+
+    return Math.max(0, (lastElapsed - system.orbitEpochMs) / 1000);
+  }
+
+  /** 相机目标：河系看原点，星系看恒星，地月看当前行星。 */
+  function updateCameraTarget(instant: boolean): void {
+    if (view.level === "system" && system) {
+      system.root.getWorldPosition(starWorld);
+      cameraState.targetLook.copy(starWorld);
+      cameraState.targetPosition.set(
+        starWorld.x,
+        starWorld.y,
+        starWorld.z + resolveSystemCameraDistance(
+          viewWidth / Math.max(1, viewHeight),
+          compositionScale,
+          quality.mobile ? 0.78 : undefined,
+        ),
+      );
+    } else if (view.level === "moon" && system && view.planetIndex !== null) {
+      const planet = system.planets[view.planetIndex];
+      if (planet) {
+        planet.mesh.getWorldPosition(bodyWorld);
+        cameraState.targetLook.copy(bodyWorld);
+        cameraState.targetPosition.set(
+          bodyWorld.x,
+          bodyWorld.y,
+          bodyWorld.z + resolveMoonCameraDistance(
+            viewWidth / Math.max(1, viewHeight),
+            compositionScale,
+            quality.mobile ? 0.74 : undefined,
+          ),
+        );
+      }
+    } else {
+      cameraState.targetLook.set(0, 0, 0);
+      cameraState.targetPosition.set(0, 0, GALAXY_CONFIG.camera.distance);
+    }
+
+    if (instant) {
+      cameraState.position.copy(cameraState.targetPosition);
+      cameraState.look.copy(cameraState.targetLook);
+      applyCamera();
+    }
+  }
+
+  applyCamera();
+
+  function applyLevelFades(animate: boolean, deltaMs: number): void {
+    const galaxyTarget = view.level === "river" ? 1 : view.level === "system" ? 0.26 : 0.12;
+    const riverTarget = view.level === "river" ? 1 : view.level === "system" ? 0.03 : 0;
+    if (animate) {
+      galaxyFade = dampValue(galaxyFade, galaxyTarget, deltaMs, 240);
+      riverFade = dampValue(riverFade, riverTarget, deltaMs, 240);
+    } else {
+      galaxyFade = galaxyTarget;
+      riverFade = riverTarget;
+    }
+
+    for (const layer of galaxyLayers) {
+      const base = galaxyBaseOpacity.get(layer.material) ?? 1;
+      layer.material.uniforms.uOpacity.value = base * galaxyFade;
+    }
+    for (const entry of riverFadeEntries) {
+      entry.material.opacity = entry.base * riverFade;
+    }
+  }
+
+  function applyHover(animate: boolean, deltaMs: number): void {
+    if (!system) return;
+    const planetsActive = view.level === "system";
+    const satellitesActive = view.level === "moon";
+    const halfLife = 120;
+
+    for (let index = 0; index < system.planets.length; index += 1) {
+      const planet = system.planets[index];
+      const target = planetsActive && hoverIndex === index ? 1 : 0;
+      planet.hover = animate
+        ? dampValue(planet.hover, target, deltaMs, halfLife)
+        : target;
+      const focusScale =
+        view.level === "moon" && view.planetIndex === index ? 1.2 : 1;
+      planet.mesh.scale.setScalar(focusScale * (1 + planet.hover * OPERATIONS_SYSTEM.hoverScale));
+      planet.glow.material.opacity = planet.glowBase + planet.hover * 0.42;
+      const material = planet.mesh.material as THREE.MeshStandardMaterial;
+      material.emissiveIntensity = 1.0 + planet.hover * 1.6;
+    }
+
+    for (let index = 0; index < system.satellites.length; index += 1) {
+      const satellite = system.satellites[index];
+      const target = satellitesActive && hoverIndex === index ? 1 : 0;
+      satellite.hover = animate
+        ? dampValue(satellite.hover, target, deltaMs, halfLife)
+        : target;
+      satellite.mesh.scale.setScalar(1 + satellite.hover * 0.16);
+      satellite.glow.material.opacity = satellite.glowBase + satellite.hover * 0.3;
+    }
+  }
+
+  function render(elapsedMs: number, deltaMs: number, still = false): void {
     lastElapsed = elapsedMs;
     const animate = quality.animate && !still;
     const seconds = elapsedMs / 1000;
+    const time = still ? 0 : seconds;
 
     if (animate) {
       const target = computeParallaxTarget(pointer.targetX, pointer.targetY, maxParallax);
@@ -576,22 +1532,17 @@ export function createOperationsScene(options: {
               / GALAXY_CONFIG.breathing.periodSeconds) * TAU,
           )
         : 0;
+      const parallaxDepth =
+        view.level === "river" ? 1 : view.level === "system" ? 0.42 : 0.2;
 
       pivot.rotation.x =
-        pointer.currentX
-        + (breath * (GALAXY_CONFIG.breathing.amplitudeDeg * Math.PI)) / 180;
-      pivot.rotation.y = pointer.currentY;
-
-      cameraState.distance = dampValue(
-        cameraState.distance,
-        cameraState.targetDistance,
-        deltaMs,
-        190,
-      );
-      cameraState.x = dampValue(cameraState.x, cameraState.targetX, deltaMs, 190);
-      cameraState.y = dampValue(cameraState.y, cameraState.targetY, deltaMs, 190);
-      applyCamera(false);
+        (pointer.currentX
+          + (breath * (GALAXY_CONFIG.breathing.amplitudeDeg * Math.PI)) / 180)
+        * parallaxDepth;
+      pivot.rotation.y = pointer.currentY * parallaxDepth;
     }
+
+    applyLevelFades(animate, deltaMs);
 
     spin.rotation.z =
       (still ? GALAXY_CONFIG.rotation.posterAngleRad : galaxyRotation(elapsedMs))
@@ -600,21 +1551,71 @@ export function createOperationsScene(options: {
       (still ? 0 : (elapsedMs / (BLACK_HOLE.diskSpinSeconds * 1000)) * TAU)
       * composition.spinSign;
 
-    const time = still ? 0 : seconds;
-    for (const layer of [hazeLayer, armsLayer, starLayer, dustLayer]) {
+    for (const layer of galaxyLayers) {
       layer.material.uniforms.uTime.value = time;
+    }
+
+    if (system) {
+      const phase = orbitPhase();
+      updatePlanetPositions(phase, time);
+      applyHover(animate, deltaMs);
+
+      const pulse = 1 + Math.sin(time * 1.35) * 0.03;
+      const star = system.star;
+      star.corona.scale.setScalar(star.coronaScale * pulse);
+      star.haloInner.scale.setScalar(star.innerScale * pulse);
+      star.haloOuter.scale.setScalar(star.outerScale * (1 + Math.sin(time * 0.9) * 0.02));
+      star.core.rotation.y = time * 0.06;
+
+      if (system.ringMaterial) {
+        const target = view.level === "moon" ? 0.12 : 0;
+        system.ringOpacity = animate
+          ? dampValue(system.ringOpacity, target, deltaMs, 220)
+          : target;
+        system.ringMaterial.uniforms.uOpacity.value = system.ringOpacity;
+      }
+    }
+
+    if (view.level !== "river") {
+      updateCameraTarget(false);
+    }
+    if (animate) {
+      const halfLife = 240;
+      cameraState.position.x = dampValue(
+        cameraState.position.x,
+        cameraState.targetPosition.x,
+        deltaMs,
+        halfLife,
+      );
+      cameraState.position.y = dampValue(
+        cameraState.position.y,
+        cameraState.targetPosition.y,
+        deltaMs,
+        halfLife,
+      );
+      cameraState.position.z = dampValue(
+        cameraState.position.z,
+        cameraState.targetPosition.z,
+        deltaMs,
+        halfLife,
+      );
+      cameraState.look.x = dampValue(cameraState.look.x, cameraState.targetLook.x, deltaMs, halfLife);
+      cameraState.look.y = dampValue(cameraState.look.y, cameraState.targetLook.y, deltaMs, halfLife);
+      cameraState.look.z = dampValue(cameraState.look.z, cameraState.targetLook.z, deltaMs, halfLife);
+      applyCamera();
     }
 
     publishFrame();
     renderer.render(scene, camera);
   }
 
-  function applyComposition(nextWidth: number, nextHeight: number) {
+  function applyComposition(nextWidth: number, nextHeight: number): void {
     const aspect = nextWidth / Math.max(1, nextHeight);
     const next = resolveOperationsComposition({ aspect, mobile: quality.mobile });
 
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
+    compositionScale = next.scale;
     root.position.set(next.offsetX, next.offsetY, 0);
     root.rotation.z = next.rollRad;
     root.scale.setScalar(next.scale);
@@ -630,10 +1631,12 @@ export function createOperationsScene(options: {
       viewHeight = nextHeight;
       renderer.setPixelRatio(nextDpr);
       renderer.setSize(nextWidth, nextHeight, false);
-      for (const layer of [hazeLayer, armsLayer, starLayer, dustLayer]) {
+      for (const layer of galaxyLayers) {
         layer.material.uniforms.uPixelRatio.value = nextDpr;
       }
       applyComposition(nextWidth, nextHeight);
+      scene.updateMatrixWorld(true);
+      updateCameraTarget(true);
       publishFrame();
     },
     setPointer(normalizedX: number, normalizedY: number) {
@@ -645,46 +1648,64 @@ export function createOperationsScene(options: {
       wordCount = Math.max(0, Math.floor(nextCount));
       publishFrame();
     },
-    setFocus(index: number | null) {
-      if (index === null) {
-        cameraState.targetDistance = GALAXY_CONFIG.camera.distance;
-        cameraState.targetX = 0;
-        cameraState.targetY = 0;
+    setView(nextView: OperationsSceneView) {
+      view = {
+        level: nextView.level,
+        nodeIndex: nextView.nodeIndex,
+        planetIndex: nextView.planetIndex,
+        planetCount: Math.max(0, Math.floor(nextView.planetCount)),
+        satelliteCount: Math.max(0, Math.floor(nextView.satelliteCount)),
+      };
+
+      if (view.level === "moon" && view.nodeIndex !== null) {
+        if (!system || system.nodeIndex !== view.nodeIndex
+          || system.planets.length !== view.planetCount) {
+          buildSystem(view.nodeIndex, view.planetCount);
+        }
+        if (system) {
+          if (system.frozenPhase === null) {
+            system.frozenPhase = Math.max(0, (lastElapsed - system.orbitEpochMs) / 1000);
+          }
+          updatePlanetPositions(system.frozenPhase, lastElapsed / 1000);
+          if (view.planetIndex !== null) {
+            buildSatellites(view.planetIndex, view.satelliteCount);
+          }
+        }
       } else {
-        scene.updateMatrixWorld(true);
-        world.set(
-          nodePositions[index].x,
-          nodePositions[index].y,
-          nodePositions[index].z,
-        );
-        nodesGroup.localToWorld(world);
-        cameraState.targetDistance = GALAXY_CONFIG.camera.distance * 0.62;
-        cameraState.targetX = world.x * 0.34;
-        cameraState.targetY = world.y * 0.34;
+        if (view.level === "system" && view.nodeIndex !== null) {
+          if (!system || system.nodeIndex !== view.nodeIndex
+            || system.planets.length !== view.planetCount) {
+            buildSystem(view.nodeIndex, view.planetCount);
+          }
+        }
+        // 离开地月：从冻结相位接回连续公转，不跳一帧。
+        if (system && system.frozenPhase !== null) {
+          system.orbitEpochMs = Math.max(0, lastElapsed - system.frozenPhase * 1000);
+          system.frozenPhase = null;
+        }
       }
 
+      if (system?.satellitesRoot) {
+        system.satellitesRoot.visible = view.level === "moon";
+      }
+
+      scene.updateMatrixWorld(true);
+      updateCameraTarget(!quality.animate);
       if (!quality.animate) {
-        applyCamera(true);
         render(lastElapsed, 16, true);
       }
     },
+    setHover(index: number | null) {
+      hoverIndex = index === null ? null : Math.max(0, Math.floor(index));
+      if (!quality.animate) render(lastElapsed, 16, true);
+    },
     dispose() {
-      for (const layer of [hazeLayer, armsLayer, starLayer, dustLayer]) {
+      disposeSystem();
+      for (const layer of galaxyLayers) {
         layer.points.geometry.dispose();
         layer.material.dispose();
       }
-      for (const sprite of nodeSprites) {
-        sprite.material.dispose();
-      }
-      nodesGroup.traverse((object) => {
-        if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
-          object.geometry.dispose();
-          const material = object.material;
-          if (Array.isArray(material)) material.forEach((item) => item.dispose());
-          else material.dispose();
-        }
-        if (object instanceof THREE.Sprite) object.material.dispose();
-      });
+      disposeObject3D(riverOrnaments);
       horizon.geometry.dispose();
       (horizon.material as THREE.Material).dispose();
       accretion.geometry.dispose();
