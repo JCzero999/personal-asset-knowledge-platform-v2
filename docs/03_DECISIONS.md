@@ -5302,7 +5302,7 @@ ADR-107 实测公众号文章页对项目抓取 UA 返回验证页，按「不�
 - 迁移 `0050_login_status.sql` 已按既有 `openDatabase` 路径应用到真实库：先 `VACUUM INTO` 备份 `data/app.db.bak-2026-12-09T06-12-07-963Z`，`__drizzle_migrations` 50 → 51，`login_status_snapshots` 与两条索引建好。
 - 测试：新增 `tests/modules/media-login-status.test.ts` 11 条（无桥接未知、桥接三态、桥接连不上、RAGFlow / LightRAG、快照只增、每日一次、刷新冷却、未登录跳过且不调桥接、unknown 不拦截、深链分组）；`media-bridge-scripts.test.ts` 扩到 13 类脚本（新增 `login_status`）；五个迁移测试计数 50 → 51。全量 153 文件通过 / 3 跳过，1654 条通过 / 5 跳过；`lint` 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度检查通过。
 - 页面核对：mock 实例（`AUTH_MODE=mock`，临时库）截图 `docs/screenshots/media-ia-{produce,publish,data}-1440.png`、`media-ia-publish-xl-1440.png`、`media-login-status-1440.png`。默认生产 Tab、页内目录三组、发布 Tab 5 个区块 + 7 行登录表、数据 Tab 3 个区块均正确；1440 正常字号与 `data-font-size="xl"`（1.25 倍）横向溢出均为 0；`#media-login-status` 深链自动切到发布组。
-- 边界：截图里的登录状态是临时库夹具（`mock-local-user`），不是真实平台探活结果；本轮没有对 ego / 各平台 / RAGFlow / LightRAG / 闲鱼发起真实 `/login-status` 调用。真实检测在运营循环下一轮或点「立即刷新」时发生。
+- 真实探活（2026-12-09 06:15 / 06:18 / 06:19 UTC）：按 `scripts/autostart.ps1` 重启桥接 / 运营循环 / 看门狗到新代码，运营循环首轮即写入 `ops-loop` 快照；随后「立即刷新」走 `refreshLoginStatuses` 写入 `manual` 快照，发布前 `createPlatformLoginGuard` 又写入 `pre-publish` 快照。真实结果：抖音 / 小红书 / 公众号 / 闲鱼 / RAGFlow / LightRAG 正常，视频号 `missing`「视频号助手跳到扫码登录页」；桥接日志三批检测均 ok，真实库没有 `mock-local-user` 行。截图里的登录状态仍是临时库夹具，只用于核对布局，不是这次真实结果。
 
 ### 不做
 

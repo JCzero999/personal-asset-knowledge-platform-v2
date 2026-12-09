@@ -1602,3 +1602,10 @@
 - **真实库**：迁移 `0050` 已按既有 `openDatabase` 路径应用，备份 `data/app.db.bak-2026-12-09T06-12-07-963Z`，`__drizzle_migrations=51`，`login_status_snapshots` 已建好。
 - **测试与截图**：新增 `media-login-status.test.ts` 11 条，桥接脚本测试扩到 13 类（新增 `login_status`），迁移计数断言 50 → 51；全量 153 文件通过 / 3 跳过，1654 条通过 / 5 跳过；`lint` 0 error、`tsc --noEmit`、`npm run build`、主题 / 对比度通过。mock 实例截图核对三个 Tab 与登录页，1440 正常 / xl 字号均无横向溢出。
 - **未做**：截图里的登录状态是临时库夹具，不是真实平台探活结果；未对 ego / 各平台 / RAGFlow / LightRAG / 闲鱼发起真实登录检测。不删区块、不改发布与公众号流程、不存 Cookie / 密钥、不自动扫码或续期、不绕风控。
+
+## 2026-12-09（登录状态真实探活一轮）
+
+- **重启**：先停掉旧 `media-bridge` / `ops-loop` / `ops-watchdog` 进程树，再按 `scripts/autostart.ps1` 重新拉起；桥接 `/health` 已带 `loginStatusReadOnly=true` 与四个账号平台，三个服务各一份实例，无重复拉起。新循环 `loop_started_at=2026-12-09 06:15:18`，`tick_count` 1（06:15:57）→ 2（06:25:57），`media.errors=[]`；第二轮 `media.login.checked=false`（当天已检测），不再重复开浏览器。
+- **立即刷新**：调用页面按钮同一函数 `refreshLoginStatuses`（真实库、主人 `gdv8t04dw4ca`），写入 7 条 `manual` 快照。真实结果：抖音 已登录「创作中心可正常打开」、小红书 已登录「发布页可正常打开」、公众号 已登录「公众号后台首页已登录」、闲鱼 已登录「本机工具 token 有效，约剩 8 小时」、RAGFlow 可用「接口可达（HTTP 200）」、LightRAG 可用「接口可达（HTTP 200）」；视频号 未登录「视频号助手跳到扫码登录页」，只读判断，未扫码。
+- **发布前预检**：用真实 `createPlatformLoginGuard` 依次检查四个账号平台，返回与刷新一致的 抖音 / 小红书 / 公众号 `ok`、视频号 `missing`，并写入 4 条 `pre-publish` 快照；登录状态页读取的最新快照就是这批真实记录。真实库 `login_status_snapshots` 共 18 条，`mock-local-user` 0 条，没有夹具残留。
+- **未做**：当前应用是 Logto 模式，本机无可用登录会话，因此没有在浏览器里点页面按钮，改为调用同一服务函数；没有发布任何内容，没有扫码、续期或绕过风控。
