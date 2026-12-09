@@ -43,7 +43,7 @@ export default async function MediaLoginStatusPage() {
       active="/admin/media/login-status"
       kicker="系统 · 运营"
       title="登录状态"
-      description="抖音、小红书、视频号、公众号、闲鱼与本机 RAGFlow / LightRAG 的最新登录或可用状态。只做只读探活：不自动扫码、不存 Cookie 或 token、不绕过平台风控；拿不到就标「未知」并写原因。"
+      description="抖音、小红书、视频号、公众号、闲鱼、DeepSeek 平台与本机 RAGFlow / LightRAG 的最新登录或可用状态。只做只读探活：不自动扫码、不存 Cookie 或 token、不绕过平台风控；拿不到就标「未知」并写原因。"
     >
       <p className="operations-health" aria-label="登录状态概况">
         {missing.length > 0 ? (
@@ -63,7 +63,7 @@ export default async function MediaLoginStatusPage() {
         <div className="admin-zone-head">
           <h2>最新状态</h2>
           <p>
-            「立即刷新」会一次检测七个平台 / 服务并写一条快照；60 秒冷却，请求会合并。
+            「立即刷新」会一次检测八个平台 / 服务并写一条快照；60 秒冷却，请求会合并。
             账号类平台要运行 <code>npm run media:login</code> 在 ego lite 的 media-publish
             Space 扫码；闲鱼用 <code>npm run xianyu:auth</code> 写本机登录态。
           </p>

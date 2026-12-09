@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { callJson } from "@/lib/api-fetch";
 import type {
   ModelCostSettingsView,
-  ModelCostSyncOutcome,
+  ModelCostUsageOutcome,
 } from "@/modules/model-cost";
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
@@ -47,7 +47,7 @@ export function ModelCostControls({ settings }: { settings: ModelCostSettingsVie
     setBusy(true);
     setError(null);
     setMessage(null);
-    const call = await callJson<ModelCostSyncOutcome>("/api/admin/model-cost/sync", {
+    const call = await callJson<ModelCostUsageOutcome>("/api/admin/model-cost/sync", {
       method: "POST",
     });
     setBusy(false);
@@ -59,7 +59,7 @@ export function ModelCostControls({ settings }: { settings: ModelCostSettingsVie
     setMessage(
       outcome.status === "skipped"
         ? `这次没有采集到：${outcome.reason ?? "环境不可用"}`
-        : `已采集：余额 ${outcome.balanceStatus}，用量 ${outcome.usageStatus}。`,
+        : `已同步：余额 ${outcome.balanceFen ?? "—"} 分，累计 ${outcome.cumulativeCostFen ?? "—"} 分，近 30 天 ${outcome.periodCostFen ?? "—"} 分。`,
     );
     router.refresh();
   }
@@ -70,8 +70,9 @@ export function ModelCostControls({ settings }: { settings: ModelCostSettingsVie
         <div>
           <h2>自动采集</h2>
           <p>
-            默认开启，每天到点由运营循环跑一轮。余额走 DeepSeek 官方接口，
-            逐日用量由本机桥接只读打开用量页；两者都不进收入看板。
+            默认开启，运营循环每 10 分钟通过本机桥接读取一次 DeepSeek 用量页
+            （GMT+8，页面本身可能延迟 5 分钟）。余额、累计消费与近 30 天用量
+            同一口径；不进收入看板，也不写成经营开支。
           </p>
         </div>
       </div>

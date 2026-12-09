@@ -123,3 +123,61 @@ export type {
   CostFreshness,
   CostRunStatus,
 } from "./logic/cost-dashboard";
+
+/* ---------------- 用量页单一事实源（ADR-117） ---------------- */
+
+export {
+  USAGE_BUCKET_SECONDS,
+  USAGE_PERIOD_DAYS,
+  USAGE_TIMEZONE_OFFSET_SECONDS,
+  amountStringToFen,
+  gmt8DateKey,
+  gmt8StartOfDay,
+  parseUsageCollection,
+  parseUsageSummary,
+  usagePeriodRange,
+} from "./logic/usage-api";
+export type {
+  ParsedUsage,
+  UsageDayTotals,
+  UsageModelTotals,
+  UsageCollectionParseResult,
+  UsageSummaryFields,
+} from "./logic/usage-api";
+export {
+  MODEL_COST_PROVIDER,
+  MODEL_COST_REALTIME_WINDOW_MS,
+  MODEL_COST_STALE_WINDOW_MS,
+  latestUsageSnapshotRow,
+  modelCostSummary,
+  recordUsageSnapshot,
+  storedDailyTotalFen,
+  upsertDailyUsage,
+} from "./logic/usage-store";
+export type {
+  ModelCostBalanceView,
+  ModelCostCompatibilityChannel,
+  ModelCostDayView,
+  ModelCostFreshness,
+  ModelCostLogin,
+  ModelCostPeriodView,
+  ModelCostState,
+  ModelCostStatusView,
+  ModelCostSummaryView,
+  RecordUsageSnapshotInput,
+  UsageRunStatus,
+} from "./logic/usage-store";
+export {
+  HttpUsagePageBridge,
+  UsageApiBridgeUnavailableError,
+  runModelCostUsageTick,
+  syncModelCostUsage,
+  usagePageBridgeFromEnv,
+} from "./logic/usage-sync";
+export type {
+  UsageApiBridge,
+  UsageApiBridgeResponse,
+  ModelCostUsageOutcome,
+  ModelCostUsageSyncOptions,
+  ModelCostUsageTickOptions,
+} from "./logic/usage-sync";

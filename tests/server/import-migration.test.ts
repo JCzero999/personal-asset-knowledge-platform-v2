@@ -251,8 +251,9 @@ describe("0012 导入作业迁移", () => {
       const applied = upgraded.sqlite
         .prepare("select count(*) as n from __drizzle_migrations")
         .get() as { n: number };
-      // 当前 journal 条数（0000–0050，0052 发布页发散度）。再加迁移时这里要跟着变。
-      expect(applied.n).toBe(52);
+      // 当前 journal 条数（0000–0052：0051 费用单一事实源、0052 发布页发散度）。再加迁移时这里要跟着变。
+      // 当前 journal 条数（0000–0051）。再加迁移时这里要跟着变。
+      expect(applied.n).toBe(53);
     } finally {
       upgraded.close();
     }

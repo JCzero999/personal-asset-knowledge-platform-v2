@@ -5568,3 +5568,42 @@ ADR-111 把河系层做成了与首页同源的 3D 银河，但点进节点后�
 ### 不做
 
 不改导航、首页入口、河系卫星数量或其他五个运营节点；不删发布页既有区块与锚点；不新增平台、发布器或调度器；不在重发时重新生成文案；不假造平台成功或外链；不开始阶段 6；不 push 远程仓库。
+---
+
+## ADR-117｜费用数据单一事实源：DeepSeek 用量页全量同步
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 57；ADR-093（模型费用初次归集）、ADR-105（花费实时看板）、ADR-109（运营登录状态）。相关文件：`src/modules/model-cost/logic/usage-api.ts`、`usage-store.ts`、`usage-sync.ts`、`src/app/api/admin/costs/route.ts`、`src/app/api/admin/costs/summary/route.ts`、`src/components/cost-dashboard.tsx`、`src/app/admin/delivery/page.tsx`、`scripts/media-bridge.mts`、`scripts/ops-loop.mts`、`scripts/verify-costs-consistency.mts`、`src/modules/media/logic/login-status.ts`、`drizzle/0051_cost_usage_single_source.sql`
+
+### 背景
+
+主人 2026-12-09 给出 DeepSeek 用量页（`https://platform.deepseek.com/usage`）截图，要求「凡涉及费用的地方，数据要及时更新，同时全项目保持一致；来源就是这个页面」。此前项目里余额、今日消耗、近 7 天消耗分别由余额接口与余额差计算，逐日用量由页面表格文本解析；两套口径并存，且曾出现「把多条快照的当日累计消耗相加」得到错误金额的坑。用量页本身已经提供充值余额、累计消费、近 30 天消费 / 请求 / Tokens 与按模型每日序列，应该直接以它为准。
+
+### 决策
+
+1. **统一口径（全部 GMT+8）。**
+   - 充值余额：`normal_wallets` 的 CNY 余额；赠送余额单独存，总额 = 充值 + 赠送。
+   - 累计消费：`total_costs` 的 CNY 金额。累计口径，展示只取最新值，**禁止把多条快照相加**。
+   - 近 30 天：消费、API 请求次数、Tokens。窗口为「今天 00:00 GMT+8 − 29 天」到「明天 00:00 GMT+8」，与用量页柱状图一致。
+   - 按模型拆分：`deepseek-flash`、`deepseek-v4-pro` 与 `server-tool-search`、`server-tool-fetch`；服务工具只计请求次数，没有 Tokens。
+2. **只读采集。** 本机桥接用 ego lite 打开用量页，先抓页面加载时自己发出的网络请求，找到真实 JSON 端点（`/api/v0/users/get_user_summary`、`/api/v0/usage/by_api_key/amount`、`/api/v0/usage/by_api_key/cost`），再在同一页面上下文里用已登录会话 fetch。登录令牌只从页面 `localStorage` 读进内存，不打印、不落盘、不写入仓库。未登录 / 验证码 / 登录过期立即返回 skipped，提示主人自己登录一次；不自动登录、不绕验证码。
+3. **每 10 分钟一次。** 页面自身延迟 5 分钟，运营循环每 10 分钟对齐采集。采集失败只写一条 `status=failed/skipped` 的快照与原因，保留上次成功数据；读取层标记 `stale=true` 并给出原因，不写 0 假数。
+4. **存储（迁移 0051）。** 新增两张表：
+   - `model_cost_daily_usage`：`usage_date` + `model` + `requests` + `tokens` + `amount_fen`，同日同模型幂等 upsert，历史保留。
+   - `model_cost_usage_snapshots`：每次采集一条；成功行带余额、累计消费、近 30 天消费 / 请求 / Tokens，失败行只带 status 与原因。
+   同一迁移还按 SQLite 标准做法重建 `login_status_snapshots`（保留全部历史行），把 `deepseek` 加入 platform 白名单，供登录状态页使用。
+   金额统一存「分」整数；不存 API Key、Cookie、Authorization 或完整响应。
+5. **单一出口。** `modelCostSummary(db, owner, now)` 是唯一读取服务；`GET /api/admin/costs/summary` 与 `GET /api/admin/costs` 返回同一份数据。花费页、运营河系「花费」卫星摘要、`data/ops/status.json` 全部从这里取数。旧的余额差计算（`costDashboard` / `collectCostChannelsTick`）不再进入展示路径；保留代码仅作历史与回归，不再由运营循环调用。
+6. **登录状态页。** `LOGIN_STATUS_PLATFORMS` 增加 `deepseek`；桥接只读打开用量页并调用 `get_user_summary` 判断登录态。过期时页面显示「未登录 / 需重新登录」，并接入现有登录提醒与运营循环每日登录快照。
+7. **一致性自检。** `scripts/verify-costs-consistency.mts` 对比 `modelCostSummary`、最新成功快照与 `data/ops/status.json` 的费用字段；单元测试覆盖累计 vs 增量、逐日逐模型聚合、失败保留上次数据与 stale 标记。
+
+### 后果
+
+- 费用数字只有一个来源、一个出口；页面、河系卫星摘要与日报自动化不会再各算一套。
+- 采集依赖主人本机浏览器里的 DeepSeek 登录态；未登录时页面显示上次数据并明确提示「需重新登录」，其余功能不受影响。
+- 逐日金额按分四舍五入，周期总额按原始小数求和后四舍五入，两者可能相差几分（小于一元）；周期总额对齐用量页「消费金额」，逐日图用于趋势。
+- `model_cost_settings.syncHour` 保留但不再决定采集时刻；开关关闭时仍停止自动采集。
+
+### 不做
+
+不把 DeepSeek 费用并入收入看板或 `operating_costs`；不存 Cookie / API Key / 完整响应；不自动登录、不绕验证码；不改用量页上的任何设置或触发充值；不在本轮改运营河系的 3D 场景与媒体区块；不 push 远程仓库。

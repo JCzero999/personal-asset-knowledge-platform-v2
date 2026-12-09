@@ -37,7 +37,7 @@ import {
 } from "../src/modules/media";
 import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
-import { runModelCostSyncTick, collectCostChannelsTick } from "../src/modules/model-cost";
+import { modelCostSummary, runModelCostUsageTick } from "../src/modules/model-cost";
 import { runAutoVideoMetricCollectTick } from "../src/modules/video";
 
 try {
@@ -163,6 +163,8 @@ function writeStatus(db: ReturnType<typeof openDatabase>["db"], extra: Record<st
   const costs = db.$client
     .prepare("select coalesce(sum(amount_fen),0) as total from operating_costs where owner_sub = ?")
     .get(OWNER) as { total: number };
+  // 费用统一出口（ADR-117）：日报自动化只读这一份，和花费页 / 接口同源。
+  const modelCost = modelCostSummary(db, OWNER);
 
   writeFileSync(
     STATUS,
@@ -174,6 +176,44 @@ function writeStatus(db: ReturnType<typeof openDatabase>["db"], extra: Record<st
         net_fen: rows.revenue - costs.total,
         order_count: rows.n,
         breakeven: rows.revenue >= costs.total,
+        model_cost: {
+          provider: modelCost.provider,
+          currency: modelCost.currency,
+          timezone: modelCost.timezone,
+          balance_fen: modelCost.balance.normalFen,
+          bonus_balance_fen: modelCost.balance.bonusFen,
+          total_balance_fen: modelCost.balance.totalFen,
+          cumulative_cost_fen: modelCost.cumulativeCostFen,
+          period_days: modelCost.period.days,
+          period_start_date: modelCost.period.startDate,
+          period_end_date: modelCost.period.endDate,
+          period_cost_fen: modelCost.period.costFen,
+          period_requests: modelCost.period.requests,
+          period_tokens: modelCost.period.tokens,
+          today_cost_fen: modelCost.today?.costFen ?? null,
+          models: modelCost.models,
+          stale: modelCost.status.stale,
+          state: modelCost.status.state,
+          login: modelCost.status.login,
+          reason: modelCost.status.reason,
+          captured_at: modelCost.status.capturedAt,
+        },
+        // 兼容旧运营河系 / 日报的字段；数字全部来自上面同一份 summary。
+        costChannels: {
+          startedAt: modelCost.generatedAt,
+          finishedAt: modelCost.generatedAt,
+          results: modelCost.channels.map((channel) => ({
+            code: channel.code,
+            name: channel.name,
+            status: channel.lastStatus === "never" ? "skipped" : channel.lastStatus,
+            reason: channel.lastReason,
+            balanceFen: channel.balanceFen,
+            consumptionFen: channel.todayConsumptionFen,
+            rechargeFen: 0,
+            capturedAt: channel.lastCapturedAt,
+          })),
+          skipped: [],
+        },
         ...extra,
       },
       null,
@@ -494,71 +534,42 @@ async function tickOnce(): Promise<void> {
       };
     }
 
-    // 模型费用自动归集（ADR-093）：默认每天 06:00 后跑一轮，余额走官方接口，
-    // 逐日用量走本机桥接只读页面；失败 / 跳过也写运行记录。
+    // 费用统一采集（ADR-117）：每 10 分钟通过本机桥接读取 DeepSeek 用量页
+    // 背后的三个官方只读接口，写逐日逐模型与汇总快照。失败保留上次数据，
+    // 由读取层标 stale 与原因；不写 0 假数，不影响发布 / 装配等其它动作。
     let modelCost: unknown = null;
     try {
-      const result = await runModelCostSyncTick(handle.db, ownerActor);
-      if (result) {
-        modelCost = {
-          status: result.status,
-          balanceStatus: result.balanceStatus,
-          usageStatus: result.usageStatus,
-          reason: result.reason,
-          balanceFen: result.balanceFen,
-          dailyCostFen: result.dailyCostFen,
-          snapshotCount: result.snapshotCount,
-        };
-        if (result.status === "ok" || result.status === "partial") {
-          console.log(
-            stamp(),
-            "模型费用采集：",
-            result.status,
-            `余额 ${result.balanceFen ?? "—"} 分`,
-            `当日 ${result.dailyCostFen ?? "—"} 分`,
-          );
-        } else {
-          console.log(stamp(), "模型费用采集跳过 / 失败：", result.reason);
-        }
+      const result = await runModelCostUsageTick(handle.db, ownerActor);
+      modelCost = {
+        status: result.status,
+        reason: result.reason,
+        capturedAt: result.capturedAt,
+        balanceFen: result.balanceFen,
+        cumulativeCostFen: result.cumulativeCostFen,
+        periodCostFen: result.periodCostFen,
+        periodRequests: result.periodRequests,
+        periodTokens: result.periodTokens,
+        snapshotCount: result.snapshotCount,
+      };
+      if (result.status === "ok") {
+        console.log(
+          stamp(),
+          "费用采集：",
+          `余额 ${result.balanceFen ?? "—"} 分`,
+          `累计 ${result.cumulativeCostFen ?? "—"} 分`,
+          `近 30 天 ${result.periodCostFen ?? "—"} 分`,
+          `${result.periodRequests ?? "—"} 次请求`,
+        );
+      } else {
+        console.log(stamp(), "费用采集跳过 / 失败：", result.reason);
       }
     } catch (error) {
-      // 模型费用失败不能拖垮主 tick；页面会显示运行记录。
-      console.log(stamp(), "模型费用采集失败：", error);
+      // 采集失败不能拖垮主 tick；页面会显示运行记录与上次成功数据。
+      console.log(stamp(), "费用采集失败：", error);
       modelCost = {
         status: "failed",
         reason: String(error).slice(0, 200),
       };
-    }
-
-    // 花费实时看板（ADR-105）：每个 tick 按渠道轮询间隔取一次余额。
-    // 只调余额接口，不开浏览器、不自动重试；失败写运行记录，
-    // 不影响发布、装配与其它运营动作。
-    let costChannels: unknown = null;
-    try {
-      const result = await collectCostChannelsTick(handle.db, ownerActor);
-      costChannels = {
-        startedAt: result.startedAt,
-        finishedAt: result.finishedAt,
-        results: result.results,
-        skipped: result.skipped,
-      };
-      for (const item of result.results) {
-        if (item.status === "ok") {
-          console.log(
-            stamp(),
-            "花费采集：",
-            item.name,
-            `余额 ${item.balanceFen ?? "—"} 分`,
-            `今日消耗 ${item.consumptionFen ?? "—"} 分`,
-          );
-        } else {
-          console.log(stamp(), "花费采集失败 / 跳过：", item.name, item.reason);
-        }
-      }
-    } catch (error) {
-      // 采集失败只记录；页面仍能看到上一份快照与滞后原因。
-      console.log(stamp(), "花费采集失败：", error);
-      costChannels = { status: "failed", reason: String(error).slice(0, 200) };
     }
 
     // 数据反馈（ADR-096）：每周固定窗口跑一次，默认周一 06:30；同一天只保留一份结果。
@@ -679,7 +690,6 @@ async function tickOnce(): Promise<void> {
       metricsCollect,
       videoMetricsCollect,
       modelCost,
-      costChannels,
       feedback,
       pendingPublish,
       bridge,

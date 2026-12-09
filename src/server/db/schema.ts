@@ -2849,6 +2849,159 @@ export type CostSyncRunRow = typeof costSyncRuns.$inferSelect;
 export type NewCostSyncRunRow = typeof costSyncRuns.$inferInsert;
 
 /**
+ * DeepSeek 用量页逐日逐模型用量（ADR-117）。
+ *
+ * 唯一事实源是 platform.deepseek.com 用量页背后的三个只读接口：
+ * `get_user_summary`、`usage/by_api_key/amount`、`usage/by_api_key/cost`。
+ * 日期一律 GMT+8；金额存「分」整数；同一天同一模型重复采集做 upsert，
+ * 历史保留。
+ *
+ * 不存 API Key、Cookie、Authorization 或完整响应，只存聚合后的
+ * 请求数、tokens 与金额。不写收入表，也不自动写经营开支。
+ */
+export const modelCostDailyUsage = sqliteTable(
+  "model_cost_daily_usage",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    provider: text("provider").notNull().default("deepseek"),
+    /** GMT+8 本地日期 YYYY-MM-DD。 */
+    usageDate: text("usage_date").notNull(),
+    /** 模型或服务工具名，例如 deepseek-flash / server-tool-search。 */
+    model: text("model").notNull(),
+    requests: integer("requests").notNull().default(0),
+    /** 输入 + 输出 + 缓存命中的总 tokens；服务工具没有 tokens 时为 0。 */
+    tokens: integer("tokens").notNull().default(0),
+    amountFen: integer("amount_fen").notNull().default(0),
+    source: text("source").notNull().default("usage_api"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("model_cost_daily_usage_provider_check", sql`provider in ('deepseek')`),
+    check("model_cost_daily_usage_date_check", sql`length(usage_date) = 10`),
+    check("model_cost_daily_usage_model_check", sql`length(model) between 1 and 80`),
+    check("model_cost_daily_usage_requests_check", sql`requests >= 0`),
+    check("model_cost_daily_usage_tokens_check", sql`tokens >= 0`),
+    check("model_cost_daily_usage_amount_check", sql`amount_fen >= 0`),
+    check("model_cost_daily_usage_source_check", sql`source in ('usage_api')`),
+    uniqueIndex("model_cost_daily_usage_day_uq").on(
+      table.ownerSub,
+      table.provider,
+      table.usageDate,
+      table.model,
+    ),
+    index("model_cost_daily_usage_owner_date_idx").on(table.ownerSub, table.usageDate),
+  ],
+);
+
+export type ModelCostDailyUsageRow = typeof modelCostDailyUsage.$inferSelect;
+export type NewModelCostDailyUsageRow = typeof modelCostDailyUsage.$inferInsert;
+
+/**
+ * DeepSeek 用量汇总快照（ADR-117）。
+ *
+ * 每次采集写一条：成功行带余额 / 累计消费 / 近 30 天消费、请求与 tokens；
+ * 失败或跳过行只带 status 与原因。展示时取「最新一条成功行」的数字，
+ * 再看「最新一条运行」判断是否 stale 并给出原因。这样采集失败不会把上次
+ * 成功数据擦掉，也不会写 0 假数。
+ *
+ * `cumulative_cost_fen` 来自官方累计消费，是累计口径；展示必须取最新值，
+ * 不能把多条快照相加。
+ */
+export const modelCostUsageSnapshots = sqliteTable(
+  "model_cost_usage_snapshots",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    provider: text("provider").notNull().default("deepseek"),
+    /** 采集完成时间，UTC ISO。 */
+    capturedAt: text("captured_at").notNull(),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    currency: text("currency").notNull().default("CNY"),
+    /** 充值余额（normal_wallets）。 */
+    balanceFen: integer("balance_fen"),
+    /** 赠送余额（bonus_wallets）。 */
+    bonusBalanceFen: integer("bonus_balance_fen"),
+    /** 充值 + 赠送。 */
+    totalBalanceFen: integer("total_balance_fen"),
+    cumulativeCostFen: integer("cumulative_cost_fen"),
+    periodDays: integer("period_days").notNull().default(30),
+    periodStartDate: text("period_start_date"),
+    periodEndDate: text("period_end_date"),
+    periodCostFen: integer("period_cost_fen"),
+    periodRequests: integer("period_requests"),
+    periodTokens: integer("period_tokens"),
+    source: text("source").notNull().default("usage_api"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check("model_cost_usage_snapshots_provider_check", sql`provider in ('deepseek')`),
+    check(
+      "model_cost_usage_snapshots_status_check",
+      sql`status in ('ok', 'failed', 'skipped')`,
+    ),
+    check(
+      "model_cost_usage_snapshots_reason_check",
+      sql`reason IS NULL OR length(reason) <= 300`,
+    ),
+    check(
+      "model_cost_usage_snapshots_currency_check",
+      sql`length(currency) >= 3 AND length(currency) <= 8`,
+    ),
+    check(
+      "model_cost_usage_snapshots_balance_check",
+      sql`balance_fen IS NULL OR balance_fen >= 0`,
+    ),
+    check(
+      "model_cost_usage_snapshots_bonus_check",
+      sql`bonus_balance_fen IS NULL OR bonus_balance_fen >= 0`,
+    ),
+    check(
+      "model_cost_usage_snapshots_total_check",
+      sql`total_balance_fen IS NULL OR total_balance_fen >= 0`,
+    ),
+    check(
+      "model_cost_usage_snapshots_cumulative_check",
+      sql`cumulative_cost_fen IS NULL OR cumulative_cost_fen >= 0`,
+    ),
+    check(
+      "model_cost_usage_snapshots_period_days_check",
+      sql`period_days between 1 and 366`,
+    ),
+    check(
+      "model_cost_usage_snapshots_period_cost_check",
+      sql`period_cost_fen IS NULL OR period_cost_fen >= 0`,
+    ),
+    check(
+      "model_cost_usage_snapshots_period_requests_check",
+      sql`period_requests IS NULL OR period_requests >= 0`,
+    ),
+    check(
+      "model_cost_usage_snapshots_period_tokens_check",
+      sql`period_tokens IS NULL OR period_tokens >= 0`,
+    ),
+    check(
+      "model_cost_usage_snapshots_source_check",
+      sql`source in ('usage_api')`,
+    ),
+    index("model_cost_usage_snapshots_owner_time_idx").on(
+      table.ownerSub,
+      table.provider,
+      table.capturedAt,
+    ),
+    index("model_cost_usage_snapshots_owner_status_idx").on(
+      table.ownerSub,
+      table.provider,
+      table.status,
+    ),
+  ],
+);
+
+export type ModelCostUsageSnapshotRow = typeof modelCostUsageSnapshots.$inferSelect;
+export type NewModelCostUsageSnapshotRow = typeof modelCostUsageSnapshots.$inferInsert;
+
+/**
  * 内容抓取到的公开条目（ADR-107）。
  *
  * 只存公开页面能看到的字段：平台、规范化链接、标题、公开作者名、发布时间、
@@ -3035,7 +3188,7 @@ export const loginStatusSnapshots = sqliteTable(
   (table) => [
     check(
       "login_status_snapshots_platform_check",
-      sql`platform in ('douyin', 'xiaohongshu', 'wechat_channels', 'wechat_mp', 'xianyu', 'ragflow', 'lightrag')`,
+      sql`platform in ('douyin', 'xiaohongshu', 'wechat_channels', 'wechat_mp', 'xianyu', 'deepseek', 'ragflow', 'lightrag')`,
     ),
     check(
       "login_status_snapshots_status_check",

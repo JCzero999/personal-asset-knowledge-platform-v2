@@ -172,6 +172,7 @@ describe("0049 迁移文件存在", () => {
     expect(tags.indexOf("0049_content_capture")).toBeLessThan(
       tags.indexOf("0050_login_status"),
     );
-    expect(journal.entries).toHaveLength(52);
+    expect(tags).toContain("0051_cost_usage_single_source");
+    expect(journal.entries).toHaveLength(53);
   });
 });

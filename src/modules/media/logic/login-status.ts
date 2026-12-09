@@ -31,6 +31,7 @@ export const LOGIN_STATUS_PLATFORMS = [
   "wechat_channels",
   "wechat_mp",
   "xianyu",
+  "deepseek",
   "ragflow",
   "lightrag",
 ] as const;
@@ -85,6 +86,12 @@ export const LOGIN_STATUS_PLATFORM_META: Record<
     method: "本机工具 token 有效期（只读，不自动续期）",
     hint: "在本机闲鱼工具里重新扫码登录，再运行 npm run xianyu:auth 写入登录态；不会自动扫码。",
   },
+  deepseek: {
+    label: "DeepSeek 平台",
+    kind: "account",
+    method: "本机桥接 · ego 只读打开 platform.deepseek.com 用量页，检查登录令牌",
+    hint: "在 ego lite 的 media-publish Space 打开 platform.deepseek.com 登录一次；用量与花费采集只读，不会自动登录或绕验证码。",
+  },
   ragflow: {
     label: "RAGFlow",
     kind: "service",
@@ -105,6 +112,7 @@ export const LOGIN_ACCOUNT_PLATFORMS: readonly LoginStatusPlatform[] = [
   "wechat_channels",
   "wechat_mp",
   "xianyu",
+  "deepseek",
 ];
 
 export interface LoginStatusResult {
@@ -163,7 +171,7 @@ export interface LoginProbeOptions {
   bridgeToken?: string | null;
   /** 测试注入：传 `null` 表示完全不读本机登录态文件。 */
   xianyuTokenFile?: string | null;
-  /** 只检测指定平台；不传时七个都查（发布前预检用单项，避免多开浏览器）。 */
+  /** 只检测指定平台；不传时八个都查（发布前预检用单项，避免多开浏览器）。 */
   platforms?: readonly LoginStatusPlatform[];
 }
 
@@ -577,7 +585,7 @@ export async function reloginXianyu(
   };
 }
 
-/** 七个平台并发探活，结果顺序固定，方便页面与测试直接比对。 */
+/** 八个平台并发探活，结果顺序固定，方便页面与测试直接比对。 */
 export async function probeLoginStatuses(
   options: LoginProbeOptions = {},
 ): Promise<LoginStatusResult[]> {

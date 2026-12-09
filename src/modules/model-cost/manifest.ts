@@ -1,17 +1,18 @@
 import type { ModuleManifest } from "@/core/modules/types";
 
 /**
- * 模型费用与花费实时看板（ADR-093 / ADR-105）。没有独立页面：入口在
- * 「交付与经营」的「花费」区。余额走官方接口；不写收入表、不写密钥。
+ * 模型费用与花费统一出口（ADR-117）。没有独立页面：入口在「交付与经营」的
+ * 「花费」区。所有数字从 DeepSeek 用量页同步；不写收入表、不写密钥。
  */
 export const modelCostManifest = {
   id: "model-cost",
   title: "花费与模型成本",
-  summary: "按渠道自动读取余额与消耗，DeepSeek 每 10 分钟一次，结果供交付与经营页查看。",
+  summary: "DeepSeek 用量页每 10 分钟同步一次：余额、累计消费、近 30 天消费 / 请求 / Tokens 与按模型拆分，供交付与经营页查看。",
   routes: [
     "api/admin/model-cost/settings/route.ts",
     "api/admin/model-cost/sync/route.ts",
     "api/admin/costs/route.ts",
+    "api/admin/costs/summary/route.ts",
   ],
   tools: [],
   skills: [
