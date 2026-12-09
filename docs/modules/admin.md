@@ -22,3 +22,13 @@
 - 生成知识包：已通过题目 / 怎么用 / 生成物列表。
 
 边界与验收见 `src/modules/admin/policy.md`。页面仍在 `src/app/admin`，URL 未改。
+
+## 运营河系的全节点卫星面板（ADR-120）
+
+`/admin/operations` 的 38 颗卫星现在都在抽屉里渲染真实功能区块：自媒体 12 颗用 `src/lib/media-panels.ts` / `GET /api/admin/media/panel`（ADR-115）；需求主题 / AI 热点 / 内容抓取 / 生成知识包 / 交付与经营共 26 颗用 `src/lib/operation-panels.ts` / `GET /api/admin/operations/panel?node=`。
+
+- `operation-panels.ts` 只声明面板 id、所属节点与兜底深链；`operations-galaxy.ts` 的每颗非媒体卫星填 `panel`。新增卫星时两处一起改。
+- `operation-panel-service.ts` 按节点复用六个列表页的服务函数组装只读 JSON；不复制业务规则、不新增表或写接口。写操作仍回原交互控件与接口。
+- `operation-satellite-panel.tsx` 与 `operation-panels/*.tsx` 负责抽屉渲染；控件支持可选 `onChanged`，写成功后重读当前节点，列表页行为不变。
+- 不可操作的信息卫星已并入相邻面板：抓取「边界说明」→ 待处理素材；知识包「怎么用」→ 生成列表；交付「销售渠道 / 交付方式」→ 收支概览。媒体「运行状态 / 平台」仍是只读，但抽屉里提供重新读取按钮。
+- 验收：`scripts/verify-operation-panels.mjs` 用主库 `VACUUM INTO` 副本 + mock 身份逐颗打开 38 颗卫星，并真实审核需求 / 增加关键词；截图 `docs/screenshots/operations-item62-*.png`，事实文件 `operations-item62-facts.json`。

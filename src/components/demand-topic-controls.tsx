@@ -12,7 +12,7 @@ import {
 
 import { notifyDemandTopicsChanged } from "./demand-events";
 
-export function DemandTopicForm() {
+export function DemandTopicForm({ onChanged }: { onChanged?: () => void }) {
   const [topicText, setTopicText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceTopicId, setSourceTopicId] = useState("");
@@ -43,6 +43,7 @@ export function DemandTopicForm() {
     setSourceTopicId("");
     // 列表在下方客户端组件里，按当前筛选即时重拉，不整页刷新。
     notifyDemandTopicsChanged();
+    if (onChanged) onChanged();
   }
 
   return (
@@ -154,7 +155,7 @@ export function DemandReviewButtons({
   );
 }
 
-export function DemandCollectButton() {
+export function DemandCollectButton({ onChanged }: { onChanged?: () => void }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -175,7 +176,8 @@ export function DemandCollectButton() {
     }
     setMessage(describeDemandReport(call.data));
     notifyDemandTopicsChanged();
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (

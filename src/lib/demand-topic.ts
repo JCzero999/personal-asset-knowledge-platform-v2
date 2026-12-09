@@ -48,6 +48,8 @@ export interface DemandTopicView {
   status: DemandStatus;
   collectedAt: string;
   reviewedAt: string | null;
+  /** 点审核的登录身份；未审核为 null。只读展示，不是评论者。 */
+  reviewedBy: string | null;
 }
 
 export interface DemandTopicCounts {

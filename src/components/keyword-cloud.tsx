@@ -46,9 +46,12 @@ function wordTooltip(word: KeywordCloudWordView): string {
 export function KeywordCloud({
   view,
   canWrite,
+  onChanged,
 }: {
   view: KeywordCloudView;
   canWrite: boolean;
+  /** 抽屉里传入：写操作成功后重读面板数据；列表页不传，仍整页刷新。 */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [keywords, setKeywords] = useState(view.keywords);
@@ -98,7 +101,8 @@ export function KeywordCloud({
         ? `${added ? "已取消" : "已加入"}「${word.word}」，下一轮抓取会用到`
         : call.data.reason,
     );
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   async function refreshCloud() {
@@ -120,7 +124,8 @@ export function KeywordCloud({
     } else {
       setMessage(call.data.reason ?? "这次没有生成新的词云");
     }
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   const refreshNote =

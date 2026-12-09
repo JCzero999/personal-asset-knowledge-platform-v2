@@ -16,6 +16,14 @@
 
 「已通过（N）」列表连同每行「生成知识包」按钮已迁到 `/admin/generated-packs` 顶部；需求主题页保留待审核题目与选题雷达候选。
 
+## 河系抽屉（ADR-120）
+
+`/admin/operations` 需求主题节点的 8 颗卫星直接在抽屉里渲染真实区块，不再只是摘要：
+
+- 待审核完整列出 `listDemandTopics(db,"all")` 的全部待审题目（不截 4 条），通过 / 拒绝后即时重读；审核记录显示已通过 / 已拒绝、审核时间与审核人，`DemandTopicView` 因此新增 `reviewedBy`。
+- 领域词云复用列表页 `KeywordCloud`；刷新快照复用 `POST /api/admin/keyword-cloud` 并保留冷却；关键词设置复用 `POST /api/admin/radar/keywords` 与原开关表单；自己补一条复用 `DemandTopicForm`；每日收集复用「立即收集」。
+- 抽屉数据由只读 `GET /api/admin/operations/panel?node=demand` 组装，服务端仍调用本模块 `listDemandTopics / readKeywordCloudView / readRadarSettings / listRadarCandidates`，没有第二套业务规则。
+
 ## 审核
 
 默认人工：待审核 → 通过或拒绝。

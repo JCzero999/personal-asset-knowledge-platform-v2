@@ -19,6 +19,7 @@ import {
 import { isLowPerformanceDevice } from "@/lib/galaxy";
 import { keywordCloudCategoryLabel } from "@/lib/keyword-cloud";
 import { isMediaPanelId } from "@/lib/media-panels";
+import { isOperationPanelId } from "@/lib/operation-panels";
 import {
   OPERATIONS_GALAXY,
   OPERATIONS_NODE_COLORS,
@@ -56,6 +57,23 @@ import { OperationsViewToggle } from "./operations-view-switch";
  */
 const MediaSatellitePanel = dynamic(
   () => import("./media-satellite-panel").then((mod) => mod.MediaSatellitePanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="og-panel-state" role="status">
+        <span className="og-entry-wait-ring" aria-hidden="true" />
+        <p>正在加载功能面板…</p>
+      </div>
+    ),
+  },
+);
+
+/**
+ * 其余五个运营节点也按需加载（ADR-120）：只有打开卫星抽屉时才下载
+ * 需求 / 热点 / 抓取 / 生成 / 交付的面板代码。
+ */
+const OperationSatellitePanel = dynamic(
+  () => import("./operation-satellite-panel").then((mod) => mod.OperationSatellitePanel),
   {
     ssr: false,
     loading: () => (
@@ -154,7 +172,7 @@ function readReviewRows(action: GalaxyQuickAction, data: unknown): ReviewRow[] {
           meta: label,
         }];
       })
-      .slice(0, 4);
+      .slice(0, 50);
   }
 
   const candidates = Array.isArray(record?.candidates) ? record.candidates : [];
@@ -168,7 +186,7 @@ function readReviewRows(action: GalaxyQuickAction, data: unknown): ReviewRow[] {
         meta: typeof row.platform === "string" ? row.platform : "",
       }];
     })
-    .slice(0, 4);
+    .slice(0, 50);
 }
 
 /**
@@ -194,10 +212,16 @@ function SatelliteDrawer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const panelId = satellite.panel && isMediaPanelId(satellite.panel)
-    ? satellite.panel
-    : null;
-  const summary: GalaxySummary | null = panelId ? null : summaryFor(node, planet, satellite);
+  const mediaPanelId =
+    satellite.panel && isMediaPanelId(satellite.panel) ? satellite.panel : null;
+  const operationPanelId =
+    !mediaPanelId && satellite.panel && isOperationPanelId(satellite.panel)
+      ? satellite.panel
+      : null;
+  const hasPanel = Boolean(mediaPanelId || operationPanelId);
+  const summary: GalaxySummary | null = hasPanel
+    ? null
+    : summaryFor(node, planet, satellite);
   const [summaryState, setSummaryState] = useState<SummaryState>(() => {
     if (!summary) return { status: "empty", text: "这个功能没有单独摘要。" };
     const cached = summaryCache.get(summary.path);
@@ -290,8 +314,10 @@ function SatelliteDrawer({
       </header>
 
       <div className="og-drawer-body">
-        {panelId ? (
-          <MediaSatellitePanel panelId={panelId} canWrite={canWrite} />
+        {mediaPanelId ? (
+          <MediaSatellitePanel panelId={mediaPanelId} canWrite={canWrite} />
+        ) : operationPanelId ? (
+          <OperationSatellitePanel panelId={operationPanelId} canWrite={canWrite} />
         ) : (
           <>
             <p className="og-drawer-desc">{satellite.description}</p>

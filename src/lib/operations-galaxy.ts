@@ -173,8 +173,9 @@ export interface GalaxySatellite {
   /** 跳到现有页面 / 锚点，不复制功能。 */
   href: string;
   /**
-   * 有面板 id 时，抽屉直接渲染该功能区块（ADR-115）。
-   * 目前只有自媒体运营的卫星填；其余节点仍用只读摘要 + 兜底链接。
+   * 有面板 id 时，抽屉直接渲染该功能区块（ADR-115 / ADR-120）。
+   * 自媒体运营的 id 来自 `media-panels.ts`；其余五个节点来自
+   * `operation-panels.ts`。每颗卫星都必须有面板，不留空壳。
    */
   panel?: string;
   summary?: GalaxySummary;
@@ -385,6 +386,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "待审候选",
           description: "最近一轮雷达收集到的候选，可通过或忽略；通过只生成待审核需求。",
           href: "/admin/demand-topics#demand-radar",
+          panel: "radar-candidates",
           summary: describeRadar,
           quickAction: radarReview,
         },
@@ -393,6 +395,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "关键词设置",
           description: "决定雷达盯哪些词；词云里点词也能加到雷达关键词。",
           href: "/admin/demand-topics#demand-radar",
+          panel: "radar-keywords",
         },
       ],
     },
@@ -406,6 +409,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "待审核",
           description: "只列出待审核题目；通过 / 拒绝都会写审核人与时间。",
           href: "/admin/demand-topics#demand-queue",
+          panel: "demand-pending",
           summary: describeDemand,
           quickAction: demandReview,
         },
@@ -414,6 +418,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "审核记录",
           description: "已通过、已拒绝的题目仍留在队列里，可按状态切换查看。",
           href: "/admin/demand-topics#demand-queue",
+          panel: "demand-history",
         },
       ],
     },
@@ -428,6 +433,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "领域词云",
           description: "点词加入雷达关键词，再点取消；字号随权重，颜色分五类。",
           href: "/admin/demand-topics#demand-keyword-cloud",
+          panel: "keyword-cloud",
           summary: describeKeywordCloud,
         },
         {
@@ -435,6 +441,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "刷新快照",
           description: "词云每日生成一次；手动刷新有冷却，失败不会写假快照。",
           href: "/admin/demand-topics#demand-keyword-cloud",
+          panel: "keyword-refresh",
         },
       ],
     },
@@ -448,6 +455,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "每日收集",
           description: "抖音官方热点词与 X 近期搜索；没有合规入口的平台先不接。",
           href: "/admin/demand-topics#demand-collect",
+          panel: "demand-collect",
           summary: describeDemand,
         },
         {
@@ -455,6 +463,7 @@ const DEMAND_NODE: GalaxyNode = {
           label: "自己补一条",
           description: "手动补一条题目，仍要经过审核才算确定需求。",
           href: "/admin/demand-topics#demand-form",
+          panel: "demand-manual",
         },
       ],
     },
@@ -480,6 +489,7 @@ const AI_NEWS_NODE: GalaxyNode = {
           label: "今日精选",
           description: "标题在新窗口打开原文；只做素材池，不自动写成需求。",
           href: "/admin/ai-news#ai-news-list",
+          panel: "ai-news-featured",
           summary: describeAiNews,
         },
       ],
@@ -494,6 +504,7 @@ const AI_NEWS_NODE: GalaxyNode = {
           label: "分类热榜",
           description: "热榜名次与信号数在列表里可见；抓取失败只记原因。",
           href: "/admin/ai-news#ai-news-list",
+          panel: "ai-news-hot",
           summary: describeAiNews,
         },
       ],
@@ -508,6 +519,7 @@ const AI_NEWS_NODE: GalaxyNode = {
           label: "候选转需求",
           description: "在需求主题页的「AI 热点候选」里逐条通过，不自动通过。",
           href: "/admin/demand-topics#demand-ai-news",
+          panel: "ai-news-candidates",
           summary: describeDemand,
         },
         {
@@ -515,6 +527,7 @@ const AI_NEWS_NODE: GalaxyNode = {
           label: "立即刷新",
           description: "手动刷新抓取，最短间隔 5 分钟；失败不写假条目。",
           href: "/admin/ai-news#ai-news-list",
+          panel: "ai-news-refresh",
         },
       ],
     },
@@ -540,6 +553,7 @@ const CAPTURE_NODE: GalaxyNode = {
           label: "待处理素材",
           description: "B站与公众号单篇都在这里；标题在新窗口打开原文。",
           href: "/admin/capture#capture-list",
+          panel: "capture-items",
           summary: describeCapture,
         },
         {
@@ -547,6 +561,7 @@ const CAPTURE_NODE: GalaxyNode = {
           label: "粘贴公众号链接",
           description: "一次只打开一篇，由本机 ego 浏览器按真实登录态读取。",
           href: "/admin/capture#capture-wechat",
+          panel: "capture-wechat",
         },
       ],
     },
@@ -560,20 +575,7 @@ const CAPTURE_NODE: GalaxyNode = {
           label: "抓取记录",
           description: "失败按规则停止并留原因，不换 UA、不绕验证码。",
           href: "/admin/capture#capture-runs",
-          summary: describeCapture,
-        },
-      ],
-    },
-    {
-      id: "platforms",
-      label: "平台能力",
-      summary: "哪些平台能搜、哪些只能单篇读取。",
-      satellites: [
-        {
-          id: "capture-platforms",
-          label: "边界说明",
-          description: "平台能力是声明式配置；不可用时页面与运行记录都写原因。",
-          href: "/admin/capture#capture-platform",
+          panel: "capture-runs",
           summary: describeCapture,
         },
       ],
@@ -600,6 +602,7 @@ const PACKS_NODE: GalaxyNode = {
           label: "可生成题目",
           description: "每行点一次「生成知识包」，每次追加一版，不覆盖旧结果。",
           href: "/admin/generated-packs#pack-approved",
+          panel: "packs-approved",
           summary: describeDemand,
         },
       ],
@@ -614,13 +617,8 @@ const PACKS_NODE: GalaxyNode = {
           label: "生成列表",
           description: "带「生成内容」标记，不自动打分、不自动进内库。",
           href: "/admin/generated-packs#pack-list",
+          panel: "packs-list",
           summary: describePacks,
-        },
-        {
-          id: "packs-howto",
-          label: "使用说明",
-          description: "要变成个人资产，仍需走原有的上传、解析、打分与实践结算。",
-          href: "/admin/generated-packs#pack-howto",
         },
       ],
     },
@@ -634,6 +632,7 @@ const PACKS_NODE: GalaxyNode = {
           label: "外库资产",
           description: "人工点「存进知识库」才入库；入库后不打分、不送六维评估。",
           href: "/workspace?type=asset&library=external&view=list",
+          panel: "packs-external",
           summary: describePacks,
         },
       ],
@@ -660,6 +659,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "收支概览",
           description: "先看净额和还差几单够本；月目标按现有口径算。",
           href: "/admin/delivery#delivery-overview",
+          panel: "delivery-overview",
           summary: describeDelivery,
         },
         {
@@ -667,34 +667,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "每日收支",
           description: "本月每天的收支折线，按记账数据生成。",
           href: "/admin/delivery#delivery-daily",
-          summary: describeDelivery,
-        },
-      ],
-    },
-    {
-      id: "channels",
-      label: "销售渠道",
-      summary: "现在靠哪个渠道卖、哪些渠道还在计划里。",
-      satellites: [
-        {
-          id: "delivery-channels",
-          label: "渠道登记",
-          description: "渠道是声明式登记，不抓网页、不存账号密码。",
-          href: "/admin/delivery#delivery-channels",
-          summary: describeDelivery,
-        },
-      ],
-    },
-    {
-      id: "mediums",
-      label: "交付方式",
-      summary: "数字下载、网盘链接等交付形态。",
-      satellites: [
-        {
-          id: "delivery-mediums",
-          label: "交付形态",
-          description: "官方没有无物流发货接口，交付用稳定下载链接。",
-          href: "/admin/delivery#delivery-mediums",
+          panel: "delivery-daily",
           summary: describeDelivery,
         },
       ],
@@ -709,6 +682,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "订单列表",
           description: "订单按标题匹配商品；匹配不上时保留原文，不硬猜。",
           href: "/admin/delivery#delivery-orders",
+          panel: "delivery-orders",
           summary: describeDelivery,
         },
       ],
@@ -723,6 +697,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "关联关系",
           description: "从商品回看资产；关系只读，改资产仍回工作台。",
           href: "/admin/delivery#delivery-listing-assets",
+          panel: "delivery-listing-assets",
           summary: describeDelivery,
         },
       ],
@@ -737,6 +712,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "开支记录",
           description: "开支按分类记，回本分析读同一份数据。",
           href: "/admin/delivery#delivery-costs",
+          panel: "delivery-operating-costs",
           summary: describeDelivery,
         },
       ],
@@ -752,6 +728,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "余额",
           description: "最近一次成功快照的余额；超过 30 分钟标数据滞后。",
           href: "/admin/delivery#delivery-model-cost",
+          panel: "cost-balance",
           summary: describeCosts,
         },
         {
@@ -759,6 +736,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "今日消耗",
           description: "按当天余额差计算；充值单独计，不冲减消耗。",
           href: "/admin/delivery#delivery-model-cost",
+          panel: "cost-today",
           summary: describeCosts,
         },
         {
@@ -766,6 +744,7 @@ const DELIVERY_NODE: GalaxyNode = {
           label: "近 7 天",
           description: "近 7 天每日消耗与充值；跨天重置，不累计到无限长。",
           href: "/admin/delivery#delivery-model-cost",
+          panel: "cost-seven-day",
           summary: describeCosts,
         },
       ],

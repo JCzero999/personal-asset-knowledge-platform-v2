@@ -15,7 +15,14 @@ import { notifyDemandTopicsChanged } from "./demand-events";
  * 需求主题，复用现有需求审核 / 装配链路。
  */
 
-export function AiNewsRefreshButton({ disabled = false }: { disabled?: boolean }) {
+export function AiNewsRefreshButton({
+  disabled = false,
+  onChanged,
+}: {
+  disabled?: boolean;
+  /** 抽屉里传入：刷新成功后重读面板数据。 */
+  onChanged?: () => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -35,7 +42,8 @@ export function AiNewsRefreshButton({ disabled = false }: { disabled?: boolean }
       return;
     }
     setMessage(describeAiNewsReport(call.data));
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (
@@ -58,7 +66,13 @@ export function AiNewsRefreshButton({ disabled = false }: { disabled?: boolean }
   );
 }
 
-export function AiNewsApproveButton({ id }: { id: string }) {
+export function AiNewsApproveButton({
+  id,
+  onChanged,
+}: {
+  id: string;
+  onChanged?: () => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +92,8 @@ export function AiNewsApproveButton({ id }: { id: string }) {
       return;
     }
     notifyDemandTopicsChanged();
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (

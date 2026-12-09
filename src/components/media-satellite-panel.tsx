@@ -28,6 +28,36 @@ import {
  * 面板内部沿用列表视图的 12 个功能区块组件；写操作成功后 `onChanged`
  * 会让这里重读一次数据，抽屉内即时反映，不依赖关闭重开。
  */
+/**
+ * 只读状态面板的刷新入口（ADR-120）。
+ *
+ * 运行状态 / 平台能力本身没有写操作，但抽屉里仍要有一个能立即
+ * 重新读取的控件，避免看起来像静态空壳。只调用本面板已有的重载。
+ */
+function ReadOnlyRefresh({
+  label,
+  busy,
+  onChanged,
+}: {
+  label: string;
+  busy: boolean;
+  onChanged: () => void;
+}) {
+  return (
+    <div className="og-panel-actions">
+      <button
+        type="button"
+        className="btn btn-secondary"
+        disabled={busy}
+        onClick={onChanged}
+      >
+        {busy ? "读取中…" : label}
+      </button>
+      <span className="field-note">只重新读取，不修改任何设置。</span>
+    </div>
+  );
+}
+
 export function MediaSatellitePanel({
   panelId,
   canWrite,
@@ -99,7 +129,16 @@ export function MediaSatellitePanel({
       {panelId === "media-login-status" ? (
         <MediaLoginStatusSection {...shared} />
       ) : null}
-      {panelId === "media-health" ? <MediaHealthSection data={data} /> : null}
+      {panelId === "media-health" ? (
+        <>
+          <MediaHealthSection data={data} />
+          <ReadOnlyRefresh
+            label="重新读取运行状态"
+            busy={loading}
+            onChanged={shared.onChanged}
+          />
+        </>
+      ) : null}
       {panelId === "media-episodes" ? <MediaEpisodesSection {...shared} /> : null}
       {panelId === "media-video" ? <MediaVideoSection {...shared} /> : null}
       {panelId === "media-structures" ? <MediaStructuresSection {...shared} /> : null}
@@ -107,7 +146,16 @@ export function MediaSatellitePanel({
       {panelId === "media-feedback" ? <MediaFeedbackSection {...shared} /> : null}
       {panelId === "media-leads" ? <MediaLeadsSection {...shared} /> : null}
       {panelId === "media-rules" ? <MediaRulesSection {...shared} /> : null}
-      {panelId === "media-platforms" ? <MediaPlatformsSection data={data} /> : null}
+      {panelId === "media-platforms" ? (
+        <>
+          <MediaPlatformsSection data={data} />
+          <ReadOnlyRefresh
+            label="重新读取平台能力"
+            busy={loading}
+            onChanged={shared.onChanged}
+          />
+        </>
+      ) : null}
     </div>
   );
 }
