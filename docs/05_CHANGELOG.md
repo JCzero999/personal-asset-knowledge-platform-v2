@@ -1,3 +1,13 @@
+## 2026-12-10（迁移与 AI 快速上手包：ONBOARDING 手册 + doctor 自检）
+
+- 问题：换电脑时，服务启动顺序、`.env.local` 键名、本机登录态、迁移到哪一步、哪些错误是环境问题，散在多个文档与本机日志里；新接手的 AI 很难在短时间内判断这台机器能不能跑。见 ADR-118。
+- 手册：新增 `docs/ONBOARDING_AGENT.md`，七部分——§1 业务闭环与服务清单；§2 30 分钟从零启动（依赖、`.env.local` 键名与获取方式、迁移、启动顺序、逐项验证）；§3 登录态清单（Logto owner sub、闲鱼工具、ego 平台、DeepSeek）；§4 故障手册（dev 编译 worker 崩溃、迁移落后、localhost 与 127.0.0.1 的 Cookie、闲鱼 token、公众号 robots、端口占用、原生模块、可选工具、循环停摆）；§5 铁律；§6 给下一个 AI 的 10 条最短指令；§7 doctor 对照表。全文只有占位符，不含真实密钥、token、账号。
+- 命令：`scripts/doctor.mts` + `package.json` 的 `doctor`；五类只读检查（环境 / 配置 / 数据 / 服务 / 功能），中文表格，通过 / 警告 / 失败 / 跳过四级，失败退出码 1。`package.json` 另加 `ops:loop`，`.env.example` 补 `OPS_OWNER_SUB` 与 `XIANYU_ADMIN_USERNAME` / `XIANYU_ADMIN_PASSWORD` 键名。
+- 判定：应用 3000、Logto（`AUTH_MODE=logto`）、better-sqlite3、ego、必需配置、闲鱼真实商品读取失败 → 失败；RAGFlow / LightRAG / embedding / 9000 / 9400 未起、心跳偏旧、费用超过 24 小时 → 警告；cua-driver 缺失 → 跳过。不自动刷新 token、不自动登录、不修复、不打印值。
+- 本机验证：`npm run doctor` 28 项全通过、0 警告、0 跳过、退出码 0；真实读数包括迁移 53 / 53（最新 `0052_publish_divergence`）、六个端口在线、Logto OIDC 可达、运营循环心跳 4 分钟前、闲鱼真实 9 条在售商品、DeepSeek 余额 ¥47.25 / 2 小时前。
+- 真实缺口：换机会丢 `data/`、`.env.local` 与 Docker 命名卷（RAGFlow / Logto）；ego 平台登录态、闲鱼 token、公众号人工发表不会跟着代码走。手册已按症状与恢复步骤写明。
+- 测试：全量 Vitest、`lint`、`typecheck`、`build`、主题与对比度结果见回归清单本轮记录。不 push。
+
 ## 2026-12-10（发布桥接自愈：复用页面、元素自找、失败不硬卡）
 
 - 问题：小红书 `.creator-tab` 按 nth 会点错、抖音图片上传入口随版本变化、登录检测的定位权限弹窗会把 task space 交给用户、抖音点发布后 6 秒没读到文案就误判失败，单渠道还容易拖住整条队列。见 ADR-123。

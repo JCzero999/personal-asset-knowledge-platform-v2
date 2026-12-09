@@ -17,6 +17,8 @@
     "media:bridge": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts",
     "media:check": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts --check",
     "media:login": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts --login",
+    "ops:loop": "node node_modules/tsx/dist/cli.mjs scripts/ops-loop.mts",
+    "doctor": "node node_modules/tsx/dist/cli.mjs scripts/doctor.mts",
     "costs:verify": "node node_modules/tsx/dist/cli.mjs scripts/verify-costs-consistency.mts",
     "media:visuals": "node node_modules/tsx/dist/cli.mjs scripts/build-episode-visuals.mts",
     "delivery:map-orders": "node node_modules/tsx/dist/cli.mjs scripts/map-orders.mts",

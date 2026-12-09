@@ -5741,3 +5741,38 @@ ADR-116 让词云随盘旋转、远侧降透明并避开黑洞，但词云本身
 ### 不做
 
 不新增数据库状态或迁移；不改发布页 UI、运营河系（`src/lib/operations-*`、`src/lib/galaxy-*`、`src/components/operations-*`）与费用模块；不绕验证码、不改账号、不伪造平台成功；不把 Cookie / 会话 / token 写进仓库、文档、测试或日志；验证阶段不对主人资产点最终「发布」；不做自动重试到无限、不在失败时把 task space 交给用户硬等；不 push 远程仓库；不开始阶段 6。
+
+## ADR-118｜迁移与 AI 快速上手包：ONBOARDING 手册 + `npm run doctor`
+
+- 状态：已采纳（2026-12-10）
+- 关联：条目 59；ADR-048（AI-Native 增量增强）、ADR-114（闲鱼自动登录）、ADR-115 / ADR-120（运营面板）、ADR-117（费用单一事实源）、ADR-123（发布桥接自愈）。相关文件：`docs/ONBOARDING_AGENT.md`、`scripts/doctor.mts`、`package.json`、`.env.example`
+
+### 背景
+
+项目换到另一台电脑时，隐性知识散在 `README.md`、`solutions.md`、`docs/08_RUN_LOG.md`、`docs/22_TODO.md`、各 ADR 与本机 `data/` 日志里。一个不熟悉项目的 AI 很难在有限时间内判断：哪些服务必须起、哪些登录态只在本机、数据库迁移到哪一步、哪些错误是环境问题而不是代码问题。真人也会在同样地方重复踩坑。
+
+目标是把「人要能操作整个流程，agent 也能操作整个流程」落成两个可执行物：一份人与 AI 共用的迁移 / 上手手册，和一条能自动判断当前机器是否可用的体检命令。它们属于「抗折旧工作系统」：流程可检查、可交接，不依赖某个 AI 的记忆。
+
+约束：不改业务逻辑、不改首页入口与核心链路；不删除数据；手册与脚本不含任何真实密钥、token、账号密码（只用占位符）；不 push；提交到 `master`。
+
+### 决策
+
+1. **手册固定七个部分，doctor 的建议直接引用章节号。** `docs/ONBOARDING_AGENT.md` 分为 §1 业务闭环与服务清单、§2 从零启动、§3 登录态清单、§4 故障手册、§5 铁律、§6 给下一个 AI 的 10 条最短指令、§7 doctor 对照表。`scripts/doctor.mts` 的每条修复建议都写成「见 `docs/ONBOARDING_AGENT.md` §x（标题）」，§7 反向列出全部检查项，避免脚本与手册各说各话。
+2. **doctor 只读，不修复。** 检查环境、配置、数据、服务、功能五类；只读 `.env.local` 的键名不打印值，只读 `data/xianyu-auth.json` 的 token 做一次 `GET /api/v1/items`，只读 `data/ops/status.json` 与 `__drizzle_migrations`。唯一写入是 `.env.example` 不存在时按内置模板创建；已有文件绝不覆盖。
+3. **状态分四级，退出码只由「失败」决定。** 通过 / 警告 / 失败 / 跳过。核心应用 3000、Logto（`AUTH_MODE=logto` 时）、better-sqlite3、ego、必需配置、闲鱼真实商品读取失败 → `失败`，退出码 1；可选服务未起、心跳偏旧、费用汇总超过 24 小时 → `警告`，退出码 0；cua-driver 未安装 → `跳过`。不把 `skipped` 或未登录写成通过，也不为了凑全绿放宽判定。
+4. **服务检查同时看端口与健康接口。** 3000 走 `/api/health`；9400 带 `MEDIA_BRIDGE_TOKEN` 走 `/health`，401 视为 token 不匹配（失败）；9000 走根路径；9380 走 `/api/v1/system/version`；9621 走 `/health`；9381 走 `/v1/models`。Logto 走 `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`，不是根路径。运营循环与看门狗同时看 pid 与状态文件新鲜度（阈值 30 分钟）。
+5. **数据检查盯两件真会断的事。** `__drizzle_migrations` 条数与 `drizzle/meta/_journal.json` 比：落后 → 提示重启应用自动迁移并先备份；超前 → 明确写「数据库比代码新，不要回滚迁移」。运营主人 sub 从 `OPS_OWNER_SUB` 或 `status.json.ownerSub` 取，只显示掩码，检查 `users.state` 与 `user_roles` 是否仍有 owner / admin。
+6. **功能检查用真实数据，不用假数。** 闲鱼 `/api/v1/items` 读到真实条数才算通过，401 / 过期 / 无登录态为失败，0 件为警告；DeepSeek 费用读 `cost_snapshots` 最新一行（与 `/api/admin/costs/summary` 同源），显示余额与距今天数，超过 6 小时 / 24 小时为警告。Doctor 不主动刷新 token，避免体检带来副作用。
+7. **手册里的命令必须真实存在。** `package.json` 新增 `doctor` 与 `ops:loop`；其余只引用已有脚本或脚本文件（`media:*`、`xianyu:auth`、`admin:grant`、`autostart.ps1`、`install-autostart.ps1`、`infra/*/start.ps1`、`docker compose`）。`.env.example` 补 `OPS_OWNER_SUB` 与 `XIANYU_ADMIN_USERNAME` / `XIANYU_ADMIN_PASSWORD` 三个键名占位，便于换机时知道要补什么。
+8. **故障手册只写真实踩过的坑。** 每条按「症状 → 原因 → 修复」写：dev 编译 worker 崩溃（`data/ops/dev.log` 的 `Jest worker ... WorkerError`）、迁移落后（`no such table: structure_samples` / `no such column: structure_template_ids`）、`localhost` 与 `127.0.0.1` 的 Cookie 隔离与 Logto 回调、闲鱼 token 失效、公众号 robots、端口占用、原生模块不可编译，另补可选工具缺失与循环 / 看门狗停摆。迁移部分明确 RAGFlow / Logto 数据在 Docker 命名卷里，不在 `data/` 目录。
+
+### 后果
+
+- 本机实跑 `npm run doctor`：28 项全部通过、0 警告、0 跳过，退出码 0。真实读数包括：Node v24.19.0、better-sqlite3 13.0.3、ffmpeg 9.0.2、edge-tts 7.3.1、ego-browser 0.6.4.33、cua-driver 0.73.7、数据库 5.8 MB / 迁移 53 / 53（最新 `0052_publish_divergence`）、3000 / 9400 / 9000 / 9380 / 9621 / 9381 全部在线、Logto OIDC 可达、运营循环心跳 4 分钟前、看门狗 8 分钟前、闲鱼真实读到 9 条在售商品、DeepSeek 余额 ¥47.25 / 2 小时前。
+- 发现的真实缺口（已写入手册，不当作通过）：换机会丢的三类东西是 `data/`（SQLite、token、上传与成片）、`.env.local`（全部本机密钥）和 Docker 命名卷（RAGFlow / Logto）；ego 平台登录态、闲鱼 token、公众号人工发表都不会跟着代码走。
+- 手册的 §4.2 与 §4.1 用本机日志里的真实错误串做症状，不靠猜测；如果以后 Next.js 不再用 `Jest worker` 文案，doctor 与手册需要同步更新。
+- 不新增迁移、不改业务表、不改页面与 API；`npm run doctor` 在没有 `.env.local` 或数据库时也能运行并给出失败原因。
+
+### 不做
+
+不新增自动修复（doctor 只报告）；不自动刷新闲鱼 token、不自动登录平台、不改 `.env.local`；不把任何真实密钥、token、账号或 Cookie 写进仓库、文档、测试或日志；不做真实平台登录验证；不改业务逻辑、首页入口、既有 API 契约；不 push 远程仓库；不开始阶段 6。

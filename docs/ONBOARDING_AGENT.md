@@ -1,0 +1,642 @@
+# ONBOARDING_AGENT.md · 迁移与 AI 快速上手手册
+
+> 读者：换电脑后的你本人，以及第一次接触这个仓库、可能并不聪明的 AI。
+> 目标：30 分钟内判断「这台机器能不能把整个流程跑起来」；跑不起来时，按症状找到原因。
+> 先跑 `npm run doctor`。它是本手册的自动版；每一项的建议都指向下面的章节。
+
+- 手册版本：2026-12-10（ADR-118）
+- 权威状态：`plan.md` 的「后续工作」、`docs/22_TODO.md`、`docs/03_DECISIONS.md`
+- 工作约束：`AGENTS.md`、`skills/ai-native-philosophy/SKILL.md`
+- 本文只写操作，不写真实密钥、token、账号密码、Cookie、平台会话。
+
+---
+
+## §1 一页总览
+
+### 1.1 业务闭环
+
+这条闭环是「需求 → 内容 → 交付 → 运营 → 数据 → 再反哺需求」。六个环节都能由人点，也都能由 Agent 或定时任务推进；哪一步断了，后面的数据就不完整，但前面的数据不会坏。
+
+| 环节 | 做什么 | 人从哪里进 | Agent / 定时任务 |
+|------|--------|-----------|------------------|
+| ① 需求主题 | 收集题目、判断值不值得做 | `/admin/demand-topics`：自己补一条、审核通过 / 拒绝、选题雷达、领域词云 | 抖音热点词 + X 搜索（缺密钥跳过）、选题雷达、AI 热点、内容抓取、评论转需求 |
+| ② 知识包 | 已通过的需求生成可交付的知识包 | `/admin/generated-packs`：生成、查看正文与来源 | 运营循环每天最多自动装配 1 次（可关）；生成后自动进外库草稿 |
+| ③ 交付与经营 | 定价、上架、交付、记账、看成本 | `/admin/delivery`：上架到闲鱼、订单归因、收入、经营开支、模型成本 | 每 10 分钟同步订单、存排名快照、拉 DeepSeek 余额与用量 |
+| ④ 自媒体运营 | 一期内容发到小红书 / 抖音 / 公众号 | `/admin/media`：起期、写文案、发布、排期、评论、指标、视频工位 | 自动排期、到点发布、评论采集、指标采集、视频指标采集 |
+| ⑤ 数据回流 | 阅读 / 点赞 / 评论 / 成交回来 | `/admin/media`「数据反馈」、`/admin/delivery` 销售反馈 | 每天固定窗口自动采集；人工可补登 |
+| ⑥ 反哺 | 用数据改选题、关键词与模板 | 词云点词 → 雷达关键词；反馈页看建议 | 每周反馈分析只给建议，不自动改模板、不改评分 |
+
+**只有三件事必须人来做：** 扫码 / 密码登录平台、公众号最后点「发表」、决定要不要花钱（订购、充值、改价）。
+
+### 1.2 服务清单
+
+| 服务 | 端口 | 作用 | 启动 | 不可用时 |
+|------|------|------|------|----------|
+| Next.js 应用 | 3000 | 页面、API、管理员后台 | `npm run dev`，或 `npm run build` 后 `npm run start` | 全站不可用；`GET /api/health` 可判活 |
+| 媒体桥 | 9400 | 本机 ego 浏览器代发小红书 / 抖音、填公众号、只读采集 | `npm run media:bridge` | 自动发布与自动采集记 `skipped` / `manual`，人工流程不受影响 |
+| 闲鱼本机工具 | 9000 | 真实上架、商品列表、订单、擦亮 | 按该工具自己的 README / Docker 启动，端口必须是 9000 | 订单同步、商品读取、工具侧发布不可用；收入可手工记 |
+| RAGFlow | 9380（Web 18080） | 内容底座：上传、解析、检索、下载 | `docker compose -f infra/ragflow/docker-compose.yml up -d` | 上传 / 解析 / 检索降级，资产与工作流仍可用 |
+| LightRAG | 9621 | 知识图谱服务 | `powershell -ExecutionPolicy Bypass -File infra/lightrag/start.ps1` | 图谱页显示「未连接」，其余功能不受影响 |
+| 本地 embedding | 9381 | RAGFlow / LightRAG 共用的向量服务 | 同上，`infra/lightrag/start.ps1` 会一起拉起 | 向量化与图谱构建不可用 |
+| Logto | 3001（控制台 3002） | 身份登录 | `docker compose -f infra/logto/docker-compose.yml up -d` | `AUTH_MODE=logto` 时无法登录；`mock` 模式不受影响 |
+| 运营循环 | 无端口 | 每 10 分钟一轮：订单、需求、发布、采集、成本 | `npm run ops:loop`，或 `scripts/autostart.ps1` | 自动运营停止；页面手用照常 |
+| 保活看门狗 | 无端口 | 每 10 分钟检查运营循环心跳，连续失败提醒 | `npm run ops:watchdog`，或 `scripts/autostart.ps1` | 循环停了没人提醒 |
+| SQLite | 无端口 | 全部业务数据 `data/app.db` | 首次访问自动建库并迁移 | 全站不可用 |
+
+一次拉起本机依赖（不含 9000 闲鱼工具）：
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -App
+```
+
+只检查、不启动：
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
+```
+
+### 1.3 常用命令
+
+| 命令 | 用途 |
+|------|------|
+| `npm run doctor` | 一键体检；失败项退出码 1 |
+| `npm run dev` / `npm run build` / `npm run start` | 应用开发 / 构建 / 生产启动 |
+| `npm run media:bridge` | 启动 9400 媒体桥 |
+| `npm run media:check` | 只打印桥接能力与配置，不起服务 |
+| `npm run media:login` | 在 ego lite 的 `media-publish` Space 打开小红书 / 公众号登录页 |
+| `npm run ops:loop` | 前台启动运营循环（看日志用） |
+| `npm run ops:watchdog` | 前台启动看门狗 |
+| `npm run xianyu:auth` | 用 `.env.local` 的账号密码重新初始化闲鱼 token |
+| `npm run xianyu:page-login` | 把现有闲鱼 token 写进 ego lite 的工具页面 |
+| `npm run admin:grant -- <sub>` | 离线恢复某个 Logto 账号的 owner / admin 角色 |
+| `npm run costs:verify` | 只读核对费用数据一致性 |
+| `npm run delivery:map-orders` | 订单按商品映射回填（默认 dry-run，`-- --apply` 才写库） |
+| `npm run media:visuals` | 重建当前内容的封面 / 配图 |
+| `npm run lint` / `npm run typecheck` / `npm run test` | 质量门 |
+| `npm run check:theme` / `npm run check:contrast` / `npm run verify` | 主题、对比度、综合检查 |
+| `npm run build` | 生产构建 |
+
+> `npm run test` 在这台机器上可能因并行内存压力 OOM。稳定跑法：
+> `node node_modules/vitest/vitest.mjs run --maxWorkers=2`
+
+---
+
+## §2 从零启动路线（30 分钟内可检查）
+
+### 2.1 装依赖与系统工具
+
+1. Node.js **20.9 或更高**（Next.js 16 要求）。本机实测 Node 24 可用。
+2. npm 自带即可。
+3. 需要内容底座时：Docker Desktop。
+4. 需要 LightRAG 时：Python 虚拟环境（`infra/lightrag/.venv` 随项目目录一起迁移）。
+5. 可选：`ffmpeg`（视频合成 / 录屏分析）、`edge-tts`（视频配音，缺失回退 Windows SAPI）、ego lite（发布与采集必需）、cua-driver（可选 GUI 自动化）。
+
+安装依赖：
+
+```bash
+npm install
+```
+
+**不要先删 `node_modules`。** 从旧机器复制过来时，同操作系统、同 Node 大版本通常可直接用；版本不一致时先 `npm install`，失败再按 §4.7 处理。
+
+验证：
+
+```bash
+npm run doctor
+```
+
+`环境` 一栏全通过或只有 ffmpeg / edge-tts / cua-driver 的警告，就可以继续。
+
+### 2.2 配置 `.env.local`
+
+`.env.example` 只有键名和占位符，可以直接复制成 `.env.local`：
+
+```bash
+cp .env.example .env.local
+```
+
+Windows PowerShell 用：
+
+```powershell
+Copy-Item .env.example .env.local
+```
+
+已有 `.env.local` 时**不要覆盖**。迁移时它属于要单独安全搬运的本机文件。
+
+最少要理解的键：
+
+| 键 | 必填 | 怎么拿 / 填什么 | 说明 |
+|----|------|----------------|------|
+| `APP_URL` | 是 | `http://localhost:3000` | 必须与 Logto 控制台登记的 Redirect URI 主机一致 |
+| `AUTH_MODE` | 是 | `logto`（正式）或 `mock`（本机开发） | `logto` 时下面四个 `LOGTO_*` 必填 |
+| `LOGTO_ENDPOINT` | logto 时 | `http://localhost:3001` | Logto 服务地址 |
+| `LOGTO_APP_ID` | logto 时 | Logto 控制台 → 应用 → 你的应用 | 不是账号密码 |
+| `LOGTO_APP_SECRET` | logto 时 | 同上 | 只在 `.env.local` |
+| `LOGTO_COOKIE_SECRET` | logto 时 | 自己生成 32 字节以上随机串 | 不要与 `SETTINGS_ENC_KEY` 复用 |
+| `SETTINGS_ENC_KEY` | 是 | 自己生成 32 字节以上随机串 | 加密 settings 表里的大模型配置；换掉后旧密文作废 |
+| `ADMIN_SUBS` | 建议 | 你的 Logto `sub`，逗号分隔 | 只在库里没有 active owner 时作为引导 |
+| `OPS_OWNER_SUB` | 建议 | 你的 Logto `sub` | 运营循环的主人身份；必须是 `users` 表里 active 的 owner / admin |
+| `DATABASE_PATH` | 否 | 留空 = `data/app.db` | 迁移时如换路径，记得同步备份 |
+| `MEDIA_BRIDGE_TOKEN` | 是 | 自己生成随机串 | 桥接只接受带这个 token 的工单；桥接进程与应用必须一致 |
+| `RAGFLOW_BASE_URL` | 否 | `http://localhost:9380` | 不填则内容链路降级 |
+| `RAGFLOW_API_KEY` | 否 | RAGFlow Web UI 用户设置里生成，`ragflow-` 前缀 | 不是登录密码 |
+| `RAGFLOW_DATASET_ID` / `RAGFLOW_DATASET_NAME` | 否 | 二选一；名称默认 `pakp-content` | 优先 ID |
+| `LIGHTRAG_BASE_URL` | 否 | `http://127.0.0.1:9621` | 不填则图谱降级 |
+| `LIGHTRAG_API_KEY` | 否 | `infra/lightrag` 的本机配置 | 不是账号密码 |
+| `XIANYU_BRIDGE_BASE_URL` | 否 | `http://127.0.0.1:9000` | 闲鱼工具地址 |
+| `XIANYU_BRIDGE_TOKEN` | 否 | 闲鱼工具签发 | 优先读 `data/xianyu-auth.json`；这个键只作兜底 |
+| `XIANYU_ADMIN_USERNAME` / `XIANYU_ADMIN_PASSWORD` | 否 | 闲鱼工具的登录账号 | 只用于 token 失效后的自动重登；只在本机 |
+| `EGO_BROWSER_BIN` | 否 | `ego-browser.exe` 的完整路径 | 留空时从 PATH 找 `ego-browser` |
+| `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` / `WECHAT_MP_AUTHOR` | 否 | 认证公众号后台 | 不填就走「页面填写 + 人工发表」 |
+| `DOUYIN_CLIENT_KEY` / `DOUYIN_CLIENT_SECRET` / `X_BEARER_TOKEN` / `X_DEMAND_QUERY` | 否 | 抖音开放平台 / X 官方 | 不填时每日需求采集记 `skipped` |
+
+原则：
+
+- 只查键名与占位符；**任何真实值只写 `.env.local`，不进仓库、文档、日志、截图。**
+- 不确定的地址宁可留空，让系统按降级契约跳过，也不要猜一个地址。
+- 改完 `.env.local`，Next dev 会自动 reload；桥接、运营循环、看门狗需要重启才生效。
+
+### 2.3 数据库与迁移
+
+正常路径：**第一次访问应用时自动建库并执行 `drizzle/` 迁移**。迁移前会先备份整库为 `data/app.db.bak-<时间戳>`。
+
+迁移到新电脑：
+
+1. 先停掉应用、桥接、运营循环、看门狗。
+2. 复制整个项目目录，至少包括：
+   - `data/app.db`（以及同目录的 `-wal` / `-shm`，如果直接拷贝运行中的库）
+   - `data/ops/`（运营心跳、告警、发布登记）
+   - `data/xianyu-auth.json`（闲鱼登录态，属于本机机密）
+   - `data/uploads/`、`data/exports/`、`data/agent-output/`（附件、成片、生成物）
+   - `infra/lightrag/data/` 与 `infra/lightrag/models/`（图谱与本地模型）
+3. RAGFlow / Logto 的数据在 **Docker 命名卷**里，不在项目目录。换机器时二选一：
+   - 用 Docker 卷备份 / 恢复工具把 `ragflow_*`、`logto_*` 卷搬过去；
+   - 或者按各自 README 重新初始化，再重新上传内容。
+4. 新机器上启动应用，让迁移跑到最新；然后跑 `npm run doctor` 看「数据 → 迁移版本」。
+
+红线：
+
+- **不回滚迁移。** 数据库比代码新时，更新代码，不改数据库。
+- 不手写 SQL 改表。迁移失败就用自动备份恢复。
+- 同一时间只让一个进程做迁移（应用、脚本、运营循环不要同时抢）。
+
+### 2.4 启动顺序
+
+先起依赖，再起应用，最后起自动化：
+
+1. Docker Desktop 正常运行。
+2. Logto：
+   ```bash
+   docker compose -f infra/logto/docker-compose.yml up -d
+   ```
+3. RAGFlow：
+   ```bash
+   docker compose -f infra/ragflow/docker-compose.yml up -d
+   ```
+4. LightRAG + embedding：
+   ```bash
+   powershell -ExecutionPolicy Bypass -File infra/lightrag/start.ps1
+   ```
+5. 闲鱼工具 9000：按该工具自己的说明启动，确认端口是 9000。
+6. 媒体桥：
+   ```bash
+   npm run media:bridge
+   ```
+7. 运营循环：
+   ```bash
+   npm run ops:loop
+   ```
+   或用自启脚本统一拉起。
+8. 看门狗：
+   ```bash
+   npm run ops:watchdog
+   ```
+9. 应用：
+   ```bash
+   npm run dev
+   ```
+   生产：`npm run build` → `npm run start`。
+
+为什么是这个顺序：应用启动会迁移数据库；运营循环会调媒体桥；看门狗只检查运营循环心跳，放最后。闲鱼工具独立，只要在运营循环第一轮之前起来即可。
+
+上面 4–9 步每条命令都会占用当前终端；实际启动时每步单独开一个终端，或者直接用 `scripts/autostart.ps1` 在后台拉起。首次使用 Docker 服务前，先按 `infra/logto/README.md` 与 `infra/ragflow/README.md` 准备各自的 `.env`（含数据库密码），不要提交这些 `.env`。
+
+开机自启：
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/install-autostart.ps1
+```
+
+换机器后快捷方式要重装，旧的路径不会自动跟着走。
+
+### 2.5 逐项验证
+
+按顺序做，任何一步失败先停：
+
+1. **体检**
+   ```bash
+   npm run doctor
+   ```
+   失败项必须修；警告项对应功能会降级，逐条看建议。
+2. **依赖自检**
+   ```bash
+   powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
+   ```
+   看每个端口的 up / down；脚本会跳过已在运行的服务，不会起第二份。
+3. **桥接能力自检**
+   ```bash
+   npm run media:check
+   ```
+   确认 `token`、`ego`、`wechatMode`、自愈开关符合预期。
+4. **应用**
+   浏览器打开 `http://localhost:3000`，用管理员账号登录；左侧能看到「系统」和「运营」。
+5. **后台四条主路**
+   - `/admin/demand-topics` 能打开，待审核列表有数据或至少不报错；
+   - `/admin/generated-packs` 能列出已生成知识包；
+   - `/admin/delivery` 能看到订单、收入、模型成本；
+   - `/admin/media` 能看到运营状态、登录状态、最近发布。
+6. **质量门**
+   ```bash
+   npm run verify
+   npm run lint
+   node node_modules/vitest/vitest.mjs run --maxWorkers=2
+   npm run build
+   ```
+
+---
+
+## §3 登录态清单
+
+登录态都不在数据库里，也不在仓库里。它们分三类：Logto 账号、本机工具 token、ego 浏览器里的平台会话。
+
+### 3.1 Logto（owner sub）
+
+**是什么**
+
+- 登录应用用 Logto；`users.sub` 是 Logto 用户 ID。
+- `user_roles` 决定谁是 `owner` / `admin`。
+- 运营循环用 `OPS_OWNER_SUB` 启动，要求这个 sub 是 `users` 表里 active 的 owner / admin，否则拒绝启动，不写假审计。
+- `ADMIN_SUBS` 只是在「库里没有 active owner」时作为引导白名单。
+
+**怎么判断有效**
+
+- 浏览器能登录，侧栏显示账号与「系统」。
+- `npm run doctor` 的「数据 → 运营主人 sub」为通过。
+- `data/ops/status.json` 里有 `ownerSub`，且运营循环心跳新鲜。
+
+**怎么恢复**
+
+- 忘记密码：进 Logto 控制台（3002）重置，或让账号本人走登录页找回。这一步需要人。
+- 账号存在但没角色：`npm run admin:grant -- <sub>`（只做加法，不删数据）。
+- 账号不存在：先用该账号登录一次应用，让 `users` 行建立，再 `npm run admin:grant -- <sub>`。
+- 换了新机器但沿用了旧库：sub 通常不变；若重建了 Logto，sub 会变，需要重新登录并用新 sub 执行 `admin:grant`，同时更新 `.env.local` 的 `OPS_OWNER_SUB`。
+
+### 3.2 闲鱼本机工具（9000）
+
+**是什么**
+
+- 真实上架、订单同步、商品列表都走本机工具，不走闲管家官方接口。
+- 登录态优先读 `data/xianyu-auth.json`（access + refresh），文件不存在才用 `XIANYU_BRIDGE_TOKEN`。
+- refresh 失败时，若 `.env.local` 配了 `XIANYU_ADMIN_USERNAME` / `XIANYU_ADMIN_PASSWORD`，会用密码自动换新 token；失败后 5 分钟内不重复尝试。
+
+**怎么判断有效**
+
+- `npm run doctor` 的「功能 → 闲鱼 /api/v1/items」能读到真实商品数。
+- `/admin/media` 的「登录状态」里闲鱼一项为已登录。
+- `/admin/delivery` 的订单同步不是持续的未授权错误。
+
+**怎么恢复**
+
+- 先确认 9000 在跑、`.env.local` 的地址正确。
+- 有密码配置时：`npm run xianyu:auth`。
+- 需要把新 token 写进 ego 里的工具页面：`npm run xianyu:page-login`。
+- 工具要求扫码 / 验证码时：人打开工具页面扫码登录，再跑上面两条命令之一。
+- 不要把 token、密码写进文档、日志、截图或提交记录。
+
+### 3.3 ego 浏览器（小红书 / 抖音 / 公众号 / 视频号）
+
+**是什么**
+
+- 发布、登录检测、评论采集、指标采集、公众号页面填写、DeepSeek 用量页读取，都在本机 ego lite 的 `media-publish` Space 里，用真实浏览器登录态。
+- 平台库不存 Cookie / 会话 / 密码；换机器必须重新登录。
+
+**怎么判断有效**
+
+- `/admin/media` 的「登录状态」逐项显示：小红书、抖音、公众号、视频号（未接入的显示未知或 missing）。
+- `npm run doctor` 只证明 ego 程序在，不证明平台已登录。
+- 真实发布前会做预检；明确未登录的平台会被跳过并提醒，未知不拦截。
+
+**怎么恢复**
+
+1. 确认 `npm run doctor` 的「环境 → ego lite」通过。
+2. 跑：
+   ```bash
+   npm run media:login
+   ```
+   它会在 ego 窗口打开小红书创作页与公众号后台；人在窗口里扫码 / 输密码。
+3. 抖音：第一次发布时桥接会打开登录页；也可以先在 ego 里打开创作者中心登录。扫码这一步必须人做。
+4. 公众号：页面填写可以自动，**最后「发表」永远由人点**；发表后到 `/admin/media` 点「登记已发布」填稳定链接。
+5. 登录状态页点「立即刷新」重新探活；页面有冷却时间，等一会儿再点。
+
+### 3.4 DeepSeek 平台
+
+**是什么**
+
+- 余额：用现有 DeepSeek Key 调官方接口，不依赖浏览器。
+- 逐日用量：桥接只读打开 `platform.deepseek.com/usage`，依赖 ego 里的 DeepSeek 登录态。
+- 费用汇总接口是 `GET /api/admin/costs/summary`，页面在 `/admin/delivery` 的「模型成本 / 花费」。
+
+**怎么判断有效**
+
+- `npm run doctor` 的「功能 → DeepSeek 费用汇总」有近期快照，显示余额。
+- `/admin/delivery` 能看到最后更新时间与来源。
+- `data/ops/status.json` 的 `modelCost.login` 为 `ok`。
+
+**怎么恢复**
+
+- 余额失败：检查「系统 → 大模型」里的 Key 与地址，或 `.env.local` 的 `OPENAI_API_KEY` / `OPENAI_API_BASE`。
+- 用量页失败：在 ego 里打开 `https://platform.deepseek.com/usage` 登录一次；账号密码 / 扫码由人完成。
+- 只读采集失败会记 `skipped` 与原因，不会伪造数字；余额部分仍可单独成功。
+
+---
+
+## §4 故障手册（症状 → 原因 → 修复）
+
+### 4.1 dev 编译 worker 崩溃
+
+**症状**
+
+- `/workspace` 反复 307 / 500；`data/ops/dev.log` 出现：
+  `Error: Jest worker encountered 2 child process exceptions, exceeding retry limit`
+  以及 `type: 'WorkerError'`。
+- `/api/health` 却还是 200，容易误判「服务正常」。
+
+**原因**
+
+Next dev 的渲染 worker 子进程崩了。常见触发是页面代码查询了当前数据库没有的表 / 列（迁移落后，见 §4.2），也可能是原生模块、Node 版本或内存问题。worker 重试两次后放弃，后续请求继续 500。
+
+**修复**
+
+1. 在日志里往上找第一条 `页面渲染失败`，看是不是 `no such table` / `no such column`。是 → 先按 §4.2 处理。
+2. 不是迁移问题：停掉 dev（Ctrl+C），只删 `.next` 缓存，再 `npm run dev`。不要删 `data/` 或 `node_modules`。
+3. 仍然复现：核对 Node 版本（§2.1）与 better-sqlite3（§4.7）。
+
+### 4.2 迁移落后于 dev server
+
+**症状**
+
+- 页面报 `SqliteError: no such table: structure_samples` 或 `no such column: structure_template_ids`。
+- `/admin/media` 打不开或渲染 worker 崩溃（§4.1）。
+- `npm run doctor` 显示「已应用 x / y 条，落后 N 条」。
+
+**原因**
+
+代码里已经有新迁移，但当前数据库还没应用。dev server 在启动时已经建过数据库单例；新迁移文件是在它运行期间加进来的，这个进程不会自动重新迁移。也可能是另一个旧进程 / 脚本先打开了数据库。
+
+**修复**
+
+1. 停掉所有会碰数据库的进程：dev、运营循环、看门狗、临时脚本。确保只有一个写者。
+2. 重新启动应用或运营循环，让 `openDatabase` 执行迁移；迁移前会自动备份 `data/app.db.bak-*`。
+3. 再跑 `npm run doctor` 确认「迁移版本」到最新。
+4. 迁移失败：不要手改表；用最近的 `.bak` 恢复，再查失败原因。
+5. 预防：拉到带新迁移的代码后，重启应用、桥接、运营循环，不要只热更新页面。
+
+### 4.3 localhost 与 127.0.0.1 的 Logto cookie
+
+**症状**
+
+- 登录跳回后仍是未登录，或反复跳登录页。
+- 从 `127.0.0.1:3000` 打开时，`localhost:3000` 登录过的会话不见了。
+- dev 控制台出现：`Blocked cross-origin request to Next.js dev resource ... from "127.0.0.1"`。
+
+**原因**
+
+Cookie 按主机名隔离。`localhost` 与 `127.0.0.1` 是两个不同主机，一个上面设置的会话 Cookie 不会发给另一个。Logto 的 Redirect URI 也要求与登记值逐字一致。
+
+**修复**
+
+1. 统一用 `http://localhost:3000` 打开应用，与 `APP_URL` 保持一致。
+2. Logto 控制台登记的回调地址必须是 `http://localhost:3000/api/logto/sign-in-callback`。
+3. 如果确实要改用 `127.0.0.1`：把 `APP_URL` 与 Logto Redirect URI 一起改成 `http://127.0.0.1:3000/...`，清掉旧 Cookie 后重新登录。
+4. dev 的 `allowedDevOrigins` 字体告警只是开发资源的跨源限制，不是登录失败的根因；统一主机名后自然消失。
+
+### 4.4 闲鱼 token 失效
+
+**症状**
+
+- `/admin/delivery` 订单同步持续未授权；`/admin/media` 登录状态里闲鱼未登录。
+- `npm run doctor` 的「功能 → 闲鱼 /api/v1/items」失败：token 过期 / 未被接受。
+- 工具日志返回 `401` 或 `Not authenticated`。
+
+**原因**
+
+access token 过期；refresh token 也过期或被吊销；工具重启后换了签发密钥；账号密码改了；`data/xianyu-auth.json` 被旧文件覆盖。
+
+**修复**
+
+1. 确认 9000 在跑、`XIANYU_BRIDGE_BASE_URL` 正确。
+2. 配了 `XIANYU_ADMIN_USERNAME` / `XIANYU_ADMIN_PASSWORD` 时，运行中的应用会自动重登（5 分钟冷却）；也可以手动：
+   ```bash
+   npm run xianyu:auth
+   ```
+3. 需要在 ego 工具页面恢复登录：
+   ```bash
+   npm run xianyu:page-login
+   ```
+4. 工具要求扫码 / 验证码：人进工具页面完成，再跑上面的命令。
+5. 最后用 `npm run doctor` 确认能读到真实商品数。不要手改 token 文件，不要把 token 贴进聊天或文档。
+
+### 4.5 公众号 robots 限制
+
+**症状**
+
+- `/admin/capture` 里公众号关键词抓取永远是 `skipped` / `failed`。
+- 抓取结果出现 18KB 左右的「环境异常 / 完成验证」页面。
+- 每天运行记录固定有一条公众号跳过原因。
+
+**原因**
+
+`mp.weixin.qq.com/robots.txt` 是 `Allow: /$` + `Disallow: /`，不允许自动抓正文；公众号也没有公开搜索接口。用标明用途的抓取 UA 会收到验证页。按项目规则不伪装浏览器 UA、不绕验证码。
+
+**修复**
+
+- 不做自动搜索、不做每日抓取，这是设计，不是 bug。
+- 单篇文章：在 `/admin/capture` 粘贴链接，由本机桥接在 ego 里按真实登录态打开，读标题 / 作者 / 时间 / 正文，标注 `via=ego`。
+- 发布：桥接只填标题、正文、封面、合集，停在「发表」前；人点发表，再回 `/admin/media` 登记稳定链接。
+
+### 4.6 端口占用
+
+**症状**
+
+- 服务启动后立刻退出；日志有 `EADDRINUSE`。
+- `npm run doctor` 某个服务失败或异常；或页面连到旧版本代码。
+- 启了两个 dev / 两个桥接 / 两个运营循环。
+
+**原因**
+
+旧进程没退干净；`dev` 与 `start` 同时跑；Docker 服务映射了同一个宿主端口；验收脚本残留。
+
+**修复**
+
+1. 先看谁在跑：
+   ```bash
+   powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
+   ```
+2. 需要定位 PID 时（Windows）：
+   ```bash
+   netstat -ano | findstr :3000
+   ```
+   确认是本项目的进程后再结束；不确定的进程不要杀。
+3. 不要为了绕端口占用随便改端口；改了要同步 `.env.local`、桥接、页面与 Logto 回调。优先清理旧进程。
+4. 2000 / 3001 / 9380 等端口不要被其他项目占用；Logto 控制台是 3002。
+
+### 4.7 原生模块不可编译
+
+**症状**
+
+- `npm install` 或 `npm run doctor` 报：
+  `Could not locate the bindings file`、`node-gyp`、`MSB`、`gyp ERR`。
+- `better-sqlite3` 不能 require，应用一启动就崩。
+
+**原因**
+
+当前 Node 版本 / 架构没有可用的预编译二进制；Windows 缺 C++ 构建工具或 Python；`node_modules` 从不同操作系统 / 不同 Node 大版本直接拷过来。
+
+**修复**
+
+1. 统一用 Node 20.9+ 的 64 位版本；不要混用 32 位 Node。
+2. 优先重装依赖：
+   ```bash
+   npm install
+   ```
+3. 仍失败时重建原生模块：
+   ```bash
+   npm rebuild better-sqlite3
+   ```
+4. Windows 需要编译时，安装 Visual Studio Build Tools（含「使用 C++ 的桌面开发」）和 Python 3，再重试。
+5. **不要删 `data/`。** 只有在 `node_modules` 确实损坏、且已确认可以重装时，才把它改名放到一边再 `npm install`；不要直接清空。
+
+### 4.8 可选工具缺失（ffmpeg / edge-tts / ego / cua-driver）
+
+**症状**
+
+- `npm run doctor` 出现「可选工具」警告。
+- 视频工位「生成成片」失败；或配音回退成系统 SAPI。
+- 发布 / 登录检测报找不到 ego。
+
+**原因**
+
+工具没装、不在 PATH、或配置的路径不对。
+
+**修复**
+
+- `ffmpeg`：装好并加入 PATH，`ffmpeg -version` 能输出。
+- `edge-tts`：按 edge-tts 官方说明安装（Python 包），`edge-tts --version` 能输出；缺失时视频仍可用 SAPI 回退。
+- `ego lite`：安装后在 `.env.local` 写 `EGO_BROWSER_BIN=<ego-browser.exe 完整路径>`，或确保 `ego-browser` 在 PATH。
+- `cua-driver`：可选，只影响 GUI 自动化；没有就保持「跳过」。
+
+### 4.9 运营循环 / 看门狗没在跑
+
+**症状**
+
+- `npm run doctor` 的「服务 → 运营循环 / 看门狗」警告。
+- `/admin/media` 显示离线；`data/ops/status.json` 的 `lastTickAt` 很旧。
+- 到点没有自动发布、没有采集、没有提醒。
+
+**原因**
+
+开机后没拉起；`autostart.ps1` 没装或路径变了；运营循环因 owner sub 无效、数据库被锁、端口冲突退出；看门狗单独被杀。
+
+**修复**
+
+1. 先看日志：
+   `data/ops/loop.err.log`、`data/ops/loop.out.log`、`data/ops/watchdog.err.log`。
+2. owner sub 错误 → §3.1。
+3. 数据库 locked → 停掉重复进程，只留一个应用与一个循环。
+4. 手动前台跑一次看完整错误：
+   ```bash
+   npm run ops:loop
+   ```
+5. 恢复：
+   ```bash
+   powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1
+   ```
+6. 换机器后重装自启：
+   ```bash
+   powershell -ExecutionPolicy Bypass -File scripts/install-autostart.ps1
+   ```
+
+---
+
+## §5 铁律
+
+违反任意一条，都可能造成不可恢复的数据或账号损失。
+
+1. **不删数据。** `data/app.db`、`data/app.db.bak-*`、`data/uploads/`、`data/exports/`、`data/agent-output/`、`data/ops/` 都不删。
+2. **不 `docker compose down -v`。** `-v` 会删命名卷，RAGFlow / Logto 的数据一起没。
+3. **不清 `node_modules`。** 用 `npm install` / `npm rebuild`；确需重装时先改名备份，不直接删。
+4. **不 push。** 未经主人明确同意，不推远程仓库；本项目的默认工作方式是提交到本地 `master`。
+5. **不回滚迁移。** 迁移只能向前；数据库比代码新时更新代码，不动数据库。
+6. **公众号永远人工点「发表」。** 桥接最多填到按钮前；不伪造发布成功，不写假 URL。
+7. **密钥只在本机。** `.env.local`、`data/xianyu-auth.json`、浏览器 Cookie 不入仓库、文档、日志、测试、截图。
+8. **平台库不存账号密码。** 平台登录态只留在 ego 本机；`.env.local` 的账号密码只用于本机自动重登。
+9. **不绕风控。** 不伪装 UA、不破解验证码、不登录他人账号、不批量轰炸、不搬运他人内容。
+10. **不把 `skipped` 写成成功。** 缺配置、未登录、页面改版都如实记录原因。
+11. **一次只让一个进程迁移数据库。** 迁移前自动备份，迁移后跑 `npm run doctor`。
+12. **不开始阶段 6。** 阶段 0–5 已结束；后续工作以 `docs/20_FOLLOWUP_BLUEPRINT.md` 与 `plan.md` 为准。
+
+---
+
+## §6 给下一个 AI 的 10 条最短指令
+
+1. **先跑 `npm run doctor`。** 失败项按 §7 找到手册章节；警告项先判断会不会影响当前任务。
+2. **按顺序读四份文件**：`AGENTS.md` → `goal.md` → `plan.md` → `skills/ai-native-philosophy/SKILL.md`。再按需读 `docs/20_FOLLOWUP_BLUEPRINT.md`。
+3. **动手前先分流**：【轻量】只写目标 / 改动 / 验证三行；【标准/复杂】走架构师 / 构建者 / 审查者 / 记录者四角色。
+4. **状态只看三处**：已完成进度在 `plan.md` 的「后续工作」；没做完的在 `docs/22_TODO.md`；为什么这么做在 `docs/03_DECISIONS.md`。
+5. **不改首页入口与核心链路。** 不删数据、不改评分规则、不改已有 API 契约；与原有行为不一致必须先升维报告并等确认。
+6. **改动后按这个顺序验证**：
+   `npm run typecheck` → `npm run lint` → `node node_modules/vitest/vitest.mjs run --maxWorkers=2` → `npm run build`；涉及样式再跑 `npm run check:theme` / `npm run check:contrast`。
+7. **真实服务行为以 doctor + 页面实测为准。** 单测通过不等于平台已登录、发布已成功；`skipped`、`manual`、`unknown` 都不是成功。
+8. **迁移到新机器时**先读 §2，备份 `data/` 与 `.env.local`，按 §2.4 顺序启动，再跑 §2.5 逐项验证。
+9. **任务记录写三处**：变更写 `docs/05_CHANGELOG.md`；新决定写 `docs/03_DECISIONS.md` 的 ADR；进度写 `plan.md` 的「后续工作」。反复踩的坑写 `solutions.md`。
+10. **卡住时不要硬改细节。** 同一处改 ≥3 次、两个方案互掐、规则越加越乱，按 `AGENTS.md` 的【卡点】格式输出升维报告。
+
+---
+
+## §7 doctor 检查项与手册对照
+
+| doctor 检查项 | 结果含义 | 手册章节 |
+|---------------|----------|----------|
+| 环境 → 系统与 Node | Node 低于 20.9 为失败 | §2.1 |
+| 环境 → 依赖已安装 | 缺关键包为失败 | §2.1 |
+| 环境 → better-sqlite3 | 原生模块不能 require 为失败 | §4.7 |
+| 环境 → ffmpeg | 缺失为警告 | §4.8 |
+| 环境 → edge-tts | 缺失为警告 | §4.8 |
+| 环境 → ego lite | 缺失为失败（发布与采集不可用） | §3.3、§4.8 |
+| 环境 → cua-driver | 缺失为跳过（可选） | §4.8 |
+| 配置 → `.env.local` | 缺失为失败 | §2.2 |
+| 配置 → AUTH_MODE | 非 mock / logto 为失败 | §2.2 |
+| 配置 → 必需键 | 只查存在性；缺键为失败 | §2.2 |
+| 配置 → 管理员引导键 | 空值警告（新库首次需要） | §3.1 |
+| 配置 → 外部服务键 | 未配置为警告，按降级契约继续 | §2.2 |
+| 配置 → 回环地址一致 | localhost / 127.0.0.1 混用为警告 | §4.3 |
+| 配置 → `.env.example` | 缺必需键名为警告；文件不存在会按模板创建 | §2.2 |
+| 数据 → 数据库文件 | 缺失为失败 | §2.3 |
+| 数据 → 迁移版本 | 落后或超前为警告 | §4.2 |
+| 数据 → 运营主人 sub | 不存在、停用、无角色为警告 | §3.1 |
+| 服务 → 应用 3000 | 未监听或健康接口异常为失败 | §2.4、§4.6 |
+| 服务 → 媒体桥 9400 | 未起为警告；token 不符为失败 | §2.4、§2.2 |
+| 服务 → 闲鱼工具 9000 | 未起为警告 | §2.4、§3.2 |
+| 服务 → RAGFlow 9380 | 未起为警告（内容链路降级） | §2.4 |
+| 服务 → LightRAG 9621 | 未起为警告（图谱降级） | §2.4 |
+| 服务 → embedding 9381 | 未起为警告（向量化降级） | §2.4 |
+| 服务 → Logto | `AUTH_MODE=logto` 时不可达为失败 | §3.1 |
+| 服务 → 运营循环 | 未运行或心跳超 30 分钟为警告 | §4.9 |
+| 服务 → 看门狗 | 未运行或状态超 30 分钟为警告 | §4.9 |
+| 功能 → 闲鱼 `/api/v1/items` | 无登录态、token 过期 / 拒绝、读不到为失败；0 件为警告 | §3.2 |
+| 功能 → DeepSeek 费用汇总 | 超过 24 小时、状态异常、无快照为警告 | §3.4 |
+
+退出码：
+
+- 有「失败」→ `1`。先修失败项，再继续。
+- 只有「警告 / 跳过」→ `0`。对应功能降级，不影响启动。
