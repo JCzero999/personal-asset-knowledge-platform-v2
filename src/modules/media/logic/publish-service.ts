@@ -16,6 +16,13 @@ import {
 } from "./copy-service";
 import { getCollectionOwned, listCollections } from "./collection-service";
 import { getEpisode } from "./episode-service";
+import {
+  checkPlatformLogins,
+  notifyLoginBlocked,
+  type LoginBlockedPlatform,
+  type LoginStatusResult,
+} from "./login-status";
+import type { OpsNotifier } from "./ops-health";
 import { platformById } from "./platforms";
 import { publishedToday, readMediaSettings } from "./settings-service";
 import {
@@ -146,6 +153,45 @@ export interface PublishOutcome {
   staleRetried: number;
   reason: string | null;
   copies: CopyView[];
+  /** 发布前预检发现未登录、被跳过的平台（ADR-109）。 */
+  blocked?: LoginBlockedPlatform[];
+}
+
+/**
+ * 发布前登录预检（ADR-109）。只读检测目标平台；未登录返回 `missing`。
+ * 同一个执行周期内每个平台只检测一次，避免一期内多份文案重复开浏览器。
+ */
+export type PlatformLoginGuard = (
+  platform: MediaPlatformId,
+) => Promise<LoginStatusResult>;
+
+export function createPlatformLoginGuard(
+  db: AppDatabase,
+  ownerSub: string,
+  now: Date = new Date(),
+): PlatformLoginGuard {
+  const cache = new Map<MediaPlatformId, Promise<LoginStatusResult>>();
+  return (platform) => {
+    const cached = cache.get(platform);
+    if (cached) return cached;
+    const task = checkPlatformLogins(db, ownerSub, {
+      source: "pre-publish",
+      platforms: [platform],
+      now,
+    }).then((results) => results[0]);
+    cache.set(platform, task);
+    return task;
+  };
+}
+
+/** 预检本身失败时的降级：不拦截，记为 unknown，让发布照旧走并可重试。 */
+function unknownLogin(platform: MediaPlatformId, now: Date): LoginStatusResult {
+  return {
+    platform,
+    status: "unknown",
+    detail: "发布前登录预检失败，按未知处理，不拦截",
+    checkedAt: now.toISOString(),
+  };
 }
 
 /**
@@ -194,6 +240,10 @@ export async function publishEpisode(
     now?: Date;
     /** 自动配图；不传走生产路径，false 关闭，单测可注入假生成器。 */
     visuals?: EpisodeVisualGenerator | false;
+    /** 发布前登录预检；`false` 关闭，单测可注入固定结果。 */
+    loginGuard?: PlatformLoginGuard | false;
+    /** 未登录拦截通知渠道；不传按现有 OpsNotifier 链。 */
+    notifiers?: OpsNotifier[];
   } = {},
 ): Promise<PublishOutcome> {
   const now = options.now ?? new Date();
@@ -263,6 +313,11 @@ export async function publishEpisode(
   let skipped = 0;
   let staleRetried = 0;
   let reason: string | null = null;
+  const blocked: LoginBlockedPlatform[] = [];
+  const loginGuard =
+    options.loginGuard === undefined
+      ? createPlatformLoginGuard(db, actor.sub, now)
+      : options.loginGuard;
 
   for (const copy of copies) {
     if (copy.status === "published") {
@@ -293,6 +348,34 @@ export async function publishEpisode(
       skipped += 1;
       reason = reason ?? `${platform.name}今天已到每日上限 ${settings.dailyLimit} 条`;
       continue;
+    }
+
+    // 发布前只读检测目标平台登录态（ADR-109）：未登录就跳过该平台，
+    // 标记 paused + 原因，并通过现有通知链提醒去登录；绝不自动扫码或绕过。
+    // 检测失败 / unknown 不拦截，避免把「探不到」当成「没登录」。
+    if (loginGuard) {
+      let login: LoginStatusResult;
+      try {
+        login = await loginGuard(copy.platform);
+      } catch {
+        login = unknownLogin(copy.platform, now);
+      }
+      if (login.status === "missing") {
+        const detail = login.detail ?? "未登录";
+        setCopyStatus(db, copy.id, {
+          status: "paused",
+          error: `未登录，已跳过：${detail}`.slice(0, 300),
+          updatedAt: nowIso,
+        });
+        skipped += 1;
+        blocked.push({
+          platform: copy.platform,
+          label: platform.name,
+          detail: login.detail,
+        });
+        reason = reason ?? `${platform.name} 未登录，已跳过本次发布`;
+        continue;
+      }
     }
 
     // 自动发布必须有封面：图没生成出来就停在「等你点发布」，不把没图的内容交给桥接。
@@ -396,10 +479,25 @@ export async function publishEpisode(
       action: "media.publish.auto",
       targetType: "media_episode",
       targetId: episodeId,
-      detail: { published, manual, failed, skipped, staleRetried },
+      detail: {
+        published,
+        manual,
+        failed,
+        skipped,
+        staleRetried,
+        blockedPlatforms: blocked.map((item) => item.platform),
+      },
       createdAt: nowIso,
     });
   });
+
+  if (blocked.length > 0) {
+    // 通知渠道失败不影响发布结果；页面快照与文案原因已经留下。
+    await notifyLoginBlocked(blocked, {
+      notifiers: options.notifiers,
+      now,
+    }).catch(() => {});
+  }
 
   return {
     episodeId,
@@ -411,6 +509,7 @@ export async function publishEpisode(
     staleRetried,
     reason,
     copies: listCopies(db, episodeId),
+    blocked,
   };
 }
 
@@ -418,12 +517,21 @@ export async function publishEpisode(
 export async function dispatchDueEpisodes(
   db: AppDatabase,
   actor: ActorContext,
-  options: { bridge?: MediaBridge | null; now?: Date } = {},
+  options: {
+    bridge?: MediaBridge | null;
+    now?: Date;
+    loginGuard?: PlatformLoginGuard | false;
+    notifiers?: OpsNotifier[];
+  } = {},
 ): Promise<{ dispatched: number; outcomes: PublishOutcome[] }> {
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const settings = readMediaSettings(db, actor.sub);
   if (settings.publishMode !== "auto") return { dispatched: 0, outcomes: [] };
+  const loginGuard =
+    options.loginGuard === undefined
+      ? createPlatformLoginGuard(db, actor.sub, now)
+      : options.loginGuard;
 
   const due = db
     .select({ id: mediaEpisodes.id })
@@ -441,11 +549,13 @@ export async function dispatchDueEpisodes(
   for (const row of due) {
     const copies = listCopies(db, row.id);
     const unfinished = copies.filter((copy) => copy.status !== "published");
-    // 已经停在「等你点发布」的期不要每轮再开一次浏览器：manual 是人工确认位，
-    // 不是可自动重试的失败。修好登录 / 桥接后在页面点发布或重新排期即可。
+    // 已经停在「等你点发布」或「未登录已跳过」的期不要每轮再开一次浏览器：
+    // manual 是人工确认位，paused 是登录拦截位，都要人来处理后才重试。
     if (
       unfinished.length > 0 &&
-      unfinished.every((copy) => copy.status === "manual")
+      unfinished.every(
+        (copy) => copy.status === "manual" || copy.status === "paused",
+      )
     ) {
       continue;
     }
@@ -454,6 +564,8 @@ export async function dispatchDueEpisodes(
         bridge: options.bridge,
         mode: "auto",
         now,
+        loginGuard,
+        notifiers: options.notifiers,
       }),
     );
   }

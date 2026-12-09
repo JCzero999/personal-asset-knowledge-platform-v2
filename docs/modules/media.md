@@ -6,19 +6,40 @@
 
 ## 页面结构
 
-2026-12-08 起 `/admin/media` 带页内目录（ADR-088），按操作顺序分区：
+2026-12-09 起 `/admin/media` 按操作阶段分三段（ADR-109），首屏只有一行待办 / 待发 / 异常和三个 Tab，默认「生产」：
+
+- **生产**：结构模板、视频工位、内容与发布、线索与需求；
+- **发布**：选资产发布、登录状态、运行状态、运营规则、平台；
+- **数据**：今日概览、作品数据、数据反馈。
+
+Tab 只是显示分组，所有区块仍在同一页并保留原锚点（`#media-structures`、`#media-data` 等），旧深链会自动切到对应组；切换不丢表单与展开状态。页内目录按三段加小标题，右侧第二列导航不变。原有区块：
 
 1. **今日概览**：今日发布 / 阅读 / 互动 / 待处理线索，以及桥接与运营循环心跳；
 2. **选资产发布**（ADR-089）：内外库资产搜索与勾选、目标平台、立即发 / 排期，以及最近提交记录；
-3. **运行状态**：保活检查、当前故障与最近告警；
-4. **内容与发布**：公众号待发表清单、起一期表单、内容期列表。每期的多平台文案表可折叠，已发布期默认收起；
-5. **作品数据**：登记作品数据、近 7 天记录与合计、自动采集记录；
-6. **数据反馈**（ADR-096）：上次分析时间与窗口、各平台分桶统计表、建议列表、样本是否足够的提示，以及手动「立即分析」；
-7. **线索与需求**：录线索表单与线索箱；
-8. **运营规则**：发布方式、自动排期、评论读取、自动审核、数据反馈每周分析等开关，以及需求自动装配记录；
-9. **平台**：平台能力与状态表。
+3. **登录状态**（ADR-109）：七个平台 / 服务的登录或可用状态、上次检测、检测方式与去登录指引，见下节；
+4. **运行状态**：保活检查、当前故障与最近告警；
+5. **内容与发布**：公众号待发表清单、起一期表单、内容期列表。每期的多平台文案表可折叠，已发布期默认收起；
+6. **作品数据**：登记作品数据、近 7 天记录与合计、自动采集记录；
+7. **数据反馈**（ADR-096）：上次分析时间与窗口、各平台分桶统计表、建议列表、样本是否足够的提示，以及手动「立即分析」；
+8. **线索与需求**：录线索表单与线索箱；
+9. **运营规则**：发布方式、自动排期、评论读取、自动审核、数据反馈每周分析等开关，以及需求自动装配记录；
+10. **平台**：平台能力与状态表。
 
 目录在桌面 ≥1400px 常驻右侧，窄屏收成顶部横向条；只做页内定位，不改查询、发布、采集、审核与权限判断。
+
+## 登录状态与发布前预检（ADR-109）
+
+- **范围**：抖音、小红书、视频号、公众号、闲鱼（本机工具 9000）、RAGFlow、LightRAG。前五个是账号类平台，后两个是外部服务。
+- **状态**：`ok`（已登录 / 可用）、`missing`（未登录 / 鉴权失败）、`unknown`（读不到）。页面按平台显示「已登录 / 未登录 / 未知 / 可用」，并给出上次检测时间、检测方式、说明与去登录命令。拿不到就记 `unknown` 并写原因，不猜成未登录。
+- **检测方式**（全部只读）：
+  - 抖音 / 小红书 / 视频号 / 公众号：本机桥接 `POST /login-status`，在 ego lite 的 `media-publish` Space 里只读打开创作中心 / 发布页 / 公众号后台 / 视频号助手，判断是否跳到登录页或扫码页；不点击、不填表、不扫码。公众号配置了 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时按「官方凭据已配置」记已登录，说明里注明未校验接口可用性。
+  - 闲鱼：读 `data/xianyu-auth.json` 的 JWT 有效期，只读不续期；没有 token 记未登录，过期但还有 refresh token 记未知。
+  - RAGFlow：`GET /v1/system/version`；LightRAG：`GET /health`。200 记可用，401 / 403 记未登录，连不上记未知。没配置地址记未登录。
+  - 桥接未配置或连不上时，账号类平台统一记未知，说明「没有配置本机发布桥接」或「桥接不可达」，不拖垮页面和运营循环。
+- **存储**：`login_status_snapshots` 只追加不更新，字段为平台、检测时间、状态、说明（≤300 字）、来源（`ops-loop` / `manual` / `pre-publish`）；不存 Cookie、token 或页面内容。页面读每个平台最后一条，登录页另列最近 60 条历史。
+- **节奏**：运营循环每轮调用 `runDailyLoginSnapshot`，本机日历同一天已检测过就跳过；「立即刷新」60 秒冷却，进行中的请求合并。摘要写 `status.json` 的 `media.login`。
+- **发布前预检**：`publishEpisode` / `dispatchDueEpisodes` 接受 `loginGuard`，一轮内每个平台只探一次。目标平台明确 `missing` 时不执行该平台动作、不调桥接，文案状态置 `paused` 并写「未登录，已跳过：…」，计入 `skipped`，审计记 `blockedPlatforms`，同时用既有 `OpsNotifier` 提醒去登录；`unknown` 不拦截。全部文案已 `manual` / `paused` 的期不再被 tick 反复调度，修好登录后按原规则重新发布。
+- **边界**：不自动扫码、不续期登录、不绕风控；不把未知当未登录；公众号发表流程不变。
 
 ## 能力
 
@@ -130,7 +151,7 @@
 - 登录：首次需要在本机 ego lite 的 `media-publish` Space 扫码一次（`npm run media:login` 会同时打开小红书、公众号和抖音创作中心）。登录态只留在这个 Space，平台数据库不存账号密码或 Cookie。
 - 边界：只发布本系统生成的文案与图片；不批量、不多账号、不改平台资料；每轮沿用桥接既有节奏，一个工单一次；不做视频。作品数据采集是另一条只读路径，见下节。
 - 真实发布验证（2026-12-08）：修掉生成脚本的顶层 `return`、非法 `keep: true`、运行时没有 `absolute()` 三个问题后，用 `publishEpisode(..., { mode: "auto" })` 真实发出 `01M95BNJCGDTFNE03SRH5XDD9G` 的抖音图文（3 张图 + 标题 + 话题）。创作者中心「内容管理 → 作品」列表出现该作品，状态「审核中」；`external_url` 平台列表不暴露公开链接，记 `null`。桥接最初只认「发布成功」toast，会把跳到内容管理页的成功误判成失败，现已改为「跳到 `/content/manage` 且列表出现本标题」也算成功。证据 `docs/reviews/2026-12-08-douyin-u4.md`。
-- 生成脚本约束：桥接写出的 `.mjs` 由 ego lite 用 `await import(fileUrl)` 当 ES module 加载——顶层不能 `return`（要直接调用再 `process.exit`），不能依赖桥接进程里的 `absolute()`（路径在生成时先转绝对路径），`task.finish({ keep })` 只接受数组或 `"all"`，不能写 `true`。stdout 是异步管道，`emit` 后立刻 `process.exit` 会丢结果，必须留一个短暂 flush。十类脚本（小红书 / 抖音 / 公众号页面 / 评论 / 小红书指标 / 抖音指标 / 模型用量 / 雷达 / 公众号结构 / 小红书结构）由 `tests/scripts/media-bridge-scripts.test.ts` 用 `--dump-scripts` + `node --check` 守住。
+- 生成脚本约束：桥接写出的 `.mjs` 由 ego lite 用 `await import(fileUrl)` 当 ES module 加载——顶层不能 `return`（要直接调用再 `process.exit`），不能依赖桥接进程里的 `absolute()`（路径在生成时先转绝对路径），`task.finish({ keep })` 只接受数组或 `"all"`，不能写 `true`。stdout 是异步管道，`emit` 后立刻 `process.exit` 会丢结果，必须留一个短暂 flush。十三类脚本（小红书 / 抖音 / 公众号页面 / 评论 / 小红书指标 / 抖音指标 / 模型用量 / 雷达 / 公众号结构 / 小红书结构 / 抖音视频 / 视频号视频 / 登录状态）由 `tests/scripts/media-bridge-scripts.test.ts` 用 `--dump-scripts` + `node --check` 守住。
 
 ## 作品数据自动采集（ADR-084 / ADR-094）
 
@@ -174,10 +195,10 @@
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql`、`drizzle/0032_metrics_auto.sql` 与 `drizzle/0038_douyin_metrics.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`、`login_status_snapshots`。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql`、`drizzle/0032_metrics_auto.sql`、`drizzle/0038_douyin_metrics.sql` 与 `drizzle/0050_login_status.sql`。
 
 ## 相关
 
-- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082、ADR-084、ADR-085、ADR-094、ADR-096、ADR-101。
+- 决策：`docs/03_DECISIONS.md` ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-075、ADR-076、ADR-077、ADR-079、ADR-080、ADR-081、ADR-082、ADR-084、ADR-085、ADR-094、ADR-096、ADR-101、ADR-109。
 - 接口：`docs/06_API.md` 7.13。
 - 桥接与踩坑：`solutions.md`。

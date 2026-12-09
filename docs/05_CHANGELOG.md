@@ -1590,3 +1590,15 @@
 - **循环重启**：先停旧 `media-bridge / ops-loop / ops-watchdog`，按项目既有 `scripts/autostart.ps1` 的同一组启动命令拉起；发现脚本与手动启动短暂重复拉起两组进程，已停掉旧的一组，保留 pid 文件对应的 `loop=5940`、`watchdog=52152`。重启后 `status.json` 的 `loop_started_at=2026-12-08 17:38:54`（UTC，本机 01:38），新进程 `tick_count` 1→2（旧进程基线 148），`updated_at=2026-12-08 17:48:54`；`cost_snapshots` 新增 `2026-12-08T17:48:54.319Z`（DeepSeek 余额 1477 分、今日消耗 386 分）；`media.approved/scheduled/dispatched=0`、`assembly=skipped`、`pending-publish.days={}`，无发布动作。
 - **测试**：`tests/modules/capture.test.ts` 增至 18 条（ego 读取与标注、验证页跳过、桥接未配置跳过）；全量 151 文件通过 / 3 跳过，1629 条通过 / 5 跳过；lint 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度检查通过；`/admin/capture` 返回 200。
 - **未做**：不做公众号关键词搜索或每日自动抓取；不做 UA 伪装、失败直连回退或验证码绕过；不存密码 / Cookie；不下载视频；不改 B站链路、评分、收入、交付与发布；未删数据或文件。
+
+## 2026-12-09（运营页三段分组；登录状态页与发布前预检）
+
+- **决策**：新增 **ADR-109**，条目 50。运营页不删区块，按生产 / 发布 / 数据三段用 Tab 收起；首屏只留一行待办 / 待发 / 异常加三个 Tab，默认「生产」。所有旧锚点保留并可跨组跳转；右侧第二列导航与发布、生成逻辑不变。
+- **分组**：`src/lib/media-groups.ts` 声明三组与锚点；`src/components/media-tabs.tsx` 用隐藏 radio + CSS 控制可见性，所有面板常驻，切换不丢表单与展开状态；`AdminToc` 按新分组显示小标题并跳过隐藏目标。
+- **登录状态**：新增 `src/modules/media/logic/login-status.ts` 与 `drizzle/0050_login_status.sql`（`login_status_snapshots` 只增不删：平台、检测时间、`ok | missing | unknown`、说明、来源）。覆盖抖音 / 小红书 / 视频号 / 公众号 / 闲鱼（工具 9000）/ RAGFlow / LightRAG。账号类平台由桥接 `POST /login-status` 在 ego 里只读打开后台判断是否跳登录页；闲鱼读本地 token 有效期；RAGFlow / LightRAG 读只读接口。桥接没配 / 连不上 / 返回 `null` 记「未知」并写原因，不猜成未登录。
+- **页面**：`/admin/media` 发布组内嵌「登录状态」只读表与「立即刷新」（60 秒冷却），新增独立页 `/admin/media/login-status`（最新状态 + 最近 60 条历史）；新增 `GET /api/admin/media/login-status` 与 `POST` 刷新。
+- **调度**：运营循环 `runMediaTick` 每天（本机日历）检测一次，摘要写 `status.json` 的 `media.login`；桥接未配置时整轮记未知，不阻塞发布。
+- **发布前预检**：`publishEpisode` / `dispatchDueEpisodes` 支持 `loginGuard`，目标平台明确 `missing` 时不调桥接、文案置 `paused` 并写「未登录，已跳过」，审计记 `blockedPlatforms`，通过既有 `OpsNotifier` 提醒去登录；`unknown` 不拦截。全部文案已 `manual` / `paused` 的期不再被 tick 反复调度。
+- **真实库**：迁移 `0050` 已按既有 `openDatabase` 路径应用，备份 `data/app.db.bak-2026-12-09T06-12-07-963Z`，`__drizzle_migrations=51`，`login_status_snapshots` 已建好。
+- **测试与截图**：新增 `media-login-status.test.ts` 11 条，桥接脚本测试扩到 13 类（新增 `login_status`），迁移计数断言 50 → 51；全量 153 文件通过 / 3 跳过，1654 条通过 / 5 跳过；`lint` 0 error、`tsc --noEmit`、`npm run build`、主题 / 对比度通过。mock 实例截图核对三个 Tab 与登录页，1440 正常 / xl 字号均无横向溢出。
+- **未做**：截图里的登录状态是临时库夹具，不是真实平台探活结果；未对 ego / 各平台 / RAGFlow / LightRAG / 闲鱼发起真实登录检测。不删区块、不改发布与公众号流程、不存 Cookie / 密钥、不自动扫码或续期、不绕风控。

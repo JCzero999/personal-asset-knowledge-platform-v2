@@ -3003,3 +3003,54 @@ export const contentFetchRuns = sqliteTable(
 
 export type ContentFetchRunRow = typeof contentFetchRuns.$inferSelect;
 export type NewContentFetchRunRow = typeof contentFetchRuns.$inferInsert;
+
+/**
+ * 运营登录状态快照（ADR-109）。
+ *
+ * 每次只读检测一个平台写一行，只增不删；页面取每个平台最新一条。
+ * 只存状态、原因与来源，不存 Cookie、密码、token、二维码或页面内容。
+ */
+export const loginStatusSnapshots = sqliteTable(
+  "login_status_snapshots",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    platform: text("platform").notNull(),
+    checkedAt: text("checked_at").notNull(),
+    /** ok = 已登录 / 可用；missing = 未登录 / 未配置；unknown = 探不到。 */
+    status: text("status").notNull(),
+    detail: text("detail"),
+    /** ops-loop = 每日检测；manual = 页面立即刷新；pre-publish = 发布前预检。 */
+    source: text("source").notNull(),
+  },
+  (table) => [
+    check(
+      "login_status_snapshots_platform_check",
+      sql`platform in ('douyin', 'xiaohongshu', 'wechat_channels', 'wechat_mp', 'xianyu', 'ragflow', 'lightrag')`,
+    ),
+    check(
+      "login_status_snapshots_status_check",
+      sql`status in ('ok', 'missing', 'unknown')`,
+    ),
+    check(
+      "login_status_snapshots_source_check",
+      sql`source in ('ops-loop', 'manual', 'pre-publish')`,
+    ),
+    check(
+      "login_status_snapshots_detail_check",
+      sql`detail IS NULL OR length(detail) <= 300`,
+    ),
+    index("login_status_snapshots_owner_platform_time_idx").on(
+      table.ownerSub,
+      table.platform,
+      table.checkedAt,
+    ),
+    index("login_status_snapshots_owner_time_idx").on(
+      table.ownerSub,
+      table.checkedAt,
+    ),
+  ],
+);
+
+export type LoginStatusSnapshotRow = typeof loginStatusSnapshots.$inferSelect;
+export type NewLoginStatusSnapshotRow = typeof loginStatusSnapshots.$inferInsert;

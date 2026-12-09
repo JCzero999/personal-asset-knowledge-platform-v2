@@ -95,7 +95,7 @@ describe("0049 内容抓取迁移", () => {
     const count = upgraded.sqlite
       .prepare("select count(*) as n from __drizzle_migrations")
       .get() as { n: number };
-    expect(count.n).toBe(50);
+    expect(count.n).toBe(51);
 
     insertContentItem(upgraded.sqlite);
     expect(
@@ -156,18 +156,22 @@ describe("0049 内容抓取迁移", () => {
     const count = again.sqlite
       .prepare("select count(*) as n from __drizzle_migrations")
       .get() as { n: number };
-    expect(count.n).toBe(50);
+    expect(count.n).toBe(51);
     again.close();
   });
 });
 
 describe("0049 迁移文件存在", () => {
-  it("journal 尾部是 0049_content_capture", () => {
+  it("journal 里有 0049_content_capture，且迁移顺序不倒退", () => {
     expect(existsSync(path.join(fullFolder, "0049_content_capture.sql"))).toBe(true);
     const journal = JSON.parse(
       readFileSync(path.join(fullFolder, "meta", "_journal.json"), "utf8"),
     ) as { entries: Array<{ tag: string }> };
-    expect(journal.entries.at(-1)?.tag).toBe("0049_content_capture");
-    expect(journal.entries).toHaveLength(50);
+    const tags = journal.entries.map((entry) => entry.tag);
+    expect(tags).toContain("0049_content_capture");
+    expect(tags.indexOf("0049_content_capture")).toBeLessThan(
+      tags.indexOf("0050_login_status"),
+    );
+    expect(journal.entries).toHaveLength(51);
   });
 });

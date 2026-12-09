@@ -21,6 +21,7 @@ import { runAiNewsCollectTick } from "../src/modules/ai-news";
 import { runCaptureCollectTick } from "../src/modules/capture";
 import {
   collectOwnComments,
+  createLoginProbe,
   createOpsNotifiersFromEnv,
   DEFAULT_APP_PROBE_URL,
   LocalToastNotifier,
@@ -331,11 +332,26 @@ async function tickOnce(): Promise<void> {
 
     let media: unknown = null;
     try {
-      const result = await runMediaTick(handle.db, { actor: ownerActor });
+      const result = await runMediaTick(handle.db, {
+        actor: ownerActor,
+        // 每日一次只读登录检测并记快照（ADR-109）；当天已有快照就不再开浏览器。
+        loginProbe: createLoginProbe(),
+      });
       media = {
         approved: result.autoReview.approved,
         scheduled: result.scheduling.scheduled.length,
         dispatched: result.dispatched,
+        login: result.login
+          ? {
+              checked: result.login.checked,
+              missing: result.login.results
+                .filter((item) => item.status === "missing")
+                .map((item) => item.platform),
+              unknown: result.login.results
+                .filter((item) => item.status === "unknown")
+                .map((item) => item.platform),
+            }
+          : null,
         errors: result.errors,
       };
       if (result.autoReview.approved > 0) {

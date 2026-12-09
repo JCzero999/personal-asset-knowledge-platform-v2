@@ -351,6 +351,13 @@
       "when": 1797822000000,
       "tag": "0049_content_capture",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1797908400000,
+      "tag": "0050_login_status",
+      "breakpoints": true
     }
   ]
 }

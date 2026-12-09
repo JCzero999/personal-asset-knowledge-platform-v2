@@ -32,7 +32,7 @@ function generateScripts(): Record<string, string> {
 }
 
 describe("media-bridge 生成脚本语法", () => {
-  it("十二类脚本都是合法 ES module，且 finish 的 keep 值合法", () => {
+  it("十三类脚本都是合法 ES module，且 finish 的 keep 值合法", () => {
     const scripts = generateScripts();
     const names = [
       "xiaohongshu",
@@ -47,6 +47,7 @@ describe("media-bridge 生成脚本语法", () => {
       "structure_xhs",
       "video_douyin",
       "video_wechat",
+      "login_status",
     ];
     expect(Object.keys(scripts).sort()).toEqual([...names].sort());
 

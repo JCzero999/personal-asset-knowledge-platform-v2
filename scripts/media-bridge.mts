@@ -3695,8 +3695,202 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(text);
 }
 
-function authorized(req: IncomingMessage): boolean {
-  if (!TOKEN) return false;
+/**
+ * 登录态只读检测（ADR-109）。
+ *
+ * 依次打开发布页 / 后台首页，只看「是否被跳到登录页、是否弹登录框」，
+ * 不扫码、不填表、不点任何发布按钮，也不读取页面正文以外的内容。
+ * 判断不出来返回 loggedIn: null，交给平台记 unknown。
+ */
+const LOGIN_STATUS_SCRIPT = (platforms: string[]) => `
+const platforms = ${JSON.stringify(platforms)};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+const finish = async (payload) => {
+  emit(payload);
+  try {
+    if (task) await task.finish({ keep: "all" });
+  } catch {}
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+};
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "检测登录态",
+  skipKind: "skipped",
+  declareTask: false,
+})}
+
+  const page = (await task.pages())[0] ?? (await task.newPage());
+  const checks = {
+    xiaohongshu: {
+      url: "https://creator.xiaohongshu.com/publish/publish?source=official",
+      detect: () => {
+        const href = location.href;
+        const text = document.body.innerText || "";
+        if (/\\/login|passport|website-login/i.test(href)) {
+          return { loggedIn: false, detail: "打开发布页被跳到登录页" };
+        }
+        const modal = document.querySelector(
+          '.login-modal, [class*="login-modal"], [class*="login-container"], [class*="loginDialog"]',
+        );
+        if (modal && modal.getBoundingClientRect().width > 0) {
+          return { loggedIn: false, detail: "发布页弹出登录框" };
+        }
+        if (/扫码登录|登录后发布/.test(text)) {
+          return { loggedIn: false, detail: "页面提示扫码登录" };
+        }
+        return { loggedIn: true, detail: "发布页可正常打开" };
+      },
+    },
+    douyin: {
+      url: "https://creator.douyin.com/creator-micro/content/upload",
+      detect: () => {
+        const href = location.href;
+        const text = document.body.innerText || "";
+        if (/\\/login|passport|sso/i.test(href)) {
+          return { loggedIn: false, detail: "打开发布页被跳到登录页" };
+        }
+        if (/扫码登录|登录后发布|手机号登录|验证码登录/.test(text)) {
+          return { loggedIn: false, detail: "页面提示扫码登录" };
+        }
+        return { loggedIn: true, detail: "创作中心可正常打开" };
+      },
+    },
+    wechat_mp: {
+      url: "https://mp.weixin.qq.com/",
+      detect: () => {
+        const href = location.href;
+        const text = document.body.innerText || "";
+        if (/token=\\d+/.test(href)) {
+          return { loggedIn: true, detail: "公众号后台首页已登录" };
+        }
+        if (/\\/login|cgi-bin\\/loginpage|scanlogin/i.test(href)) {
+          return { loggedIn: false, detail: "被跳到公众号登录页" };
+        }
+        if (/扫码登录|请使用微信扫描|微信公众平台/.test(text)) {
+          return { loggedIn: false, detail: "页面提示扫码登录" };
+        }
+        return { loggedIn: null, detail: "页面可打开，但读不到登录标志" };
+      },
+    },
+    wechat_channels: {
+      url: "https://channels.weixin.qq.com/platform/post/create",
+      detect: () => {
+        const href = location.href;
+        const text = document.body.innerText || "";
+        if (/\\/login/i.test(href) || /登录视频号助手|扫码登录/.test(text)) {
+          return { loggedIn: false, detail: "视频号助手跳到扫码登录页" };
+        }
+        return { loggedIn: true, detail: "视频号助手可正常打开" };
+      },
+    },
+  };
+
+  const results = {};
+  for (const platform of platforms) {
+    const check = checks[platform];
+    if (!check) {
+      results[platform] = {
+        loggedIn: null,
+        detail: "桥接不支持这个平台的登录检测",
+      };
+      continue;
+    }
+    try {
+      await page.goto(check.url, { timeout: 45000 });
+      await page.waitForLoadState("load").catch(() => {});
+      await page.waitForTimeout(1500);
+      results[platform] = await page.evaluate(check.detect);
+    } catch (error) {
+      results[platform] = {
+        loggedIn: null,
+        detail: "打开页面失败：" + String(error).slice(0, 120),
+      };
+    }
+  }
+  await finish({ ok: true, platforms: results });
+} catch (error) {
+  try {
+    if (task) await task.finish({ keep: "all" }).catch(() => {});
+  } catch {}
+  emit({
+    ok: false,
+    skipped: true,
+    message: "登录态检测失败（页面可能改版）：" + String(error).slice(0, 200),
+    platforms: {},
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+}
+`;
+
+interface BridgeLoginCheck {
+  loggedIn?: boolean | null;
+  detail?: string;
+}
+
+interface BridgeLoginResult {
+  ok: boolean;
+  skipped?: boolean;
+  message?: string;
+  platforms?: Record<string, BridgeLoginCheck>;
+  proxy?: ProxyMode;
+}
+
+/** 一次 ego 运行检查多个平台；桥接自身只认四个平台账号。 */
+async function checkPlatformLoginStatuses(
+  platforms: string[],
+): Promise<BridgeLoginResult> {
+  const supported = platforms.filter((platform) =>
+    ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"].includes(platform),
+  );
+  const unsupported = platforms.filter((platform) => !supported.includes(platform));
+  const results: Record<string, BridgeLoginCheck> = {};
+  for (const platform of unsupported) {
+    results[platform] = { loggedIn: null, detail: "桥接不支持这个平台的登录检测" };
+  }
+
+  if (supported.length > 0) {
+    const scriptPath = writeNamedScript(
+      `login-status-${Date.now()}`,
+      LOGIN_STATUS_SCRIPT(supported),
+    );
+    const run = await egoRun(scriptPath);
+    const payload = parseEgoPayload<BridgeLoginResult>(run.stdout, run.stderr);
+    if (!payload) {
+      return {
+        ok: false,
+        skipped: true,
+        message:
+          (run.stderr || "ego 没有返回登录检测结果").trim().slice(-300) ||
+          "ego 没有返回登录检测结果",
+        platforms: results,
+        proxy: run.proxy,
+      };
+    }
+    Object.assign(results, payload.platforms ?? {});
+    if (run.proxy) payload.proxy = run.proxy;
+  }
+
+  // 有官方接口凭据时不依赖浏览器登录；只说明「凭据已配置」，不冒充验证通过。
+  if (
+    results.wechat_mp &&
+    process.env.WECHAT_MP_APPID &&
+    process.env.WECHAT_MP_APPSECRET
+  ) {
+    results.wechat_mp = {
+      loggedIn: true,
+      detail: "官方 API 凭据已配置（未校验接口可用性）",
+    };
+  }
+
+  return { ok: true, platforms: results };
+}
+
+function authorized(req: IncomingMessage): boolean {  if (!TOKEN) return false;
   return req.headers.authorization === `Bearer ${TOKEN}`;
 }
 
@@ -3734,6 +3928,8 @@ async function main(): Promise<void> {
           commentsMaxWorks: 5,
           commentsMaxComments: 50,
           metricsReadOnly: true,
+          loginStatusReadOnly: true,
+          loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"],
           metricsMaxWorks: 5,
           metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
@@ -3830,6 +4026,12 @@ async function main(): Promise<void> {
           tags: ["测试"],
           coverPath: null,
         }),
+        login_status: LOGIN_STATUS_SCRIPT([
+          "xiaohongshu",
+          "douyin",
+          "wechat_mp",
+          "wechat_channels",
+        ]),
       }),
     );
     return;
@@ -3887,6 +4089,8 @@ await task.handOff();
           commentsReadOnly: true,
           radarReadOnly: true,
           metricsReadOnly: true,
+          loginStatusReadOnly: true,
+          loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"],
           metricsMaxWorks: 5,
           metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
@@ -3901,6 +4105,24 @@ await task.handOff();
           videoStructuresReadOnly: true,
           structureSources: ["xiaohongshu", "douyin", "wechat_mp", "bilibili"],
         });
+      }
+
+      if (req.method === "POST" && req.url === "/login-status") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as { platforms?: unknown };
+        const platforms = Array.isArray(body.platforms)
+          ? body.platforms.map(String).filter(Boolean).slice(0, 7)
+          : [];
+        if (platforms.length === 0) {
+          return sendJson(res, 400, { ok: false, message: "缺少 platforms" });
+        }
+        const result = await checkPlatformLoginStatuses(platforms);
+        log(
+          "登录态检测",
+          platforms.join(","),
+          result.ok ? "ok" : result.skipped ? "skipped" : "failed",
+        );
+        return sendJson(res, 200, result);
       }
 
       if (req.method === "POST" && req.url === "/publish") {

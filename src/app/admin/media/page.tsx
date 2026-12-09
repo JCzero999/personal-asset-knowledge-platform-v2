@@ -14,9 +14,12 @@ import {
   MediaSettingsForm,
 } from "@/components/media-controls";
 import { MediaAssetPublishForm } from "@/components/media-asset-publish-form";
+import { MediaTabs } from "@/components/media-tabs";
+import { LoginStatusRefresh } from "@/components/login-status-refresh";
 import { StructureTemplatePanel } from "@/components/structure-controls";
 import { VideoWorkstation } from "@/components/video-workstation";
 import { Icon } from "@/components/icon";
+import { MEDIA_GROUPS } from "@/lib/media-groups";
 import {
   MEDIA_CONTENT_KIND_LABEL,
   MEDIA_COPY_STATUS_LABEL,
@@ -37,6 +40,7 @@ import {
   formatLocalStamp,
   latestCommentSync,
   latestFeedbackRun,
+  latestLoginStatuses,
   listCollections,
   listEpisodeSources,
   listFeedbackInsights,
@@ -81,17 +85,18 @@ const FEEDBACK_RUN_STATUS_LABEL: Record<string, string> = {
 };
 
 const TOC: readonly AdminTocItem[] = [
-  { id: "media-overview", label: "今日概览" },
-  { id: "media-asset-publish", label: "选资产发布" },
-  { id: "media-health", label: "运行状态" },
-  { id: "media-episodes", label: "内容与发布" },
-  { id: "media-video", label: "视频工位" },
-  { id: "media-structures", label: "结构模板" },
-  { id: "media-data", label: "作品数据" },
-  { id: "media-feedback", label: "数据反馈" },
-  { id: "media-leads", label: "线索与需求" },
-  { id: "media-rules", label: "运营规则" },
-  { id: "media-platforms", label: "平台" },
+  { id: "media-structures", label: "结构模板", group: "生产" },
+  { id: "media-video", label: "视频工位", group: "生产" },
+  { id: "media-episodes", label: "内容与发布", group: "生产" },
+  { id: "media-leads", label: "线索与需求", group: "生产" },
+  { id: "media-asset-publish", label: "选资产发布", group: "发布" },
+  { id: "media-login-status", label: "登录状态", group: "发布" },
+  { id: "media-health", label: "运行状态", group: "发布" },
+  { id: "media-rules", label: "运营规则", group: "发布" },
+  { id: "media-platforms", label: "平台", group: "发布" },
+  { id: "media-overview", label: "今日概览", group: "数据" },
+  { id: "media-data", label: "作品数据", group: "数据" },
+  { id: "media-feedback", label: "数据反馈", group: "数据" },
 ];
 
 function episodeStatusLabel(status: string): string {
@@ -157,6 +162,24 @@ export default async function MediaPage() {
   const recordingMaterials = listLocalRecordingMaterials(db, session.sub, 20);
   const videoJobs = listVideoJobs(db, session.sub, 50);
   const videoSources = listVideoSources(db, session.sub);
+  const loginStatuses = latestLoginStatuses(db, session.sub);
+
+  const queuedCopies = overview.episodes.reduce(
+    (total, episode) =>
+      total + episode.copies.filter((copy) => copy.status === "queued").length,
+    0,
+  );
+  const missingLogins = loginStatuses.filter(
+    (item) => item.kind === "account" && item.status === "missing",
+  ).length;
+  const quickline = {
+    todo: reminder.pendingCount + overview.leadCounts.pending,
+    toPublish: queuedCopies + pendingPublish.length,
+    alerts:
+      (ops?.activeFaults.length ?? 0) +
+      missingLogins +
+      (ops?.heartbeatStale ? 1 : 0),
+  };
 
   const stats = [
     {
@@ -194,7 +217,29 @@ export default async function MediaPage() {
       }}
       toc={TOC}
     >
-      <section className="admin-zone admin-anchor" id="media-overview" aria-label="今日概览">
+      <p className="media-quickline" aria-label="运营概况">
+        <a href="#media-data">
+          待办<strong>{quickline.todo}</strong>
+        </a>
+        <span className="media-quickline-sep" aria-hidden="true">
+          ·
+        </span>
+        <a href="#media-episodes">
+          待发<strong>{quickline.toPublish}</strong>
+        </a>
+        <span className="media-quickline-sep" aria-hidden="true">
+          ·
+        </span>
+        <a
+          href={missingLogins > 0 ? "#media-login-status" : "#media-health"}
+          className={quickline.alerts > 0 ? "media-quickline-alert" : undefined}
+        >
+          异常<strong>{quickline.alerts}</strong>
+        </a>
+      </p>
+
+      <MediaTabs groups={MEDIA_GROUPS}>
+      <section className="admin-zone admin-anchor" id="media-overview" aria-label="今日概览" data-media-group="data">
         <div className="admin-zone-head">
           <h2>今日概览</h2>
           <p>今天的发布、阅读、互动与待处理线索；本机桥接和运营循环是否活着也在这里。</p>
@@ -260,6 +305,7 @@ export default async function MediaPage() {
         className="admin-zone admin-anchor"
         id="media-asset-publish"
         aria-label="选资产发布"
+        data-media-group="publish"
       >
         <div className="admin-zone-head">
           <h2>选资产发布</h2>
@@ -338,7 +384,25 @@ export default async function MediaPage() {
         </section>
       </section>
 
-      <section className="admin-zone admin-anchor" id="media-health" aria-label="运行状态">
+      <section className="admin-zone admin-anchor" id="media-login-status" aria-label="登录状态" data-media-group="publish">
+        <div className="admin-zone-head">
+          <h2>登录状态</h2>
+          <p>
+            抖音、小红书、视频号、公众号、闲鱼与本机 RAGFlow / LightRAG 的登录或可用状态。
+            检测只读打开页面看是否跳登录，不扫码、不存 Cookie；拿不到就标「未知」并写原因。
+            发布前会对目标平台再预检一次，未登录的平台直接跳过并提醒。
+          </p>
+        </div>
+        <LoginStatusRefresh initialItems={loginStatuses} canWrite={canWrite} />
+        <p className="form-hint">
+          <Link className="text-button" href="/admin/media/login-status">
+            打开登录状态页
+          </Link>{" "}
+          查看检测历史与逐项去登录说明。
+        </p>
+      </section>
+
+      <section className="admin-zone admin-anchor" id="media-health" aria-label="运行状态" data-media-group="publish">
         <div className="admin-zone-head">
           <h2>运行状态</h2>
           <p>心跳、桥接、登录态与应用端口；连续失败与告警历史都收在这一区。</p>
@@ -406,6 +470,7 @@ export default async function MediaPage() {
         className="admin-zone admin-anchor"
         id="media-episodes"
         aria-label="内容与发布"
+        data-media-group="produce"
       >
         <div className="admin-zone-head">
           <h2>内容与发布</h2>
@@ -568,6 +633,7 @@ export default async function MediaPage() {
         className="admin-zone admin-anchor"
         id="media-video"
         aria-label="视频工位"
+        data-media-group="produce"
       >
         <div className="admin-zone-head">
           <h2>视频工位</h2>
@@ -589,6 +655,7 @@ export default async function MediaPage() {
         className="admin-zone admin-anchor"
         id="media-structures"
         aria-label="结构模板"
+        data-media-group="produce"
       >
         <div className="admin-zone-head">
           <h2>结构模板</h2>
@@ -609,7 +676,7 @@ export default async function MediaPage() {
         />
       </section>
 
-      <section className="admin-zone admin-anchor" id="media-data" aria-label="作品数据">
+      <section className="admin-zone admin-anchor" id="media-data" aria-label="作品数据" data-media-group="data">
         <div className="admin-zone-head">
           <h2>作品数据</h2>
           <p>发布后的阅读、点赞、收藏与评论；手动登记、近 7 天汇总和自动采集记录都在这一区。</p>
@@ -716,7 +783,7 @@ export default async function MediaPage() {
         </section>
       </section>
 
-      <section className="admin-zone admin-anchor" id="media-feedback" aria-label="数据反馈">
+      <section className="admin-zone admin-anchor" id="media-feedback" aria-label="数据反馈" data-media-group="data">
         <div className="admin-zone-head">
           <h2>数据反馈</h2>
           <p>
@@ -967,7 +1034,7 @@ export default async function MediaPage() {
         )}
       </section>
 
-      <section className="admin-zone admin-anchor" id="media-leads" aria-label="线索与需求">
+      <section className="admin-zone admin-anchor" id="media-leads" aria-label="线索与需求" data-media-group="produce">
         <div className="admin-zone-head">
           <h2>线索与需求</h2>
           <p>评论里的问题只记题目文字；转入需求主题后走审核，不在这一区记人。</p>
@@ -1022,7 +1089,7 @@ export default async function MediaPage() {
         </section>
       </section>
 
-      <section className="admin-zone admin-anchor" id="media-rules" aria-label="运营规则">
+      <section className="admin-zone admin-anchor" id="media-rules" aria-label="运营规则" data-media-group="publish">
         <div className="admin-zone-head">
           <h2>运营规则</h2>
           <p>发布方式、自动排期、评论读取与自动装配的开关都在这一区；改完对之后写入与到期的内容生效。</p>
@@ -1069,6 +1136,7 @@ export default async function MediaPage() {
         className="panel admin-table-panel admin-anchor"
         id="media-platforms"
         aria-label="平台登记"
+        data-media-group="publish"
       >
         <div className="panel-heading">
           <div>
@@ -1114,6 +1182,7 @@ export default async function MediaPage() {
           </table>
         </div>
       </section>
+      </MediaTabs>
     </AdminPageShell>
   );
 }

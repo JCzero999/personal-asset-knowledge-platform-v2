@@ -9013,6 +9013,23 @@ a.object-main:hover small {
   font-weight: var(--fw-medium);
 }
 
+/* 目录分组小标题（ADR-109）：窄屏横排时只作分隔词，桌面端作分组标签。 */
+.admin-toc-list > li {
+  display: contents;
+}
+
+.admin-toc-group {
+  align-self: center;
+  color: var(--text-3);
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  letter-spacing: 0.08em;
+  line-height: var(--lh-ui);
+  margin: 0;
+  padding: 0 var(--sp-1);
+  white-space: nowrap;
+}
+
 .admin-inline-details {
   border-top: 1px solid var(--line-soft);
 }
@@ -9089,6 +9106,15 @@ a.object-main:hover small {
     overflow: visible;
   }
 
+  .admin-toc-list > li {
+    display: block;
+  }
+
+  .admin-toc-group {
+    margin: var(--sp-2) 0 2px;
+    padding: 0 var(--sp-3);
+  }
+
   .admin-toc-link {
     border: 0;
     border-left: 2px solid var(--line);
@@ -9121,6 +9147,178 @@ a.object-main:hover small {
 
 .media-episode-copies > summary:hover {
   color: var(--text-1);
+}
+
+/* 运营页三段 Tab（ADR-109）。首屏只看到概览行与 Tab；
+   面板始终挂载，只切 hidden，锚点与表单状态都保留。 */
+.media-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.media-tabbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  scroll-margin-top: var(--sp-6);
+}
+
+.media-tab {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: var(--text-2);
+  cursor: pointer;
+  display: flex;
+  flex: 1 1 190px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  text-align: left;
+}
+
+.media-tab strong {
+  color: var(--text-1);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-ui);
+}
+
+.media-tab span {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  overflow-wrap: anywhere;
+}
+
+.media-tab:hover {
+  border-color: var(--green-300);
+}
+
+.media-tab.is-active {
+  background: var(--green-050);
+  border-color: var(--green-300);
+}
+
+.media-tab.is-active strong {
+  color: var(--green-700);
+}
+
+.media-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.media-tab-input {
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  width: 1px;
+}
+
+.media-tab-panels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+/* 首屏只显示默认「生产」；radio 在服务端就带 checked，CSS 立即生效。 */
+#media-tab-input-produce:checked ~ .media-tab-panels > [data-media-group]:not([data-media-group="produce"]) {
+  display: none;
+}
+
+#media-tab-input-publish:checked ~ .media-tab-panels > [data-media-group]:not([data-media-group="publish"]) {
+  display: none;
+}
+
+#media-tab-input-data:checked ~ .media-tab-panels > [data-media-group]:not([data-media-group="data"]) {
+  display: none;
+}
+
+.media-quickline {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  padding: 0 0 var(--sp-3);
+}
+
+.media-quickline a {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-ui);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.media-quickline a:hover {
+  color: var(--text-1);
+}
+
+.media-quickline strong {
+  color: var(--text-1);
+  font-size: var(--fs-15);
+  font-weight: var(--fw-semibold);
+  margin-left: var(--sp-1);
+}
+
+.media-quickline-sep {
+  color: var(--text-3);
+}
+
+.media-quickline-alert strong {
+  color: var(--danger-fg);
+}
+
+.login-status-chip {
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.login-status-chip.is-ok {
+  background: var(--green-050);
+  color: var(--green-700);
+}
+
+.login-status-chip.is-missing {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.login-status-chip.is-unknown {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.login-status-detail {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+  overflow-wrap: anywhere;
+}
+
+.login-status-refresh {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.login-status-refresh-note {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
 }
 
 .admin-section-stack {

@@ -5275,3 +5275,35 @@ ADR-107 实测公众号文章页对项目抓取 UA 返回验证页，按「不�
 ### 不做
 
 不做公众号关键词搜索或每日自动抓取；不做浏览器 UA 伪装；不做失败后的直连回退；不读评论、私信、作者主页或账号编号；不改 B站链路、AI 热点、需求审核、生成知识包、发布与收入链路。
+
+## ADR-109｜运营页三段分组 + 登录状态页与发布前预检
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 50、ADR-068、ADR-078（保活与掉线提醒）、ADR-085（发布空间接管）、ADR-089（选资产发布）、ADR-096（数据反馈）、`src/app/admin/media/page.tsx`、`src/lib/media-groups.ts`、`src/components/media-tabs.tsx`、`src/components/login-status-refresh.tsx`、`src/app/admin/media/login-status/page.tsx`、`src/modules/media/logic/login-status.ts`、`src/modules/media/logic/publish-service.ts`、`scripts/media-bridge.mts`、`scripts/ops-loop.mts`、`drizzle/0050_login_status.sql`
+
+### 背景
+
+`/admin/media` 从 ADR-068 起按操作顺序累积了 11 个区块（今日概览、选资产发布、运行状态、内容与发布、作品数据、数据反馈、线索与需求、运营规则、平台等），页内目录再全，首屏仍然只能看到零散一段；主人 2026-12-09 要求「运营页别太长、上手快」，并把所有平台的登录状态集中可见，发布前自动检测，避免「以为在线、其实平台已经掉登录」。
+
+约束：不删功能、不改发布 / 生成逻辑、不改公众号流程；不存 Cookie / 密钥；不自动扫码、不绕风控；旧深链（`#media-structures` 等）不能断。
+
+### 决策
+
+1. **三组分区，不改区块本身。** 由 `src/lib/media-groups.ts` 声明 `produce / publish / data` 三组及各自锚点；`page.tsx` 的 11 个顶层 `<section>` 只加 `data-media-group`，区块顺序、id 与内容都不动。生产 = 结构模板 / 视频工位 / 内容与发布 / 线索与需求；发布 = 选资产发布 / 登录状态 / 运行状态 / 运营规则 / 平台；数据 = 今日概览 / 作品数据 / 数据反馈。`tests/modules/media-login-status.test.ts` 断言所有旧锚点都被三组覆盖且不重复。
+2. **Tab 用受控 radio + CSS，不用条件渲染。** `src/components/media-tabs.tsx` 渲染隐藏 radio、`role=tab` 按钮和常驻的面板容器，可见性由 `input:checked ~ .media-tab-panels > [data-media-group]` 控制，SSR 首屏即只显示默认「生产」。所有面板始终挂载，表单状态、锚点、展开状态不会因切换丢失；客户端只补键盘方向键切换、`hashchange` 与跨组 TOC 点击前先切组。
+3. **首屏一行概览 + 三个 Tab。** 概览由服务端算待办（待审需求 + 待处理线索）、待发（`queued` 文案 + 待发表公众号）、异常（当前故障 + 未登录账号类平台 + 心跳不新鲜），每项链到对应锚点；不在首屏再铺统计卡。页内目录按新分组显示小标题，仍只做页内定位；右侧第二列导航不变。
+4. **登录状态集中一页。** 覆盖抖音 / 小红书 / 视频号 / 公众号 / 闲鱼（工具 9000）/ RAGFlow / LightRAG；每条显示状态（已登录 / 未登录 / 未知 / 可用）、上次检测时间、检测方式、说明与去登录指引。运营页内嵌一张只读表，另有独立 `/admin/media/login-status` 历史页。
+5. **只读探活，拿不到就记「未知」。** 账号类平台优先走本机桥接 `POST /login-status`：ego 只读打开小红书发布页、抖音上传页、公众号后台或视频号助手，只判断是否跳到登录页 / 扫码页，不点击、不填表、不扫码；公众号已配置 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时按「官方凭据已配置」记已登录并注明未校验接口。闲鱼读 `data/xianyu-auth.json` 的 JWT 有效期，只读不续期；过期且还有 refresh token 记未知。RAGFlow 只读 `GET /v1/system/version`，LightRAG 只读 `GET /health`，200 记可用、401/403 记未登录。桥接未配置 / 不可达 / 返回 `null` 一律记未知并写原因，不猜成未登录。
+6. **快照只增不删。** 迁移 `0050_login_status.sql` 新建 `login_status_snapshots`（平台、检测时间、`ok | missing | unknown`、说明 ≤300 字、来源 `ops-loop | manual | pre-publish`，无 Cookie / token / 页面内容），只追加不更新；页面读每个平台最后一条。运营循环每天在本机日历日期内只检测一次；「立即刷新」60 秒冷却，进行中的请求合并成一次。
+7. **发布前预检只拦「明确未登录」。** `publishEpisode` 新增可选 `loginGuard`（一轮内每平台只探一次并缓存）；某平台返回 `missing` 时该平台文案不交给桥接、状态置 `paused` 并写「未登录，已跳过：…」，计入 `outcome.skipped`、审计记 `blockedPlatforms`，并通过既有 `OpsNotifier` 提醒「去登录」；`unknown` 不拦截，避免误伤。`dispatchDueEpisodes` 跳过全部文案都已 `manual` 或 `paused` 的期，防止每 10 分钟重复开浏览器。预检不自动扫码、不续期、不重试登录。
+
+### 后果
+
+- 迁移 `0050_login_status.sql` 已按既有 `openDatabase` 路径应用到真实库：先 `VACUUM INTO` 备份 `data/app.db.bak-2026-12-09T06-12-07-963Z`，`__drizzle_migrations` 50 → 51，`login_status_snapshots` 与两条索引建好。
+- 测试：新增 `tests/modules/media-login-status.test.ts` 11 条（无桥接未知、桥接三态、桥接连不上、RAGFlow / LightRAG、快照只增、每日一次、刷新冷却、未登录跳过且不调桥接、unknown 不拦截、深链分组）；`media-bridge-scripts.test.ts` 扩到 13 类脚本（新增 `login_status`）；五个迁移测试计数 50 → 51。全量 153 文件通过 / 3 跳过，1654 条通过 / 5 跳过；`lint` 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度检查通过。
+- 页面核对：mock 实例（`AUTH_MODE=mock`，临时库）截图 `docs/screenshots/media-ia-{produce,publish,data}-1440.png`、`media-ia-publish-xl-1440.png`、`media-login-status-1440.png`。默认生产 Tab、页内目录三组、发布 Tab 5 个区块 + 7 行登录表、数据 Tab 3 个区块均正确；1440 正常字号与 `data-font-size="xl"`（1.25 倍）横向溢出均为 0；`#media-login-status` 深链自动切到发布组。
+- 边界：截图里的登录状态是临时库夹具（`mock-local-user`），不是真实平台探活结果；本轮没有对 ego / 各平台 / RAGFlow / LightRAG / 闲鱼发起真实 `/login-status` 调用。真实检测在运营循环下一轮或点「立即刷新」时发生。
+
+### 不做
+
+不删任何原有区块或功能；不改文案生成、发布规则、公众号页面填写与发表流程；不存 Cookie / 密码 / 会话，不自动扫码或续期登录，不绕风控；不做多账号；不把未知当未登录；不自动跳过后的重试排期，修好登录后由人或下一轮 tick 按原规则处理。

@@ -17,6 +17,11 @@ import {
   type MediaBridge,
   type PublishOutcome,
 } from "./publish-service";
+import {
+  runDailyLoginSnapshot,
+  type DailyLoginSnapshotResult,
+  type LoginProbe,
+} from "./login-status";
 
 /**
  * 自媒体运营的一轮循环（ADR-068 / ADR-069）。
@@ -73,12 +78,20 @@ export interface MediaTickResult {
   scheduling: AutoScheduleResult;
   dispatched: number;
   outcomes: PublishOutcome[];
+  /** 每日登录状态检测（ADR-109）；没传探针时为 null。 */
+  login: DailyLoginSnapshotResult | null;
   errors: string[];
 }
 
 export async function runMediaTick(
   db: AppDatabase,
-  options: { actor: ActorContext; now?: Date; bridge?: MediaBridge | null },
+  options: {
+    actor: ActorContext;
+    now?: Date;
+    bridge?: MediaBridge | null;
+    /** 运营循环注入真实只读探针；单测不传，避免开浏览器 / 连服务。 */
+    loginProbe?: LoginProbe;
+  },
 ): Promise<MediaTickResult> {
   const { actor } = options;
   const now = options.now ?? new Date();
@@ -125,5 +138,19 @@ export async function runMediaTick(
     errors.push(`发布调度失败：${error instanceof Error ? error.message : String(error)}`);
   }
 
-  return { autoReview, scheduling, dispatched, outcomes, errors };
+  // 每日一次只读登录检测并记快照（ADR-109）。失败不拖垮本轮；
+  // 没有传探针时完全跳过，单测与本机未配置桥接都不会产生请求。
+  let login: DailyLoginSnapshotResult | null = null;
+  if (options.loginProbe) {
+    try {
+      login = await runDailyLoginSnapshot(db, actor.sub, {
+        probe: options.loginProbe,
+        now,
+      });
+    } catch (error) {
+      errors.push(`登录状态检测失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  return { autoReview, scheduling, dispatched, outcomes, login, errors };
 }
