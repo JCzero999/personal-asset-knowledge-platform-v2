@@ -22,6 +22,9 @@ export function LoginStatusRefresh({
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [xianyuBusy, setXianyuBusy] = useState(false);
+  const [xianyuNote, setXianyuNote] = useState<string | null>(null);
+  const [xianyuError, setXianyuError] = useState<string | null>(null);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -66,6 +69,47 @@ export function LoginStatusRefresh({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function reloginXianyu() {
+    if (xianyuBusy) return;
+    setXianyuBusy(true);
+    setXianyuError(null);
+    setXianyuNote("正在走 refresh → 账号密码兜底登录，并同步工具页面…");
+    try {
+      const response = await fetch("/api/admin/media/login-status/xianyu", {
+        method: "POST",
+      });
+      const body = (await response.json().catch(() => null)) as
+        | {
+            item?: LoginStatusView;
+            outcome?: { ok?: boolean; detail?: string };
+            error?: { message?: string };
+          }
+        | null;
+      if (!response.ok || !body) {
+        throw new Error(body?.error?.message ?? `重新登录失败（HTTP ${response.status}）`);
+      }
+      if (body.item) {
+        setItems((current) =>
+          current.map((entry) =>
+            entry.platform === "xianyu" ? body.item! : entry,
+          ),
+        );
+      }
+      const detail = body.outcome?.detail ?? "已执行重新登录";
+      if (body.outcome?.ok) {
+        setXianyuNote(detail);
+      } else {
+        setXianyuNote(null);
+        setXianyuError(detail);
+      }
+    } catch (err) {
+      setXianyuNote(null);
+      setXianyuError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setXianyuBusy(false);
     }
   }
 
@@ -144,6 +188,30 @@ export function LoginStatusRefresh({
                   ) : null}
                   {item.status === "missing" ? (
                     <div className="login-status-detail">{item.hint}</div>
+                  ) : null}
+                  {item.platform === "xianyu" ? (
+                    <div className="login-status-actions">
+                      {canWrite ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={reloginXianyu}
+                          disabled={xianyuBusy}
+                        >
+                          {xianyuBusy ? "重新登录中…" : "重新登录"}
+                        </button>
+                      ) : (
+                        <span className="login-status-detail">
+                          当前账号只能查看，不能触发重新登录。
+                        </span>
+                      )}
+                      {xianyuNote ? (
+                        <div className="login-status-detail">{xianyuNote}</div>
+                      ) : null}
+                      {xianyuError ? (
+                        <div className="form-error">{xianyuError}</div>
+                      ) : null}
+                    </div>
                   ) : null}
                 </td>
               </tr>

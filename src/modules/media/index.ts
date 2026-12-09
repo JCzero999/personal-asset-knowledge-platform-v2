@@ -285,6 +285,7 @@ import {
   probeLoginStatuses,
   recordLoginSnapshots,
   refreshLoginStatuses,
+  reloginXianyu,
   runDailyLoginSnapshot,
   type DailyLoginSnapshotResult,
   type LoginBlockedPlatform,
@@ -299,6 +300,8 @@ import {
   type LoginStatusValue,
   type LoginStatusView,
   type RefreshLoginStatusResult,
+  type XianyuPageSyncResult,
+  type XianyuReloginOutcome,
 } from "./logic/login-status";
 import {
   bridgeFromEnv,
@@ -561,6 +564,7 @@ export {
   recordMetric,
   refreshEpisodeStatus,
   refreshLoginStatuses,
+  reloginXianyu,
   renderVisualHtml,
   replaceVisualPlaceholders,
   resolveChromePath,
@@ -711,6 +715,8 @@ export type {
   ToastSpawn,
   TodayOperations,
   DailyLoginSnapshotResult,
+  XianyuPageSyncResult,
+  XianyuReloginOutcome,
   VisualBuildResult,
   VisualContent,
   VisualGenerateOptions,

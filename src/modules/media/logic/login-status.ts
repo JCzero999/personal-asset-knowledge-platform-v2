@@ -4,7 +4,7 @@ import { localDateKey, localDayRange } from "@/lib/commerce";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
 import { loginStatusSnapshots } from "@/server/db/schema";
-import { createXianyuAuth, jwtExpiryMs } from "@/shared/contracts/xianyu-auth";
+import { createXianyuAuth, jwtExpiryMs, xianyuAutoLoginConfigured } from "@/shared/contracts/xianyu-auth";
 
 import {
   createOpsNotifiersFromEnv,
@@ -278,13 +278,17 @@ async function probeBridgePlatforms(
   return results;
 }
 
-/** 闲鱼只读工具 token，不触发续期；有效期读不到就不猜。 */
+/** 闲鱼只读工具 token，不触发续期；有效期读不到就不猜。自动登录凭据只报可用性。 */
 async function probeXianyu(
   options: LoginProbeOptions,
   now: Date,
 ): Promise<LoginStatusResult> {
   const env = options.env ?? process.env;
   const nowIso = now.toISOString();
+  const autoLogin = xianyuAutoLoginConfigured(env);
+  const autoLoginText = autoLogin
+    ? "自动登录可用（已配置本机账号密码，检测本身不触发登录）"
+    : "自动登录不可用（未配置 XIANYU_ADMIN_PASSWORD）";
   const auth = createXianyuAuth({
     env,
     tokenFile: options.xianyuTokenFile,
@@ -297,7 +301,7 @@ async function probeXianyu(
     return {
       platform: "xianyu",
       status: "missing",
-      detail: "没有本机闲鱼工具登录态（data/xianyu-auth.json 或 XIANYU_BRIDGE_TOKEN）",
+      detail: `没有本机闲鱼工具登录态（data/xianyu-auth.json 或 XIANYU_BRIDGE_TOKEN）；${autoLoginText}`,
       checkedAt: nowIso,
     };
   }
@@ -307,7 +311,7 @@ async function probeXianyu(
     return {
       platform: "xianyu",
       status: "unknown",
-      detail: "本机工具 token 存在，但读不到有效期，未验证",
+      detail: `本机工具 token 存在，但读不到有效期，未验证；${autoLoginText}`,
       checkedAt: nowIso,
     };
   }
@@ -316,8 +320,8 @@ async function probeXianyu(
       platform: "xianyu",
       status: info.refreshToken ? "unknown" : "missing",
       detail: info.refreshToken
-        ? "本机工具 token 已过期，仍有 refresh_token；检测不自动续期，请重新登录确认"
-        : "本机工具 token 已过期，需要重新扫码登录",
+        ? `本机工具 token 已过期，仍有 refresh_token；${autoLoginText}`
+        : `本机工具 token 已过期，需要重新登录；${autoLoginText}`,
       checkedAt: nowIso,
     };
   }
@@ -325,7 +329,7 @@ async function probeXianyu(
   return {
     platform: "xianyu",
     status: "ok",
-    detail: `本机工具 token 有效，约剩 ${hours} 小时`,
+    detail: `本机工具 token 有效，约剩 ${hours} 小时；${autoLoginText}`,
     checkedAt: nowIso,
   };
 }
@@ -394,6 +398,183 @@ async function probeService(
       checkedAt: nowIso,
     };
   }
+}
+
+export interface XianyuPageSyncResult {
+  ok: boolean;
+  skipped: boolean;
+  message: string;
+  url?: string;
+}
+
+/**
+ * 让 ego lite 里的闲鱼工具页面带上当前 token（ADR-114）。
+ * 桥接只写 localStorage，不改工具代码、不输密码、不打印 token。
+ */
+async function syncXianyuToolPage(
+  env: Record<string, string | undefined>,
+  fetchImpl: FetchLike,
+): Promise<XianyuPageSyncResult> {
+  const base = (env.MEDIA_BRIDGE_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  const token = (env.MEDIA_BRIDGE_TOKEN ?? "").trim();
+  if (!base || !token) {
+    return {
+      ok: false,
+      skipped: true,
+      message: "未配置本机发布桥接，工具页面未同步",
+    };
+  }
+  try {
+    const response = await fetchImpl(`${base}/xianyu/page-login`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+      signal: AbortSignal.timeout(180_000),
+    });
+    if (response.status === 404) {
+      return {
+        ok: false,
+        skipped: true,
+        message: "本机桥接版本还没有提供工具页面登录接口（HTTP 404）",
+      };
+    }
+    const payload = record(await response.json().catch(() => null));
+    if (!response.ok) {
+      return {
+        ok: false,
+        skipped: false,
+        message: `本机桥接返回 HTTP ${response.status}`,
+      };
+    }
+    return {
+      ok: payload.ok === true,
+      skipped: payload.skipped === true,
+      message:
+        typeof payload.message === "string" && payload.message
+          ? payload.message
+          : payload.ok === true
+            ? "工具页面已带登录态"
+            : "工具页面同步失败",
+      url: typeof payload.url === "string" ? payload.url : undefined,
+    };
+  } catch (error) {
+    const aborted = error instanceof Error && error.name === "AbortError";
+    return {
+      ok: false,
+      skipped: false,
+      message: aborted ? "工具页面同步超时" : "本机桥接不可用",
+    };
+  }
+}
+
+export interface XianyuReloginOutcome {
+  ok: boolean;
+  status: LoginStatusValue;
+  detail: string;
+  via: "refresh" | "login" | null;
+  expiresAt: string | null;
+  /** 新 token 真实请求 `/api/v1/items` 读到的商品数；没验证为 null。 */
+  itemCount: number | null;
+  pageSync: XianyuPageSyncResult | null;
+}
+
+/**
+ * 「重新登录」：跑同一条恢复链（refresh → 账号密码），验证新 token，
+ * 再让 ego lite 的工具页面带上这份 token。失败如实返回原因。
+ */
+export async function reloginXianyu(
+  options: LoginProbeOptions & { syncPage?: boolean } = {},
+): Promise<XianyuReloginOutcome> {
+  const env = options.env ?? process.env;
+  const now = options.now ?? new Date();
+  const fetchImpl = (options.fetchImpl ?? fetch) as typeof fetch;
+  const auth = createXianyuAuth({
+    env,
+    tokenFile: options.xianyuTokenFile,
+    fetchImpl,
+    now: () => now.getTime(),
+    cacheTtlMs: 0,
+  });
+
+  let recovered;
+  try {
+    recovered = await auth.recover();
+  } catch (error) {
+    return {
+      ok: false,
+      status: "missing",
+      detail: `自动登录失败：${error instanceof Error ? error.message : String(error)}`,
+      via: null,
+      expiresAt: null,
+      itemCount: null,
+      pageSync: null,
+    };
+  }
+
+  const base = (env.XIANYU_BRIDGE_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  let itemCount: number | null = null;
+  let verifyNote = "";
+  if (base) {
+    try {
+      const response = await fetchImpl(`${base}/api/v1/items?page=1&page_size=100`, {
+        headers: { Authorization: `Bearer ${recovered.token}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+      const payload = record(await response.json().catch(() => null));
+      const code = Number(payload.code);
+      if (response.ok && code !== 401 && Array.isArray(payload.items)) {
+        itemCount = payload.items.length;
+        verifyNote = `；/api/v1/items 读到 ${itemCount} 条商品`;
+      } else {
+        return {
+          ok: false,
+          status: "unknown",
+          detail: `已换到新 token（${recovered.via === "refresh" ? "refresh_token 刷新" : "账号密码登录"}），但 /api/v1/items 未通过验证（HTTP ${response.status}${code ? `，code ${code}` : ""}）`,
+          via: recovered.via,
+          expiresAt: recovered.expiresAt,
+          itemCount: null,
+          pageSync: null,
+        };
+      }
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      return {
+        ok: false,
+        status: "unknown",
+        detail: `已换到新 token（${recovered.via === "refresh" ? "refresh_token 刷新" : "账号密码登录"}），但商品接口${aborted ? "超时" : "不可用"}，未验证`,
+        via: recovered.via,
+        expiresAt: recovered.expiresAt,
+        itemCount: null,
+        pageSync: null,
+      };
+    }
+  }
+
+  const shouldSyncPage =
+    options.syncPage ??
+    (options.env === undefined &&
+      options.fetchImpl === undefined &&
+      options.xianyuTokenFile === undefined);
+  const pageSync = shouldSyncPage ? await syncXianyuToolPage(env, fetchImpl) : null;
+  const pageNote = pageSync ? `；工具页面：${pageSync.message}` : "";
+  const expiry = recovered.expiresAt ? Date.parse(recovered.expiresAt) : null;
+  const hours =
+    expiry === null || Number.isNaN(expiry)
+      ? null
+      : Math.max(1, Math.round((expiry - now.getTime()) / 3_600_000));
+
+  return {
+    ok: true,
+    status: "ok",
+    detail: `自动登录成功（${recovered.via === "refresh" ? "refresh_token 刷新" : "账号密码登录"}）${hours === null ? "" : `，token 有效期约 ${hours} 小时`}${verifyNote}${pageNote}`,
+    via: recovered.via,
+    expiresAt: recovered.expiresAt,
+    itemCount,
+    pageSync,
+  };
 }
 
 /** 七个平台并发探活，结果顺序固定，方便页面与测试直接比对。 */

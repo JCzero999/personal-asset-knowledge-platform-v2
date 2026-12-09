@@ -1650,3 +1650,13 @@
 - **小屏雷达**：≤1100px 为 `clamp(112px, 15vmin, 142px)`；≤720px 为 `clamp(64px, 20vmin, 88px)`，隐藏标题与层级文字、缩小圆点；地月层增加径向暗角。390px 实测雷达 78px，与标签 / 说明重叠 0。
 - **验收与截图**：新增 `operations-galaxy-v2-system-1920.png`、`-moon-1920.png`，三个层级均有 1440 / 1920 / 移动端截图；验收脚本增加 1920 星系 / 地月与移动端雷达检查，并等待列表切换栏挂载后再点击。全量 154 / 157 文件通过、3 跳过，1677 / 1682 条通过、5 跳过；lint 0 error（23 条既有 warning）、typecheck、build、主题 8 块 98 token、对比度 41/41 通过；xl 标签重叠 0、console error 0。
 - **未做**：不改入口、路由、面包屑、白洞、雷达交互或 ESC；不做拖拽 / 缩放 / 自由漫游；不新增后端表或接口；不 push 远程仓库。见 ADR-113。
+
+## 2026-12-09（闲鱼工具自动登录：refresh 失败后走账号密码兜底）
+
+- **恢复链**：`xianyu-auth` 新增 `login / recover`。文件里的 access 失效时先 refresh；refresh token 缺失、过期或刷新失败时，用 `.env.local` 的 `XIANYU_ADMIN_USERNAME` / `XIANYU_ADMIN_PASSWORD` 调 `/api/v1/auth/login` 换新 access + refresh 并写回 `data/xianyu-auth.json`；`xianyuFetch` 遇 401 走同一条链后重试一次，`ensureFresh` 在无 token 时也直接登录。
+- **并发与锁号**：refresh 与 login 各自 single-flight；密码登录失败后进程内冷却 5 分钟，冷却内不再发请求，错误信息不含密码。
+- **页面**：登录状态页闲鱼项固定显示「自动登录可用 / 不可用」；新增 `POST /api/admin/media/login-status/xianyu` 与「重新登录」按钮，成功后真实请求 `/api/v1/items` 并显示商品条数与工具页面同步结果，失败显示具体原因。
+- **ego 工具页面**：发布桥接新增 `POST /xianyu/page-login` 与 `npm run xianyu:page-login`，在 `media-publish` Space 把文件里的 token 写入工具页面 localStorage，再打开首页确认不再停在登录页；不输密码、不改工具代码、不打印 token。
+- **真实验证**：故意换成坏 access + 坏 refresh 后，请求先 refresh 失败、再密码登录，写回新 token 并读到 9 条商品（`via=login`）；随后 `recover()` 返回 `via=refresh`，确认 refresh 优先。`reloginXianyu()` 端到端密码路径同样读到 9 条，工具页面「已带登录态」。
+- **质量门**：全量 154 / 157 文件通过、3 跳过，1682 / 1687 条通过、5 跳过；lint 0 error（23 条既有 warning）、typecheck、build、主题 8 块 98 token、对比度 41/41 通过。
+- **未做**：不改闲鱼工具本身代码；不新建 / 切换账号、不绕风控；不做跨进程登录冷却；不 push 远程仓库。见 ADR-114。

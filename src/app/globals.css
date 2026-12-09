@@ -9321,6 +9321,14 @@ a.object-main:hover small {
   line-height: var(--lh-ui);
 }
 
+.login-status-actions {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
 .admin-section-stack {
   display: flex;
   flex-direction: column;

@@ -33,7 +33,7 @@ Tab 只是显示分组，所有区块仍在同一页并保留原锚点（`#media
 - **状态**：`ok`（已登录 / 可用）、`missing`（未登录 / 鉴权失败）、`unknown`（读不到）。页面按平台显示「已登录 / 未登录 / 未知 / 可用」，并给出上次检测时间、检测方式、说明与去登录命令。拿不到就记 `unknown` 并写原因，不猜成未登录。
 - **检测方式**（全部只读）：
   - 抖音 / 小红书 / 视频号 / 公众号：本机桥接 `POST /login-status`，在 ego lite 的 `media-publish` Space 里只读打开创作中心 / 发布页 / 公众号后台 / 视频号助手，判断是否跳到登录页或扫码页；不点击、不填表、不扫码。公众号配置了 `WECHAT_MP_APPID` / `WECHAT_MP_APPSECRET` 时按「官方凭据已配置」记已登录，说明里注明未校验接口可用性。
-  - 闲鱼：读 `data/xianyu-auth.json` 的 JWT 有效期，只读不续期；没有 token 记未登录，过期但还有 refresh token 记未知。
+  - 闲鱼：读 `data/xianyu-auth.json` 的 JWT 有效期，检测本身只读不续期；没有 token 记未登录，过期但还有 refresh token 记未知。说明里同时报「自动登录可用 / 不可用」（只看 `.env.local` 是否配置 `XIANYU_ADMIN_PASSWORD`，不触发登录）。登录状态页的闲鱼项有「重新登录」按钮，走 `POST /api/admin/media/login-status/xianyu` 的同一恢复链（refresh 优先，失败再用账号密码），成功后验证 `/api/v1/items` 并让本机桥接把 ego lite 的工具页面写入当前 token（ADR-114）。
   - RAGFlow：`GET /v1/system/version`；LightRAG：`GET /health`。200 记可用，401 / 403 记未登录，连不上记未知。没配置地址记未登录。
   - 桥接未配置或连不上时，账号类平台统一记未知，说明「没有配置本机发布桥接」或「桥接不可达」，不拖垮页面和运营循环。
 - **存储**：`login_status_snapshots` 只追加不更新，字段为平台、检测时间、状态、说明（≤300 字）、来源（`ops-loop` / `manual` / `pre-publish`）；不存 Cookie、token 或页面内容。页面读每个平台最后一条，登录页另列最近 60 条历史。

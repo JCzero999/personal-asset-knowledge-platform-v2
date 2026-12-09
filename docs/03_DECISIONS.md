@@ -5436,3 +5436,35 @@ ADR-111 把河系层做成了与首页同源的 3D 银河，但点进节点后�
 ### 不做
 
 不改导航信息架构、路由、入口、面包屑、白洞、雷达交互或 ESC；不删抽屉、快捷审核与摘要；不做行星拖拽 / 缩放 / 自由漫游；不新增后端表或接口；不 push 远程仓库。
+
+## ADR-114｜闲鱼工具自动登录：refresh 失败后走账号密码兜底
+
+- 状态：已采纳（2026-12-09）
+- 关联：ADR-098（闲鱼 token 刷新）、ADR-109（登录状态页）；相关文件：`src/modules/delivery/logic/xianyu-auth.ts`、`src/modules/media/logic/login-status.ts`、`src/app/api/admin/media/login-status/xianyu/route.ts`、`src/components/login-status-refresh.tsx`、`scripts/media-bridge.mts`、`tests/modules/xianyu-auth.test.ts`
+
+### 背景
+
+主人 2026-12-09 反馈闲鱼工具页面又停在登录页，演示账号 admin/admin123 是过期提示，且不记得当前密码。原有 `xianyu-auth` 只有 access token（24h）+ refresh token（7d）+ 401 自动刷新；refresh token 也失效时没有恢复路径，只能人工重新初始化。密码此前重置过，临时写进 `.env.local` 后已删除。
+
+约束：密码只由主人在本机 `.env.local` 提供；不写进代码、文档、测试、日志或 commit；不绕过风控、不做多账号；失败如实报告，不反复尝试锁号；不改闲鱼工具本身代码。
+
+### 决策
+
+1. **凭据只放本机环境。** `xianyuCredentials` 从 `XIANYU_ADMIN_USERNAME`（缺省 `admin`）与 `XIANYU_ADMIN_PASSWORD` 读取；密码为空视为未配置。`.env.local` 与 `data/` 都在 `.gitignore` 内；错误信息只写工具返回的状态或 message，不拼接密码。
+2. **三级恢复链。** `recover()` 先看文件里的 refresh token：未过期就调 `/api/v1/auth/refresh`；缺失、过期或刷新失败时调 `/api/v1/auth/login`（JSON `{username,password}`）换新 access + refresh，并用 `buildXianyuTokenState` 原子写回 `data/xianyu-auth.json`（保留滚动刷新）。`ensureFresh()` 在 token 缺失时也直接尝试密码登录；`xianyuFetch()` 遇 401（含工具 HTTP 200 + `code:401`）改走同一条 `recover()` 后重试一次。
+3. **并发与锁号保护。** refresh 与 login 各自 single-flight，并发调用共用同一个 Promise；密码登录失败后在进程内冷却 5 分钟，冷却内直接返回失败原因，不再发请求。refresh 优先的路径不变。
+4. **页面可见、可重试。** 登录状态探活仍不触发登录，但闲鱼项的说明固定包含「自动登录可用 / 不可用」。新增 `POST /api/admin/media/login-status/xianyu`（`settings:write`）：调用 `reloginXianyu()` 跑同一恢复链，成功后真实请求 `/api/v1/items` 验证并返回商品条数，失败返回具体原因；结果写一条 `manual` 快照。登录状态页闲鱼行新增「重新登录」按钮。
+5. **ego 里的工具页面保持登录。** 发布桥接新增 `POST /xianyu/page-login` 与 CLI `npm run xianyu:page-login`：在 `media-publish` Space 打开工具 `/login` 同源页，把 `data/xianyu-auth.json` 的 `auth_token` / `refresh_token` / `auth-storage` 写入 localStorage，再打开首页确认不再停在登录页。不输密码、不改工具代码、不打印 token；桥接未配置或版本过旧时按钮只报「工具页面未同步」，不影响 token 恢复。页面「重新登录」成功后 best-effort 调用该接口。
+6. **验证。** 先备份再故意把 `data/xianyu-auth.json` 换成坏 access + 坏 refresh：真实请求 `/api/v1/items?page=1&page_size=100` 先 refresh 失败、再用 `.env.local` 密码登录，写入新 token 并返回 9 条商品（`via=login`）。随后在当前有效 token 上再跑 `recover()`，返回 `via=refresh`，确认 refresh 优先、密码兜底未触发。`reloginXianyu()` 端到端再跑一次密码路径，返回 9 条商品且工具页面「已带登录态」。验证脚本与 token 备份用完即删，日志只打印状态与数量。
+
+### 后果
+
+- `xianyu-auth.ts` 新增 `login / recover / autoLoginConfigured / xianyuCredentials / xianyuAutoLoginConfigured / recoverXianyuToken / loginXianyu`；`ensureFresh` 结果增加 `via`，`xianyuFetch` 结果增加 `via`。
+- `login-status.ts` 新增 `reloginXianyu` 与 `XianyuPageSyncResult`；闲鱼探活说明补充自动登录可用性。
+- `media-bridge.mts` 新增工具页面登录脚本、`/xianyu/page-login` 与 `--xianyu-page-login`；桥接已按新代码重启，`/health` 返回 `xianyuPageLogin: true`。
+- 测试：`tests/modules/xianyu-auth.test.ts` 新增 6 条（密码兜底、refresh 优先、失败冷却与不泄露密码、并发登录、无 token 时登录、登录后写回），全量 154 文件 / 1682 条通过、3 文件 / 5 条跳过；lint 0 error（23 条既有 warning）、typecheck、build、主题 8 块 98 token、对比度 41/41 通过。
+- 已知取舍：登录失败冷却只在进程内生效；Next.js 与 ops-loop 两个进程各自最多 5 分钟一次，已足够避免连续试错，但没有做跨进程共享冷却。页面同步依赖 ego lite 可用；桥接不可用时 token 仍会恢复，页面同步显示失败原因。
+
+### 不做
+
+不改闲鱼工具本身代码；不新建账号、不切账号、不绕风控；不把密码或 token 写进代码、文档、测试、日志或 commit；不做跨进程登录冷却；不 push 远程仓库。

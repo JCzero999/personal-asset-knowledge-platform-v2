@@ -20,6 +20,7 @@
     "media:visuals": "node node_modules/tsx/dist/cli.mjs scripts/build-episode-visuals.mts",
     "delivery:map-orders": "node node_modules/tsx/dist/cli.mjs scripts/map-orders.mts",
     "xianyu:auth": "node node_modules/tsx/dist/cli.mjs scripts/xianyu-auth-bootstrap.mts",
+    "xianyu:page-login": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts --xianyu-page-login",
     "ops:watchdog": "node node_modules/tsx/dist/cli.mjs scripts/ops-watchdog.mts"
   },
   "dependencies": {

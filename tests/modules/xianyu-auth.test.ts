@@ -261,4 +261,237 @@ describe("闲鱼登录态自动续期（ADR-098）", () => {
     expect(result.source).toBe("none");
     expect(result.reason).toContain("未配置");
   });
+
+  it("refresh 失败时用账号密码登录换新 token、写回文件并重试请求", async () => {
+    const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+    const oldToken = jwt(now + HOUR);
+    const newToken = jwt(now + 24 * HOUR);
+    const newRefresh = jwt(now + 7 * 24 * HOUR);
+    writeXianyuTokenState(
+      {
+        accessToken: oldToken,
+        refreshToken: jwt(now + 7 * 24 * HOUR),
+        expiresAt: new Date(now + HOUR).toISOString(),
+        refreshExpiresAt: new Date(now + 7 * 24 * HOUR).toISOString(),
+        refreshedAt: new Date(now).toISOString(),
+      },
+      tokenFile,
+    );
+
+    const calls: string[] = [];
+    let loginBody = "";
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/auth/refresh")) {
+        calls.push("refresh");
+        return Response.json({ success: false, message: "refresh token expired" });
+      }
+      if (url.endsWith("/api/v1/auth/login")) {
+        calls.push("login");
+        loginBody = String(init?.body ?? "");
+        return Response.json({
+          success: true,
+          token: newToken,
+          refresh_token: newRefresh,
+        });
+      }
+      if (url.endsWith("/api/v1/items?page=1&page_size=100")) {
+        const header = new Headers(init?.headers).get("Authorization");
+        if (header !== `Bearer ${newToken}`) {
+          return Response.json({
+            success: false,
+            code: 401,
+            message: "Could not validate credentials",
+          });
+        }
+        calls.push("items-new");
+        return Response.json({ items: [{ item_id: "ITEM-1" }] });
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+
+    const env = {
+      XIANYU_BRIDGE_BASE_URL: "http://127.0.0.1:9000",
+      XIANYU_ADMIN_USERNAME: "admin",
+      XIANYU_ADMIN_PASSWORD: "test-only-password",
+    };
+    const auth = createXianyuAuth({ env, tokenFile, fetchImpl, now: () => now });
+
+    const result = await xianyuFetch("/api/v1/items?page=1&page_size=100", {
+      auth,
+      env,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.response.status).toBe(200);
+    expect(result.refreshed).toBe(true);
+    expect(result.via).toBe("login");
+    expect(calls.filter((call) => call === "refresh")).toHaveLength(1);
+    expect(calls.filter((call) => call === "login")).toHaveLength(1);
+    expect(calls).toContain("items-new");
+    expect(loginBody).toContain('"username":"admin"');
+    expect(loginBody).not.toContain("token");
+
+    const saved = JSON.parse(readFileSync(tokenFile, "utf8")) as {
+      accessToken: string;
+      refreshToken: string;
+    };
+    expect(saved.accessToken).toBe(newToken);
+    expect(saved.refreshToken).toBe(newRefresh);
+  });
+
+  it("refresh 仍有效时不触发账号密码登录", async () => {
+    const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+    const oldToken = jwt(now + HOUR);
+    const newToken = jwt(now + 24 * HOUR);
+    writeXianyuTokenState(
+      {
+        accessToken: oldToken,
+        refreshToken: jwt(now + 7 * 24 * HOUR),
+        expiresAt: new Date(now + HOUR).toISOString(),
+        refreshExpiresAt: new Date(now + 7 * 24 * HOUR).toISOString(),
+        refreshedAt: new Date(now).toISOString(),
+      },
+      tokenFile,
+    );
+
+    let loginCalls = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/auth/refresh")) {
+        return Response.json({ success: true, token: newToken, refresh_token: newToken });
+      }
+      if (url.endsWith("/api/v1/auth/login")) {
+        loginCalls += 1;
+        return Response.json({ success: false });
+      }
+      const header = new Headers(init?.headers).get("Authorization");
+      if (header !== `Bearer ${newToken}`) {
+        return Response.json({ success: false, code: 401 });
+      }
+      return Response.json({ items: [] });
+    };
+
+    const env = {
+      XIANYU_BRIDGE_BASE_URL: "http://127.0.0.1:9000",
+      XIANYU_ADMIN_USERNAME: "admin",
+      XIANYU_ADMIN_PASSWORD: "test-only-password",
+    };
+    const auth = createXianyuAuth({ env, tokenFile, fetchImpl, now: () => now });
+    const result = await xianyuFetch("/api/v1/items", { auth, env });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.via).toBe("refresh");
+    expect(loginCalls).toBe(0);
+  });
+
+  it("登录失败只留原因，冷却内不重复请求，也不泄露密码", async () => {
+    const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+    writeXianyuTokenState(
+      {
+        accessToken: jwt(now - HOUR),
+        refreshToken: jwt(now - HOUR),
+        expiresAt: new Date(now - HOUR).toISOString(),
+        refreshExpiresAt: new Date(now - HOUR).toISOString(),
+        refreshedAt: new Date(now).toISOString(),
+      },
+      tokenFile,
+    );
+
+    let loginCalls = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      if (String(input).endsWith("/api/v1/auth/login")) {
+        loginCalls += 1;
+        return Response.json({ success: false, message: "用户名或密码错误" });
+      }
+      throw new Error(`unexpected ${String(input)}`);
+    };
+    const env = {
+      XIANYU_BRIDGE_BASE_URL: "http://127.0.0.1:9000",
+      XIANYU_ADMIN_USERNAME: "admin",
+      XIANYU_ADMIN_PASSWORD: "test-only-password",
+    };
+    const auth = createXianyuAuth({ env, tokenFile, fetchImpl, now: () => now });
+
+    await expect(auth.recover()).rejects.toThrow("用户名或密码错误");
+    expect(loginCalls).toBe(1);
+
+    await expect(auth.recover()).rejects.toThrow("自动登录刚失败过");
+    expect(loginCalls).toBe(1);
+
+    await expect(auth.recover()).rejects.not.toThrow("test-only-password");
+  });
+
+  it("并发登录只发一次密码登录请求", async () => {
+    const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+    const newToken = jwt(now + 24 * HOUR);
+    writeXianyuTokenState(
+      {
+        accessToken: jwt(now - HOUR),
+        refreshToken: jwt(now - HOUR),
+        expiresAt: new Date(now - HOUR).toISOString(),
+        refreshExpiresAt: new Date(now - HOUR).toISOString(),
+        refreshedAt: new Date(now).toISOString(),
+      },
+      tokenFile,
+    );
+
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let loginCalls = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      if (String(input).endsWith("/api/v1/auth/login")) {
+        loginCalls += 1;
+        await gate;
+        return Response.json({ success: true, token: newToken, refresh_token: newToken });
+      }
+      throw new Error(`unexpected ${String(input)}`);
+    };
+    const env = {
+      XIANYU_BRIDGE_BASE_URL: "http://127.0.0.1:9000",
+      XIANYU_ADMIN_PASSWORD: "test-only-password",
+    };
+    const auth = createXianyuAuth({ env, tokenFile, fetchImpl, now: () => now });
+
+    const pending = Promise.all([auth.recover(), auth.recover(), auth.recover()]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(loginCalls).toBe(1);
+    release();
+
+    const results = await pending;
+    expect(results.map((item) => item.via)).toEqual(["login", "login", "login"]);
+    expect(loginCalls).toBe(1);
+  });
+
+  it("ensureFresh 在 token 缺失且配置了密码时直接登录", async () => {
+    const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+    const newToken = jwt(now + 24 * HOUR);
+    let loginCalls = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      if (String(input).endsWith("/api/v1/auth/login")) {
+        loginCalls += 1;
+        return Response.json({ success: true, token: newToken, refresh_token: newToken });
+      }
+      throw new Error(`unexpected ${String(input)}`);
+    };
+    const auth = createXianyuAuth({
+      env: {
+        XIANYU_BRIDGE_BASE_URL: "http://127.0.0.1:9000",
+        XIANYU_ADMIN_PASSWORD: "test-only-password",
+      },
+      tokenFile,
+      fetchImpl,
+      now: () => now,
+    });
+
+    const result = await auth.ensureFresh();
+    expect(result.refreshed).toBe(true);
+    expect(result.via).toBe("login");
+    expect(loginCalls).toBe(1);
+    expect(result.expiresAt).not.toBeNull();
+  });
 });

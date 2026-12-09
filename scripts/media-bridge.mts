@@ -11,6 +11,8 @@
  * - 只读作品数据（ADR-084 / ADR-094）：小红书读自己已发布笔记公开页的点赞 /
  *   收藏 / 评论数；抖音读创作中心「内容管理」列表的播放 / 点赞 / 评论 /
  *   分享 / 收藏。两者都不点赞、不评论、不关注，读不到就返回 null / skipped。
+ * - 闲鱼工具页面登录（ADR-114）：把 `data/xianyu-auth.json` 里的 token 写进
+ *   工具页面的 localStorage，再打开首页确认不再停在登录页；不输密码、不改工具代码。
  *
  * 边界：
  * - 不存平台密码，不使用 Cookie 文件；登录态留在 ego lite 自己的 Space/配置里；
@@ -70,6 +72,11 @@ const PORT = Number(process.env.MEDIA_BRIDGE_PORT || 9400);
 const TOKEN = process.env.MEDIA_BRIDGE_TOKEN || "";
 const EGO = process.env.EGO_BROWSER_BIN || "ego-browser";
 const SPACE = "media-publish";
+const XIANYU_BASE = (process.env.XIANYU_BRIDGE_BASE_URL || "http://127.0.0.1:9000").replace(
+  /\/+$/,
+  "",
+);
+const XIANYU_TOKEN_FILE = join(ROOT, "data", "xianyu-auth.json");
 
 interface PublishJob {
   jobId: string;
@@ -3890,6 +3897,121 @@ async function checkPlatformLoginStatuses(
   return { ok: true, platforms: results };
 }
 
+interface XianyuPageLoginResult {
+  ok: boolean;
+  skipped?: boolean;
+  message?: string;
+  url?: string;
+  title?: string;
+  proxy?: ProxyMode;
+}
+
+/**
+ * 让 ego lite 里打开的闲鱼工具页面带上当前 token（ADR-114）。
+ *
+ * 只做一件事：在工具的 /login 同源页面把 data/xianyu-auth.json 里的
+ * auth_token / refresh_token 写进 localStorage，再打开首页确认不再停在登录页。
+ * 不输密码、不改工具代码、不打印 token；页面自己的登录表单一次都不用碰。
+ */
+const XIANYU_PAGE_LOGIN_SCRIPT = (base: string, tokenFile: string) => `
+import { readFileSync } from "node:fs";
+const state = JSON.parse(readFileSync(${JSON.stringify(tokenFile)}, "utf8"));
+if (!state.accessToken || !state.refreshToken) {
+  console.log("MEDIA_RESULT:" + JSON.stringify({ ok: false, skipped: true, message: "登录态文件缺少 access / refresh" }));
+  process.exit(0);
+}
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+const finish = async (payload) => {
+  emit(payload);
+  try {
+    if (task) await task.finish({ keep: [] });
+  } catch {}
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.exit(0);
+};
+try {
+${spaceOwnershipSource({
+  space: SPACE,
+  emit: "emit",
+  actionLabel: "同步闲鱼工具页面登录",
+  skipKind: "skipped",
+  field: "message",
+  declareTask: false,
+})}
+  const page = await task.newPage();
+  await page.goto(${JSON.stringify(`${base}/login`)}, { timeout: 60000 });
+  await page.evaluate((s) => {
+    localStorage.setItem("auth_token", s.accessToken);
+    localStorage.setItem("refresh_token", s.refreshToken);
+    localStorage.setItem(
+      "auth-storage",
+      JSON.stringify({
+        state: {
+          token: s.accessToken,
+          refreshToken: s.refreshToken,
+          isAuthenticated: true,
+        },
+        version: 0,
+      }),
+    );
+    return true;
+  }, { accessToken: state.accessToken, refreshToken: state.refreshToken });
+  await page.goto(${JSON.stringify(`${base}/`)}, { timeout: 60000 });
+  await page.waitForTimeout(3000);
+  const info = await page.evaluate(() => ({
+    href: location.href,
+    title: document.title,
+    hasToken: Boolean(localStorage.getItem("auth_token")),
+    text: (document.body.innerText || "").slice(0, 200),
+  }));
+  let path = "";
+  try {
+    path = new URL(info.href, ${JSON.stringify(`${base}/`)}).pathname;
+  } catch {}
+  const stillLogin = /^\\/login(\\/|$)/.test(path);
+  await finish({
+    ok: info.hasToken && !stillLogin,
+    url: info.href,
+    title: info.title,
+    message: stillLogin ? "页面仍停在登录页" : "工具页面已带登录态",
+  });
+} catch (error) {
+  await finish({
+    ok: false,
+    skipped: true,
+    message: String((error && error.message) || error).slice(-300),
+  });
+}
+`;
+
+async function syncXianyuToolPage(): Promise<XianyuPageLoginResult> {
+  if (!existsSync(XIANYU_TOKEN_FILE)) {
+    return {
+      ok: false,
+      skipped: true,
+      message: "没有 data/xianyu-auth.json，先恢复闲鱼登录态",
+    };
+  }
+  const scriptPath = writeNamedScript(
+    `xianyu-page-login-${Date.now()}`,
+    XIANYU_PAGE_LOGIN_SCRIPT(XIANYU_BASE, XIANYU_TOKEN_FILE),
+  );
+  const run = await egoRun(scriptPath);
+  const payload = parseEgoPayload<XianyuPageLoginResult>(run.stdout, run.stderr);
+  if (!payload) {
+    return {
+      ok: false,
+      skipped: true,
+      message:
+        (run.stderr || "ego 没有返回工具页面登录结果").trim().slice(-300) ||
+        "ego 没有返回工具页面登录结果",
+      proxy: run.proxy,
+    };
+  }
+  return { ...payload, proxy: run.proxy };
+}
+
 function authorized(req: IncomingMessage): boolean {  if (!TOKEN) return false;
   return req.headers.authorization === `Bearer ${TOKEN}`;
 }
@@ -3930,6 +4052,7 @@ async function main(): Promise<void> {
           metricsReadOnly: true,
           loginStatusReadOnly: true,
           loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"],
+          xianyuPageLogin: true,
           metricsMaxWorks: 5,
           metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
@@ -4037,6 +4160,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (arg === "--xianyu-page-login") {
+    const result = await syncXianyuToolPage();
+    console.log(result.message ?? (result.ok ? "工具页面已带登录态" : "工具页面同步失败"));
+    if (result.url) console.log("页面：", result.url);
+    process.exit(result.ok ? 0 : 1);
+  }
+
   if (arg === "--login") {
     const script = `
 const spaces = await listTaskSpaces();
@@ -4091,6 +4221,7 @@ await task.handOff();
           metricsReadOnly: true,
           loginStatusReadOnly: true,
           loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"],
+          xianyuPageLogin: true,
           metricsMaxWorks: 5,
           metricsPlatforms: ["xiaohongshu", "douyin"],
           modelCostReadOnly: true,
@@ -4121,6 +4252,17 @@ await task.handOff();
           "登录态检测",
           platforms.join(","),
           result.ok ? "ok" : result.skipped ? "skipped" : "failed",
+        );
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && req.url === "/xianyu/page-login") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const result = await syncXianyuToolPage();
+        log(
+          "闲鱼工具页面同步",
+          result.ok ? "ok" : result.skipped ? "skipped" : "failed",
+          result.message ?? "",
         );
         return sendJson(res, 200, result);
       }
