@@ -21,7 +21,7 @@ import {
  * 接口返回 skipped + 原因，页面原样显示，不把它当成功。
  */
 
-export function CaptureFetchForm() {
+export function CaptureFetchForm({ onChanged }: { onChanged?: () => void }) {
   const router = useRouter();
   const [mode, setMode] = useState<"keyword" | "url">("keyword");
   const [platform, setPlatform] = useState<CapturePlatform>("bilibili");
@@ -59,7 +59,8 @@ export function CaptureFetchForm() {
       setKeyword("");
       setUrl("");
     }
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (
@@ -148,7 +149,7 @@ export function CaptureFetchForm() {
   );
 }
 
-export function CaptureWechatForm() {
+export function CaptureWechatForm({ onChanged }: { onChanged?: () => void }) {
   const router = useRouter();
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -177,7 +178,8 @@ export function CaptureWechatForm() {
     }
     setMessage(describeContentFetchReport(call.data));
     if (call.data.status === "ok" || call.data.status === "partial") setUrl("");
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (
@@ -225,9 +227,11 @@ export function CaptureWechatForm() {
 export function CaptureConvertButton({
   id,
   disabled = false,
+  onChanged,
 }: {
   id: string;
   disabled?: boolean;
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -255,7 +259,8 @@ export function CaptureConvertButton({
           ? "已生成知识包和外库草稿"
           : "已生成知识包；草稿创建失败，可到生成知识包页重试",
     );
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (

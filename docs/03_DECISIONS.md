@@ -5534,3 +5534,36 @@ ADR-111 把河系层做成了与首页同源的 3D 银河，但点进节点后�
 ### 不做
 
 不改列表视图结构、六个列表页与 `/admin/operations` 的入口、路由、面包屑、白洞、雷达或 ESC；不改评分、收入、发布与需求规则；不新增后端表、迁移或接口；不引入付费库或远程贴图；不 push 远程仓库。
+
+## ADR-120｜运营河系全节点卫星抽屉：每颗卫星都有真实功能面板
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 62；ADR-110 / ADR-111 / ADR-112 / ADR-113（河系、星系、地月与抽屉）、ADR-115（自媒体 12 颗卫星面板）。相关文件：`src/lib/operation-panels.ts`、`src/lib/operation-panel-data.ts`、`src/server/services/operation-panel-service.ts`、`src/app/api/admin/operations/panel/route.ts`、`src/components/operation-satellite-panel.tsx`、`src/components/operation-panels/*.tsx`、`src/lib/operations-galaxy.ts`、`src/components/operations-galaxy.tsx`、`src/components/media-satellite-panel.tsx`、`src/components/*-controls.tsx`、`src/app/globals.css`、`tests/lib/operations-galaxy.test.ts`、`tests/lib/media-panels.test.ts`、`scripts/verify-operation-panels.mjs`
+
+### 背景
+
+ADR-115 只把自媒体运营的 12 颗卫星升级成可操作面板，其余五个节点仍留着只读摘要和「进入功能 / 打开所属页面」式跳转。主人 2026-12-09 逐颗点开反馈：需求主题的「待审核」只冒出 4 条且下方大片空白、「审核记录」全空、「领域词云 / 刷新快照 / 关键词设置 / 自己补一条 / 每日收集」打开没有内容；AI 热点、内容抓取、生成知识包、交付与经营也多处是空壳。要求全节点卫星抽屉大补全：每颗打开都有真实内容与可操作控件，操作后即时刷新；做不出功能的卫星宁可合并或移除，也不留空壳。
+
+约束：只改运营河系 / 抽屉相关文件；不动 `/admin/media` 发布区、`media-sections.tsx`、`model-cost` 与 `ops-loop.mts`；不改导航与首页入口，不删列表页功能；不新增业务规则；如无必要不新增表或迁移。独立 worktree + 真实库 `VACUUM INTO` 副本 + 非 3000 端口与独立 `NEXT_DIST_DIR` 验收，不动主库。
+
+### 决策
+
+1. **卫星 → 面板的总注册表。** 新增 `src/lib/operation-panels.ts`，声明需求主题 8 个、AI 热点 4 个、内容抓取 3 个、生成知识包 3 个、交付与经营 8 个，共 26 个运营面板 id；加上自媒体 12 个，全河系 38 颗卫星都使用面板。每个 id 带所属节点、标题与兜底深链；`operations-galaxy.ts` 的每颗非媒体卫星都填 `panel`，媒体卫星继续用 `media-panels.ts`。测试锁定「每颗卫星都有面板」「面板 id 与节点归属正确」。
+2. **一套只读接口按节点取数。** 新增 `GET /api/admin/operations/panel?node=<demand|ai-news|capture|packs|delivery>`（`system:read`）。`operation-panel-service.ts` 按节点调用页面原本使用的 `listDemandTopics / readKeywordCloudView / readRadarSettings / listRadarCandidates / listAiNews / listContentItems / listContentFetchRuns / listGeneratedPacks / salesFeedbackForPacks / deliveryOverview / orderAttributionOverview / fetchListingAssetOverview / costDashboard` 等服务函数组装 JSON；不新增表、不新增写接口、不改任何口径。媒体节点继续走 ADR-115 的 `/api/admin/media/panel`。
+3. **抽屉按面板 id 渲染同一批区块。** 新增 `operation-satellite-panel.tsx` 与 `operation-panels/{demand,ai-news,capture,packs,delivery}-panel.tsx`。抽屉打开时才按需加载，河系首屏不请求；写操作成功后通过可选 `onChanged` 重读当前节点数据，抽屉即时更新，不依赖关闭重开。列表页不传 `onChanged` 时仍走原来的 `router.refresh()`，列表页行为不变。
+4. **不留空壳，能合并就合并。** 原「内容抓取 → 边界说明」卫星并入「待处理素材」的平台能力表；「生成知识包 → 怎么用」并入「生成列表」；「交付与经营」的「销售渠道 / 交付方式」两颗行星并入「收支概览」；随后删除对应行星 / 卫星，河系不再出现点了没内容的节点。媒体运营的「运行状态 / 平台」本身是只读状态页，补「重新读取运行状态 / 平台能力」按钮，仍只读、不修改设置。
+5. **修掉五个空壳的具体表现。** 待审核面板改为完整列出 `listDemandTopics(db,"all")` 的全部待审题目（不再沿用快捷审核的 4 条截断），8 条实测全部渲染并自然滚动；审核记录显示已通过 / 已拒绝、审核时间与审核人，空状态给出去处；需求主题视图新增 `reviewedBy`，`toView` 与撤回路径同步返回。领域词云复用列表页同一个 `KeywordCloud`，点词即可加 / 取消雷达关键词；刷新快照显示最近快照、词数与来源，手动刷新走原 `POST /api/admin/keyword-cloud` 并保留 5 分钟冷却；关键词设置提供可视化增删，复用 `POST /api/admin/radar/keywords`，下方保留原开关 / 来源表单；自己补一条复用 `DemandTopicForm`；每日收集显示自动开关、触发时间、上次运行与结果，并复用「立即收集」。
+6. **抽屉版式沿用 ADR-115。** 桌面 `clamp(560px, 48vw, 760px)`（1440 实测 691px），头部吸顶，正文独立滚动；ESC 关闭，关闭后焦点回到触发卫星；移动端 ≤720px 整屏 sheet（390 实测 389–390×844）；大字号下不横向溢出。新增的表格、统计块、关键词芯片只在 `globals.css` 增加 `og-panel-*` 样式，不改主题 token。
+
+### 后果
+
+- `operations-galaxy.ts` 的卫星配置新增 26 个运营面板 id；删除 `capture-platforms`、`packs-howto` 两颗卫星与 `delivery-channels`、`delivery-mediums` 两颗行星，交付与经营行星数 7→5、内容抓取 3→2、生成知识包 4→3。
+- 新增 5 个节点的面板数据装配与展示组件；`demand-topic.ts` / `demand-service.ts` / `auto-review.ts` 增加 `reviewedBy`；12 个交互控件增加可选 `onChanged`（`keyword-cloud`、`radar-controls`、`ai-news-controls`、`capture-controls`、`demand-topic-controls`、`delivery-cost-form`、`listing-asset-links`、`generated-pack-actions` 等）。
+- `tests/lib/operations-galaxy.test.ts` 与 `tests/lib/media-panels.test.ts` 更新为「每颗卫星都有面板、节点归属正确、非媒体不挂媒体面板」。全量 155 / 158 文件通过、3 跳过；1692 / 1698 条通过、6 跳过；`lint` 0 error（20 条既有 warning）、`tsc --noEmit`、`next build`、主题 8 块 98 token、对比度 41/41 通过。
+- 新增 `scripts/verify-operation-panels.mjs`：用主库 `VACUUM INTO` 副本 + mock 身份 + 3147 端口 + `.next-item62`，逐个打开 6 节点共 38 颗卫星并截图 `docs/screenshots/operations-item62-*.png`。实测每颗抽屉宽 691、头部 sticky、无横向溢出、都有可操作控件；待审核 8 条与数据库一致且形成滚动；真实通过 / 拒绝各一条，`demand_topics` 状态变化、`audit_events` 记录 `demand.topic.review`；真实加入「验收关键词62」，`radar_settings.keywords` 与 `audit_events` 的 `radar.settings.update` 同步更新；审核记录出现两种结果与审核人；移动端 390 整屏；xl 无溢出；console error 0。
+- 截图：`docs/screenshots/operations-item62-{demand-pending-before,demand-history-after,radar-keywords-after,demand-pending-390,delivery-overview-xl,...}-*.png`，共 38 颗卫星的 1440 截图与事实文件 `operations-item62-facts.json`。
+- 已知取舍：面板接口一次取整个节点的数据，单次抽屉打开比只取一块略重；这是为了不复制业务规则、不让列表页与抽屉出现两套装配。媒体「运行状态 / 平台」仍没有写操作，只提供重新读取按钮。
+
+### 不做
+
+不改六个列表页的 URL、导航信息架构与首页入口；不删列表视图任何功能或锚点；不新增表、迁移或写接口；不改评分、收入、发布、抓取与需求规则；不改 `/admin/media` 发布区、`src/components/media-sections.tsx`、`src/modules/model-cost` 或 `scripts/ops-loop.mts`；不 push 远程仓库。

@@ -1,3 +1,15 @@
+## 2026-12-09（运营河系全节点卫星抽屉：每颗卫星都有真实功能面板）
+
+- 问题：五个非自媒体节点的卫星仍是只读摘要；待审核只显示 4 条且下方大片空白，审核记录全空，领域词云 / 刷新快照 / 关键词设置 / 自己补一条 / 每日收集打开没内容。见 ADR-120。
+- 注册表：新增 `src/lib/operation-panels.ts`，需求主题 8 + AI 热点 4 + 内容抓取 3 + 生成知识包 3 + 交付与经营 8 = 26 个运营面板 id；媒体 12 个沿用 ADR-115；全河系 38 颗卫星都填 `panel`，不再有只读空壳。
+- 一套接口按节点取数：新增只读 `GET /api/admin/operations/panel?node=`（`system:read`），`operation-panel-service.ts` 复用列表页原有的需求 / 雷达 / 词云 / AI 热点 / 抓取 / 知识包 / 交付 / 费用服务，不新增表、迁移或写接口；写操作仍走原接口。
+- 抽屉区块：新增 `operation-satellite-panel.tsx` 与 5 个节点面板组件；打开才加载，写成功后经可选 `onChanged` 重读当前节点，抽屉即时更新；列表页不传时仍走 `router.refresh()`。
+- 修掉空壳：待审核完整列出全部 8 条并自然滚动（去掉 4 条截断）；审核记录显示已通过 / 已拒绝、审核时间与审核人，`DemandTopicView` 补 `reviewedBy`；领域词云复用 `KeywordCloud` 点词加 / 取消关键词；刷新快照显示快照统计与词表并保留 5 分钟冷却；关键词设置可视化增删；自己补一条复用 `DemandTopicForm`；每日收集显示状态与结果并可立即收集。
+- 合并空壳：内容抓取的「边界说明」并入待处理素材，知识包的「怎么用」并入生成列表，交付与经营的「销售渠道 / 交付方式」并入收支概览；删除对应行星 / 卫星（交付 7→5、抓取 3→2、知识包 4→3）。媒体运行状态 / 平台补只读重读按钮。
+- 真实操作：验收脚本在主库 `VACUUM INTO` 副本上通过 / 拒绝需求各一条，`demand_topics` 状态变化、`audit_events` 记录 `demand.topic.review`；加入「验收关键词62」，`radar_settings.keywords` 与 `audit_events` 的 `radar.settings.update` 同步更新；审核记录出现两种结果与审核人。
+- 验证：`scripts/verify-operation-panels.mjs` 用真实库副本 + mock 身份 + 3147 端口 + `.next-item62`，逐颗打开 38 颗卫星并截图 `docs/screenshots/operations-item62-*.png`；每颗抽屉宽 691、头部 sticky、无横向溢出、都有可操作控件；待审核 8 条与数据库一致且滚动；移动端 390 整屏；xl 无溢出；console error 0。
+- 测试：全量 155 / 158 文件通过、3 跳过，1692 / 1698 条通过、6 跳过；`lint` 0 error（20 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 8 块 98 token、对比度 41/41 通过。不 push。
+
 ## 2026-12-09（运营河系：自媒体卫星抽屉变成可操作功能面板）
 
 - 问题：地月视角点开自媒体卫星，抽屉只有标题、一句描述和只读摘要，「进入功能」「打开所属页面」两个按钮都跳回列表，等于在抽屉里什么都做不了。见 ADR-115。

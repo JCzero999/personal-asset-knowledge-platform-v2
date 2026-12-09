@@ -106,9 +106,12 @@ export function GeneratedPackDownloadButton({
 export function PromotePackButton({
   packId,
   promotedObjectId,
+  onChanged,
 }: {
   packId: string;
   promotedObjectId: string | null;
+  /** 抽屉里传入：入库成功后重读面板数据。 */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -143,7 +146,8 @@ export function PromotePackButton({
       return;
     }
     setMessage("已存进知识库，正文在解析中。");
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (

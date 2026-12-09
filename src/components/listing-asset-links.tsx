@@ -26,11 +26,14 @@ export function ListingAssetLinks({
   canWrite,
   onSaleReason,
   orderWindow,
+  onChanged,
 }: {
   rows: readonly ListingAssetRow[];
   canWrite: boolean;
   onSaleReason: string | null;
   orderWindow: string;
+  /** 抽屉里传入：关联 / 解除 / 登记成功后重读面板数据。 */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [linkingItemId, setLinkingItemId] = useState<string | null>(null);
@@ -76,7 +79,8 @@ export function ListingAssetLinks({
     setRegisterMessage(`已登记「${call.data.title}」，现在可以关联资产。`);
     setNewItemId("");
     setNewTitle("");
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   async function searchAssets(raw: string) {
@@ -138,7 +142,8 @@ export function ListingAssetLinks({
     }
     setMessage(`已把「${row.title}」关联到「${selected.title}」。`);
     closeLink();
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   async function unlink(row: ListingAssetRow) {
@@ -164,7 +169,8 @@ export function ListingAssetLinks({
       return;
     }
     setMessage(`已解除「${row.title}」的资产关联。`);
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (

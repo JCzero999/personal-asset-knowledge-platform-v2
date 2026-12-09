@@ -21,9 +21,12 @@ const CATEGORY_OPTIONS = [
 export function DeliveryCostForm({
   today,
   costs,
+  onChanged,
 }: {
   today: string;
   costs: readonly OperatingCostView[];
+  /** 抽屉里传入：记账 / 删除成功后重读面板数据。 */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [spentAt, setSpentAt] = useState(today);
@@ -69,7 +72,8 @@ export function DeliveryCostForm({
     setLabel("");
     setAmount("");
     setNote("");
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   async function remove(id: string) {
@@ -85,7 +89,8 @@ export function DeliveryCostForm({
       setError(call.message);
       return;
     }
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (

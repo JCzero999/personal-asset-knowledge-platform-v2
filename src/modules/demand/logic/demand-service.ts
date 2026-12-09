@@ -45,6 +45,7 @@ function toView(row: typeof demandTopics.$inferSelect): DemandTopicView {
     status: row.status as DemandTopicView["status"],
     collectedAt: row.collectedAt,
     reviewedAt: row.reviewedAt,
+    reviewedBy: row.reviewedBy,
   };
 }
 

@@ -15,7 +15,14 @@ import {
 import { notifyDemandTopicsChanged } from "./demand-events";
 
 /** 选题雷达的开关与「立即采集」。 */
-export function RadarSettingsControls({ settings }: { settings: RadarSettingsView }) {
+export function RadarSettingsControls({
+  settings,
+  onChanged,
+}: {
+  settings: RadarSettingsView;
+  /** 抽屉里传入：保存或采集成功后重读面板数据。 */
+  onChanged?: () => void;
+}) {
   const router = useRouter();
   const [enabled, setEnabled] = useState(settings.enabled);
   const [sources, setSources] = useState(settings.sources);
@@ -40,7 +47,8 @@ export function RadarSettingsControls({ settings }: { settings: RadarSettingsVie
       return;
     }
     setMessage("开关已保存");
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   async function collect() {
@@ -57,7 +65,8 @@ export function RadarSettingsControls({ settings }: { settings: RadarSettingsVie
       return;
     }
     setMessage(describeRadarReport(call.data));
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (
@@ -120,7 +129,13 @@ export function RadarSettingsControls({ settings }: { settings: RadarSettingsVie
 }
 
 /** 单条候选的「通过 → 生成需求」与「忽略」。 */
-export function RadarCandidateActions({ id }: { id: string }) {
+export function RadarCandidateActions({
+  id,
+  onChanged,
+}: {
+  id: string;
+  onChanged?: () => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState<"approve" | "dismiss" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -143,7 +158,8 @@ export function RadarCandidateActions({ id }: { id: string }) {
       // 通过候选会生成一条 pending 需求，队列按当前筛选即时重拉。
       notifyDemandTopicsChanged();
     }
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
 
   return (

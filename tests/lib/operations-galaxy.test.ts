@@ -41,6 +41,12 @@ import {
   type GalaxyNode,
 } from "@/lib/operations-galaxy";
 import { MEDIA_GROUPS } from "@/lib/media-groups";
+import { isMediaPanelId } from "@/lib/media-panels";
+import {
+  OPERATION_PANEL_IDS,
+  OPERATION_PANEL_META,
+  isOperationPanelId,
+} from "@/lib/operation-panels";
 
 function node(id: string): GalaxyNode {
   const found = nodeById(id);
@@ -116,6 +122,32 @@ describe("运营河系配置", () => {
           satellite("media", group.id, anchor).href,
         ).toBe(`/admin/media#${anchor}`);
       }
+    }
+  });
+
+  it("每颗卫星都挂真实功能面板，不再留只读空壳", () => {
+    for (const item of OPERATIONS_GALAXY) {
+      for (const planet of item.planets) {
+        for (const sat of planet.satellites) {
+          expect(sat.panel, `${item.id}/${planet.id}/${sat.id} 没有面板`).toBeTruthy();
+          expect(
+            isMediaPanelId(sat.panel) || isOperationPanelId(sat.panel),
+            `${sat.id} 的面板 ${sat.panel} 没有注册`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("面板注册表覆盖五个非自媒体节点，且都指向自己的节点", () => {
+    const nodes = new Set(OPERATION_PANEL_IDS.map((id) => OPERATION_PANEL_META[id].node));
+    expect([...nodes].sort()).toEqual(
+      ["ai-news", "capture", "delivery", "demand", "packs"],
+    );
+    for (const id of OPERATION_PANEL_IDS) {
+      const meta = OPERATION_PANEL_META[id];
+      expect(meta.label.length).toBeGreaterThan(0);
+      expect(meta.href.startsWith("/")).toBe(true);
     }
   });
 });

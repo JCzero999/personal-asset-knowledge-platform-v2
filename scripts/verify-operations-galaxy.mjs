@@ -656,8 +656,8 @@ async function main() {
 
     // 1920 宽屏也把星系 / 地月拍全。
     await clickByText(page, ".og-node", "交付与经营");
-    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
-      fail("1920 下交付与经营没有渲染七颗 3D 行星");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 5`))) {
+      fail("1920 下交付与经营没有渲染五颗 3D 行星");
     }
     await sleep(900);
     await page.shot("operations-galaxy-v2-system-1920");
@@ -684,8 +684,8 @@ async function main() {
       window.__ogCanvasCount = document.querySelectorAll(".og-3d-canvas").length;
     `);
     await clickByText(page, ".og-node", "交付与经营");
-    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
-      fail("交付与经营没有渲染七颗 3D 行星");
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 5`))) {
+      fail("交付与经营没有渲染五颗 3D 行星");
     }
     if (!(await page.waitFor(`document.querySelector(".og-core-caption")?.textContent?.includes("交付与经营")`))) {
       fail("星系视角没有出现核心说明");
@@ -753,7 +753,7 @@ async function main() {
     await pressEscape(page);
     if (!(await page.waitFor(`document.querySelector(".og-drawer") === null`))) fail("ESC 没有关闭抽屉");
     await pressEscape(page);
-    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 5`))) {
       fail("ESC 没有从地月返回星系");
     }
     note("back-to-system-canvas", await page.evaluate(
@@ -775,7 +775,7 @@ async function main() {
     let roundTripOk = true;
     for (let round = 0; round < 3; round += 1) {
       await clickByText(page, ".og-node", "交付与经营");
-      if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+      if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 5`))) {
         fail(`第 ${round + 1} 次进入星系没有渲染行星`);
       }
       await sleep(500);
@@ -942,7 +942,7 @@ async function main() {
 
     // 手机上的 3D 星系 / 地月（WebGL 可用时）与标签避让。
     await clickByText(page, ".og-node", "交付与经营");
-    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 7`))) {
+    if (!(await page.waitFor(`document.querySelectorAll('.og-body[data-body="planet"]').length >= 5`))) {
       fail("移动端星系层没有渲染 3D 行星");
     }
     await sleep(900);

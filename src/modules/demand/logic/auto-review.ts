@@ -389,5 +389,6 @@ export function revokeAutoApproval(
     status: next.status as DemandTopicView["status"],
     collectedAt: next.collectedAt,
     reviewedAt: next.reviewedAt,
+    reviewedBy: next.reviewedBy,
   };
 }
