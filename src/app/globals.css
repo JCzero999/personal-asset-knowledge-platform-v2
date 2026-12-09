@@ -6666,6 +6666,54 @@ a.object-main:hover small {
   margin-bottom: var(--sp-5);
 }
 
+/* 花费页每日图（ADR-117）：只用语义 token，深色 / 高对比度主题跟着变。 */
+.cost-chart-panel {
+  margin-bottom: var(--sp-5);
+}
+
+.cost-chart-scroll {
+  overflow-x: auto;
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+}
+
+.cost-bars {
+  align-items: flex-end;
+  display: flex;
+  gap: 4px;
+  height: 180px;
+  min-width: 720px;
+}
+
+.cost-bar {
+  align-items: center;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  justify-content: flex-end;
+  min-width: 14px;
+}
+
+.cost-bar-fill {
+  background: var(--green-600);
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  display: block;
+  min-height: 2px;
+  width: 100%;
+}
+
+.cost-bar-fill[style*="height: 0%"] {
+  background: var(--line);
+}
+
+.cost-bar-label {
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .admin-service-list {
   display: flex;
   flex-direction: column;

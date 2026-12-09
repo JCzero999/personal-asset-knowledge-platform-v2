@@ -190,6 +190,12 @@ interface ModelCostUsageResult {
   ok: boolean;
   skipped?: boolean;
   reason?: string;
+  collectedAt?: string;
+  /** 三个官方只读接口的 JSON（ADR-117）；服务端解析后立即丢弃原始响应。 */
+  summary?: unknown;
+  amount?: unknown;
+  cost?: unknown;
+  /** 旧版表格 / 文本回退；新版不再使用。 */
   rows?: string[][];
   lines?: string[];
   proxy?: ProxyMode;
@@ -2488,12 +2494,20 @@ async function collectDouyinMetrics(job: {
   return { ok: true, results: matchDouyinWorks(works, rows), proxy: result.proxy };
 }
 
-/* ---------------- 模型用量页只读采集（ADR-093） ---------------- */
+/* ---------------- 模型用量页只读采集（ADR-117） ---------------- */
 
 /**
- * 在同一个 media-publish Space 打开 DeepSeek 用量页，只读表格行与文本行。
- * 不点任何按钮、不改设置、不充值；读到什么原样交回服务端解析。
- * 页面结构集中在 `DEEPSEEK_USAGE_PAGE`，改版时服务端解析不到会记 skipped。
+ * 在同一个 media-publish Space 打开 DeepSeek 用量页，先抓页面自己发出的
+ * 网络请求，找到真实的用量 JSON 端点，再在同一页面上下文里用已登录会话
+ * fetch 三个官方只读接口：
+ *
+ *   GET /api/v0/users/get_user_summary
+ *   GET /api/v0/usage/by_api_key/amount?start=…&end=…&tz=28800
+ *   GET /api/v0/usage/by_api_key/cost?start=…&end=…&tz=28800
+ *
+ * 令牌只从页面 localStorage 读进内存，随请求头发送；不打印、不写入文件、
+ * 不落到仓库。不点任何按钮、不改设置、不充值；未登录 / 验证码 / 过期时
+ * 返回 skipped，提示主人自己登录。返回值只交给桥接调用方解析，桥接不落盘。
  */
 const MODEL_COST_USAGE_SCRIPT = (config: typeof DEEPSEEK_USAGE_PAGE) => `
 const cfg = ${JSON.stringify(config)};
@@ -2510,53 +2524,120 @@ ${spaceOwnershipSource({
 })}
 
   const page = (await task.pages())[0] ?? (await task.newPage());
+  await page.cdp("Network.enable", {});
   await page.goto(cfg.url, { timeout: 60000 });
   await page.waitForLoadState("load").catch(() => {});
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(3500);
 
-  const bodyText = await page.evaluate(() => (document.body.innerText || "").slice(0, 12000));
-  const loginHint = cfg.loginHints.some((hint) => bodyText.includes(hint));
+  // 页面加载时自己会请求那三个接口；抓到真实 URL 后原样复用，避免猜路径。
+  const events = await page.events();
+  const discovered = { summary: null, amount: null, cost: null };
+  for (const ev of events) {
+    if (ev.method !== "Network.responseReceived") continue;
+    const url = ev.params && ev.params.response ? ev.params.response.url : null;
+    if (!url || !/^https:\\/\\/platform\\.deepseek\\.com\\/api\\/v0\\//.test(url)) continue;
+    if (/\\/users\\/get_user_summary/.test(url)) discovered.summary = url;
+    else if (/\\/usage\\/by_api_key\\/amount/.test(url)) discovered.amount = url;
+    else if (/\\/usage\\/by_api_key\\/cost/.test(url)) discovered.cost = url;
+  }
 
-  const extracted = await page.evaluate((c) => {
-    const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
-    let rows = [];
+  // 与用量页一致：GMT+8，近 30 天，end 取明天 00:00 以包含今天。
+  const offset = 8 * 3600;
+  const day = 86400;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const todayStart = Math.floor((nowSec + offset) / day) * day - offset;
+  const rangeEnd = todayStart + day;
+  const rangeStart = rangeEnd - 30 * day;
+  const base = "https://platform.deepseek.com";
+  const urls = {
+    summary: discovered.summary || base + "/api/v0/users/get_user_summary",
+    amount:
+      discovered.amount ||
+      base + "/api/v0/usage/by_api_key/amount?start=" + rangeStart + "&end=" + rangeEnd + "&tz=28800",
+    cost:
+      discovered.cost ||
+      base + "/api/v0/usage/by_api_key/cost?start=" + rangeStart + "&end=" + rangeEnd + "&tz=28800",
+  };
+
+  const payload = await page.evaluate(async (input) => {
+    let token = "";
     try {
-      for (const selector of c.rowSelectors) {
-        let nodes = [];
-        try {
-          nodes = [...document.querySelectorAll(selector)];
-        } catch {
-          nodes = [];
-        }
-        const candidate = nodes
-          .map((node) => [...node.querySelectorAll("th,td")].map((cell) => clean(cell.textContent)))
-          .filter((cells) => cells.length > 0);
-        if (candidate.length > 0) {
-          rows = candidate;
-          break;
-        }
-      }
+      const parsed = JSON.parse(localStorage.getItem("userToken") || "{}");
+      token = parsed && parsed.value ? String(parsed.value) : "";
     } catch {
-      rows = [];
+      token = "";
     }
-    const lines = (document.body.innerText || "")
-      .split("\\n")
-      .map(clean)
-      .filter((line) => line.length > 0)
-      .slice(0, 500);
-    return { rows: rows.slice(0, c.maxRows), lines };
-  }, cfg);
+    if (!token) {
+      return { ok: false, skipped: true, reason: "需要主人登录 platform.deepseek.com 后再采集" };
+    }
+
+    const headers = {
+      authorization: token,
+      accept: "*/*",
+      "x-client-locale": "zh_CN",
+      "x-client-timezone-offset": "28800",
+    };
+    const get = async (url) => {
+      try {
+        const res = await fetch(url, { headers, credentials: "include" });
+        const text = await res.text();
+        let body = null;
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = null;
+        }
+        return { status: res.status, body };
+      } catch (error) {
+        return { status: 0, body: null, error: String(error).slice(0, 160) };
+      }
+    };
+
+    const [summary, amount, cost] = await Promise.all([
+      get(input.summary),
+      get(input.amount),
+      get(input.cost),
+    ]);
+    const codeOf = (item) =>
+      item && item.body && typeof item.body.code === "number" ? item.body.code : null;
+    const codes = [codeOf(summary), codeOf(amount), codeOf(cost)];
+    if (codes.some((code) => code === 40002 || code === 40003)) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: "登录信息已失效，需要主人重新登录 platform.deepseek.com。",
+      };
+    }
+    if (!summary.body || !amount.body || !cost.body || codes.some((code) => code !== 0)) {
+      return {
+        ok: false,
+        reason:
+          "用量接口返回失败（HTTP " +
+          [summary.status, amount.status, cost.status].join("/") +
+          "，code " +
+          codes.join("/") +
+          "）",
+      };
+    }
+    const biz = (item) =>
+      item.body && item.body.data && item.body.data.biz_data ? item.body.data.biz_data : null;
+    const summaryData = biz(summary);
+    const amountData = biz(amount);
+    const costData = biz(cost);
+    if (!summaryData || !amountData || !costData) {
+      return { ok: false, reason: "用量接口缺少 biz_data" };
+    }
+    return {
+      ok: true,
+      collectedAt: new Date().toISOString(),
+      summary: summaryData,
+      amount: amountData,
+      cost: costData,
+    };
+  }, urls);
 
   await task.finish({ keep: "all" });
-
-  // 只有一行表格都没读到时才按「需要登录」处理；已登录页面导航里的
-  // 「退出登录」不会命中这些更具体的提示。
-  if (loginHint && extracted.rows.length === 0) {
-    emit({ ok: false, skipped: true, reason: "需要主人登录 platform.deepseek.com 后再采集" });
-  } else {
-    // 表格行 / 文本行都交回服务端；解析不到由服务端记 skipped，不在这里猜数。
-    emit({ ok: true, rows: extracted.rows, lines: extracted.lines });
-  }
+  emit(payload || { ok: false, skipped: true, reason: "读取模型用量失败" });
 } catch (error) {
   if (task) await task.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取模型用量页失败：" + String(error).slice(0, 200) });
@@ -3794,6 +3875,41 @@ ${spaceOwnershipSource({
         return { loggedIn: true, detail: "视频号助手可正常打开" };
       },
     },
+    deepseek: {
+      url: "https://platform.deepseek.com/usage",
+      detect: async () => {
+        const href = location.href;
+        if (/\\/login|sign_in|passport/i.test(href)) {
+          return { loggedIn: false, detail: "用量页跳到登录页，需要重新登录" };
+        }
+        let token = "";
+        try {
+          const parsed = JSON.parse(localStorage.getItem("userToken") || "{}");
+          token = parsed && parsed.value ? String(parsed.value) : "";
+        } catch {
+          token = "";
+        }
+        if (!token) {
+          return { loggedIn: false, detail: "没有登录令牌，需要重新登录 platform.deepseek.com" };
+        }
+        try {
+          const res = await fetch("https://platform.deepseek.com/api/v0/users/get_user_summary", {
+            headers: { authorization: token, accept: "*/*", "x-client-locale": "zh_CN" },
+            credentials: "include",
+          });
+          const body = await res.json();
+          if (body && body.code === 0) {
+            return { loggedIn: true, detail: "用量页可读取" };
+          }
+          if (body && (body.code === 40002 || body.code === 40003)) {
+            return { loggedIn: false, detail: "登录信息已失效，需要重新登录" };
+          }
+          return { loggedIn: null, detail: "用量接口返回 code " + (body && body.code) };
+        } catch (error) {
+          return { loggedIn: null, detail: "读取登录态失败：" + String(error).slice(0, 100) };
+        }
+      },
+    },
   };
 
   const results = {};
@@ -3847,12 +3963,12 @@ interface BridgeLoginResult {
   proxy?: ProxyMode;
 }
 
-/** 一次 ego 运行检查多个平台；桥接自身只认四个平台账号。 */
+/** 一次 ego 运行检查多个平台；桥接自身只认五个平台账号（含 DeepSeek 平台）。 */
 async function checkPlatformLoginStatuses(
   platforms: string[],
 ): Promise<BridgeLoginResult> {
   const supported = platforms.filter((platform) =>
-    ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"].includes(platform),
+    ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels", "deepseek"].includes(platform),
   );
   const unsupported = platforms.filter((platform) => !supported.includes(platform));
   const results: Record<string, BridgeLoginCheck> = {};
@@ -4051,7 +4167,7 @@ async function main(): Promise<void> {
           commentsMaxComments: 50,
           metricsReadOnly: true,
           loginStatusReadOnly: true,
-          loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"],
+          loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels", "deepseek"],
           xianyuPageLogin: true,
           metricsMaxWorks: 5,
           metricsPlatforms: ["xiaohongshu", "douyin"],
@@ -4220,7 +4336,7 @@ await task.handOff();
           radarReadOnly: true,
           metricsReadOnly: true,
           loginStatusReadOnly: true,
-          loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"],
+          loginStatusPlatforms: ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels", "deepseek"],
           xianyuPageLogin: true,
           metricsMaxWorks: 5,
           metricsPlatforms: ["xiaohongshu", "douyin"],
@@ -4461,7 +4577,7 @@ await task.handOff();
         }
         log("收到模型用量读取");
         const result = await collectModelCostUsage();
-        log("模型用量读取结果", result.ok, result.skipped ?? false, result.rows?.length ?? 0);
+        log("模型用量读取结果", result.ok, result.skipped ?? false, result.reason ?? "");
         return sendJson(res, result.ok || result.skipped ? 200 : 502, result);
       }
 

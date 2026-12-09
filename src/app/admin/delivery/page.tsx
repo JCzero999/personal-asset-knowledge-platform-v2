@@ -12,7 +12,7 @@ import {
   orderAttributionOverview,
 } from "@/modules/delivery";
 import type { OrderAttributionItem } from "@/modules/delivery";
-import { costDashboard } from "@/modules/model-cost";
+import { modelCostSummary } from "@/modules/model-cost";
 import { COST_CATEGORY_LABELS } from "@/lib/delivery";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
@@ -74,7 +74,7 @@ export default async function DeliveryPage() {
   const attribution = orderAttributionOverview(db, session.sub);
   const listingAssets = await fetchListingAssetOverview(db, session.sub);
   const analysis = overview.analysis;
-  const costOverview = costDashboard(db, session.sub, now);
+  const costOverview = modelCostSummary(db, session.sub, now);
   const canWrite = hasPermission(session, "settings:write");
   const vocabulary = listVocabulary(db);
   const mediumName = new Map(overview.mediums.map((item) => [item.id, item.name]));
@@ -377,7 +377,8 @@ export default async function DeliveryPage() {
         <div className="admin-zone-head">
           <h2>花费</h2>
           <p>
-            DeepSeek 余额每 10 分钟读一次；今日消耗 = 当天首条余额 − 当天最新余额（充值单独标出，不计入消耗）。
+            数据源为 DeepSeek 用量页（GMT+8）：充值余额、累计消费、近 30 天消费 / 请求 / Tokens，
+            逐日与按模型拆分同一口径。每 10 分钟同步一次；失败保留上次数据并标注原因。
             只在这里展示，不进入收入看板，也不自动写成经营开支。
           </p>
         </div>
