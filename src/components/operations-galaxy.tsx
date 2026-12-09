@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/demand-topic";
 import { isLowPerformanceDevice } from "@/lib/galaxy";
 import { keywordCloudCategoryLabel } from "@/lib/keyword-cloud";
+import { isMediaPanelId } from "@/lib/media-panels";
 import {
   OPERATIONS_GALAXY,
   OPERATIONS_NODE_IDS,
@@ -45,6 +47,23 @@ import type {
 import { Icon } from "./icon";
 import { OperationsSceneCanvas, supportsWebGl } from "./operations-scene-canvas";
 import { OperationsViewToggle } from "./operations-view-switch";
+
+/**
+ * 自媒体运营面板按需加载（ADR-115）：只有打开卫星抽屉时才下载面板代码，
+ * 河系 / 地月首屏不带上 12 个功能区块。
+ */
+const MediaSatellitePanel = dynamic(
+  () => import("./media-satellite-panel").then((mod) => mod.MediaSatellitePanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="og-panel-state" role="status">
+        <span className="og-entry-wait-ring" aria-hidden="true" />
+        <p>正在加载功能面板…</p>
+      </div>
+    ),
+  },
+);
 
 /**
  * 运营「河系视图」2.0（ADR-111）。
@@ -173,17 +192,29 @@ function SatelliteDrawer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const summary: GalaxySummary | null = summaryFor(node, planet, satellite);
+  const panelId = satellite.panel && isMediaPanelId(satellite.panel)
+    ? satellite.panel
+    : null;
+  const summary: GalaxySummary | null = panelId ? null : summaryFor(node, planet, satellite);
   const [summaryState, setSummaryState] = useState<SummaryState>(() => {
     if (!summary) return { status: "empty", text: "这个功能没有单独摘要。" };
     const cached = summaryCache.get(summary.path);
     return cached ? { status: "ok", text: cached } : { status: "loading", text: "" };
   });
   const [refreshToken, setRefreshToken] = useState(0);
+  const [maximized, setMaximized] = useState(false);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
+  // 焦点管理（ADR-115）：打开时记住触发元素并把焦点放到关闭按钮；
+  // 关闭后把焦点还回去，键盘用户不会掉到页面顶部。
   useEffect(() => {
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
+    return () => {
+      restoreFocusRef.current?.focus?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -213,67 +244,81 @@ function SatelliteDrawer({
 
   return (
     <aside
-      className="og-drawer"
+      className={`og-drawer${maximized ? " is-max" : ""}`}
       role="dialog"
       aria-modal="false"
       aria-labelledby="og-drawer-title"
     >
-      <div className="og-drawer-head">
-        <p className="og-drawer-kicker">
-          {node.label} · {planet.label}
-        </p>
-        <button
-          type="button"
-          className="og-drawer-close"
-          ref={closeRef}
-          onClick={onClose}
-          aria-label="关闭抽屉"
-        >
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <header className="og-drawer-head">
+        <div className="og-drawer-head-main">
+          <p className="og-drawer-kicker">
+            {node.label} · {planet.label}
+          </p>
+          <h2 className="og-drawer-title" id="og-drawer-title">
+            {satellite.label}
+          </h2>
+          <a
+            className="og-drawer-fallback"
+            href={satellite.href}
+            onClick={() => prepareListNavigation(satellite.href)}
+          >
+            在列表视图中打开
+          </a>
+        </div>
+        <div className="og-drawer-head-actions">
+          <button
+            type="button"
+            className="og-drawer-tool"
+            onClick={() => setMaximized((value) => !value)}
+            aria-pressed={maximized}
+            title={maximized ? "还原抽屉宽度" : "全屏显示"}
+          >
+            {maximized ? "还原" : "全屏"}
+          </button>
+          <button
+            type="button"
+            className="og-drawer-close"
+            ref={closeRef}
+            onClick={onClose}
+            aria-label="关闭抽屉"
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+      </header>
 
-      <h2 className="og-drawer-title" id="og-drawer-title">
-        {satellite.label}
-      </h2>
-      <p className="og-drawer-desc">{satellite.description}</p>
+      <div className="og-drawer-body">
+        {panelId ? (
+          <MediaSatellitePanel panelId={panelId} canWrite={canWrite} />
+        ) : (
+          <>
+            <p className="og-drawer-desc">{satellite.description}</p>
 
-      <section className="og-drawer-summary" aria-label="最新摘要">
-        <p className="og-drawer-summary-label">最新摘要</p>
-        <p className={`og-drawer-summary-text is-${summaryState.status}`} aria-live="polite">
-          {summaryState.status === "loading" ? "正在读取…" : summaryState.text}
-        </p>
-        <p className="og-drawer-summary-source">
-          只读，来自现有接口；不在这里改数据。
-        </p>
-      </section>
+            <section className="og-drawer-summary" aria-label="最新摘要">
+              <p className="og-drawer-summary-label">最新摘要</p>
+              <p
+                className={`og-drawer-summary-text is-${summaryState.status}`}
+                aria-live="polite"
+              >
+                {summaryState.status === "loading" ? "正在读取…" : summaryState.text}
+              </p>
+              <p className="og-drawer-summary-source">
+                只读，来自现有接口；不在这里改数据。
+              </p>
+            </section>
 
-      {satellite.quickAction ? (
-        <QuickReview
-          action={satellite.quickAction}
-          canWrite={canWrite}
-          onChanged={() => {
-            clearSummaryCache();
-            setRefreshToken((value) => value + 1);
-          }}
-        />
-      ) : null}
-
-      <div className="og-drawer-actions">
-        <a
-          className="btn btn-primary"
-          href={satellite.href}
-          onClick={() => prepareListNavigation(satellite.href)}
-        >
-          进入功能
-        </a>
-        <a
-          className="btn btn-secondary"
-          href={node.href}
-          onClick={() => prepareListNavigation(node.href)}
-        >
-          打开所属页面
-        </a>
+            {satellite.quickAction ? (
+              <QuickReview
+                action={satellite.quickAction}
+                canWrite={canWrite}
+                onChanged={() => {
+                  clearSummaryCache();
+                  setRefreshToken((value) => value + 1);
+                }}
+              />
+            ) : null}
+          </>
+        )}
       </div>
     </aside>
   );

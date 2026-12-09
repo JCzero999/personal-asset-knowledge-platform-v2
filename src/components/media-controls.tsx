@@ -35,9 +35,12 @@ function errorText(error: unknown): string {
 export function MediaSettingsForm({
   settings,
   autoReview,
+  onChanged,
 }: {
   settings: MediaSettingsView;
   autoReview: AutoReviewSettingsView;
+  /** 河系抽屉在同一个面板里使用时，保存成功后立即重读面板数据。 */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [publishMode, setPublishMode] = useState(settings.publishMode);
@@ -126,6 +129,7 @@ export function MediaSettingsForm({
       }
       setMessage("已保存。自动发布只影响之后到期的期；自动排期与只读评论与自动装配下一轮生效；线索转需求对之后写入的线索生效。数据反馈按新时间每周跑一次。");
       router.refresh();
+      onChanged?.();
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -336,10 +340,12 @@ export function MediaEpisodeForm({
   packs,
   assets,
   platforms,
+  onChanged,
 }: {
   packs: { id: string; title: string }[];
   assets: { id: string; title: string }[];
   platforms: { id: string; name: string }[];
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [sourceKind, setSourceKind] = useState<"pack" | "asset" | "free">(
@@ -408,6 +414,7 @@ export function MediaEpisodeForm({
     setTopicText("");
     setBodyMarkdown("");
     router.refresh();
+    onChanged?.();
   }
 
   return (
@@ -542,11 +549,13 @@ export function MediaEpisodeActions({
   copyCount,
   platforms,
   copiedPlatforms,
+  onChanged,
 }: {
   episodeId: string;
   copyCount: number;
   platforms: { id: string; name: string }[];
   copiedPlatforms: string[];
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -600,6 +609,7 @@ export function MediaEpisodeActions({
       );
     }
     router.refresh();
+    onChanged?.();
   }
 
   return (
@@ -641,9 +651,11 @@ export function MediaEpisodeActions({
 export function MediaCopyActions({
   copy,
   collections,
+  onChanged,
 }: {
   copy: CopyView;
   collections: CollectionView[];
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -677,6 +689,7 @@ export function MediaCopyActions({
     setEditing(false);
     setMessage("图片与合集已保存。");
     router.refresh();
+    onChanged?.();
   }
 
   async function markPublished() {
@@ -700,6 +713,7 @@ export function MediaCopyActions({
     }
     setMessage("已登记发布。");
     router.refresh();
+    onChanged?.();
   }
 
   async function recordToday() {
@@ -730,6 +744,7 @@ export function MediaCopyActions({
     }
     setMessage("今天的数据已记。");
     router.refresh();
+    onChanged?.();
   }
 
   return (
@@ -793,9 +808,11 @@ export function MediaCopyActions({
 export function MediaMetricForm({
   works,
   defaultDate,
+  onChanged,
 }: {
   works: PublishedWorkStatus[];
   defaultDate: string;
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [copyId, setCopyId] = useState(works[0]?.copyId ?? "");
@@ -846,6 +863,7 @@ export function MediaMetricForm({
     }
     setMessage("已记下。同一条作品同一天再记一次会覆盖当天数值。");
     router.refresh();
+    onChanged?.();
   }
 
   return (
@@ -977,7 +995,7 @@ export function MediaMetricForm({
   );
 }
 
-export function MediaLeadForm() {
+export function MediaLeadForm({ onChanged }: { onChanged?: () => void }) {
   const router = useRouter();
   const [channel, setChannel] = useState<MediaLeadChannel>("xiaohongshu");
   const [text, setText] = useState("");
@@ -1038,6 +1056,7 @@ export function MediaLeadForm() {
     setText("");
     setSourceUrl("");
     router.refresh();
+    onChanged?.();
   }
 
   return (
@@ -1113,9 +1132,11 @@ export function MediaLeadForm() {
 export function MediaCommentSyncPanel({
   enabled,
   latest,
+  onChanged,
 }: {
   enabled: boolean;
   latest: CommentSyncView | null;
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -1156,6 +1177,7 @@ export function MediaCommentSyncPanel({
       );
     }
     router.refresh();
+    onChanged?.();
   }
 
   const statusLabel =
@@ -1202,7 +1224,13 @@ export function MediaCommentSyncPanel({
   );
 }
 
-export function MediaLeadActions({ leadId }: { leadId: string }) {
+export function MediaLeadActions({
+  leadId,
+  onChanged,
+}: {
+  leadId: string;
+  onChanged?: () => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -1237,6 +1265,7 @@ export function MediaLeadActions({ leadId }: { leadId: string }) {
       setMessage("已忽略。");
     }
     router.refresh();
+    onChanged?.();
   }
 
   return (
@@ -1253,7 +1282,13 @@ export function MediaLeadActions({ leadId }: { leadId: string }) {
 }
 
 /** 数据反馈：手动「立即分析」。同日幂等由服务端保证，这里只负责触发与刷新。 */
-export function MediaFeedbackAnalyzeButton({ disabled }: { disabled?: boolean }) {
+export function MediaFeedbackAnalyzeButton({
+  disabled,
+  onChanged,
+}: {
+  disabled?: boolean;
+  onChanged?: () => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1280,6 +1315,7 @@ export function MediaFeedbackAnalyzeButton({ disabled }: { disabled?: boolean })
             : "分析完成：统计表已更新，模型不可用，本次没有建议。",
       );
       router.refresh();
+      onChanged?.();
     } catch (cause) {
       setError(errorText(cause));
     } finally {

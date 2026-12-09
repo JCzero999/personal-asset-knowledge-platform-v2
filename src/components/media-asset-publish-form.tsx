@@ -22,10 +22,12 @@ export function MediaAssetPublishForm({
   initialAssets,
   platforms,
   publishMode,
+  onChanged,
 }: {
   initialAssets: PublishableAsset[];
   platforms: { id: string; name: string }[];
   publishMode: "manual" | "auto";
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [assets, setAssets] = useState(initialAssets);
@@ -128,6 +130,7 @@ export function MediaAssetPublishForm({
     }
     setSelected([]);
     router.refresh();
+    onChanged?.();
   }
 
   return (

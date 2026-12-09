@@ -13,9 +13,12 @@ import type { LoginStatusView } from "@/modules/media";
 export function LoginStatusRefresh({
   initialItems,
   canWrite,
+  onChanged,
 }: {
   initialItems: LoginStatusView[];
   canWrite: boolean;
+  /** 河系抽屉里使用时，刷新 / 重新登录成功后重读面板数据。 */
+  onChanged?: () => void;
 }) {
   const [items, setItems] = useState(initialItems);
   const [busy, setBusy] = useState(false);
@@ -64,6 +67,7 @@ export function LoginStatusRefresh({
         setCooldownSeconds(60);
         setNote("已刷新，结果写进快照。");
       }
+      onChanged?.();
     } catch (err) {
       setNote(null);
       setError(err instanceof Error ? err.message : String(err));
@@ -105,6 +109,7 @@ export function LoginStatusRefresh({
         setXianyuNote(null);
         setXianyuError(detail);
       }
+      if (body.outcome?.ok) onChanged?.();
     } catch (err) {
       setXianyuNote(null);
       setXianyuError(err instanceof Error ? err.message : String(err));

@@ -111,6 +111,7 @@ export function StructureTemplatePanel({
   templateBaseline,
   sampleBatchCounts,
   canWrite,
+  onChanged,
 }: {
   settings: StructureSettingsView;
   samples: StructureSampleView[];
@@ -120,6 +121,8 @@ export function StructureTemplatePanel({
   templateBaseline: VideoTemplateUsageStat;
   sampleBatchCounts: Record<string, number>;
   canWrite: boolean;
+  /** 河系抽屉里使用时，写操作成功后重读面板数据。 */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const [enabled, setEnabled] = useState(settings.enabled);
@@ -213,6 +216,7 @@ export function StructureTemplatePanel({
     }
     setMessage("已保存。开关与阈值只影响之后生成的文案，不改已有草稿。");
     router.refresh();
+    onChanged?.();
   }
 
   async function collect() {
@@ -234,6 +238,7 @@ export function StructureTemplatePanel({
       `采集完成：新增 ${call.data.inserted} 条，重复 ${call.data.duplicates} 条，过滤 ${call.data.filtered} 条。${platformResultsSummary(call.data.platforms)}`,
     );
     router.refresh();
+    onChanged?.();
   }
 
   async function scrapeArticle() {
@@ -272,6 +277,7 @@ export function StructureTemplatePanel({
       setArticleUrl("");
     }
     router.refresh();
+    onChanged?.();
   }
 
   async function generate(platform: StructurePlatformId, kind: StructureKind) {
@@ -302,6 +308,7 @@ export function StructureTemplatePanel({
       `已生成 ${call.data.templates.length} 条${STRUCTURE_KIND_LABEL[kind]}草稿，使用 ${call.data.usedSamples} 条样本。启用后才会注入生成。`,
     );
     router.refresh();
+    onChanged?.();
   }
 
   async function createVideoSample() {
@@ -342,6 +349,7 @@ export function StructureTemplatePanel({
     setVideoTitle("");
     setVideoUrl("");
     router.refresh();
+    onChanged?.();
   }
 
   async function importRecording() {
@@ -388,6 +396,7 @@ export function StructureTemplatePanel({
     setRecordingPath("");
     setRecordingTitle("");
     router.refresh();
+    onChanged?.();
   }
 
   async function collectVideo() {
@@ -424,6 +433,7 @@ export function StructureTemplatePanel({
       );
     }
     router.refresh();
+    onChanged?.();
   }
 
   function startComplete(sample: StructureSampleView) {
@@ -471,6 +481,7 @@ export function StructureTemplatePanel({
     setCompletingId(null);
     setMessage("已补全并确认；这条视频样本现在可以参与模板归纳。");
     router.refresh();
+    onChanged?.();
   }
 
   function selectVersionSource(id: string) {
@@ -527,6 +538,7 @@ export function StructureTemplatePanel({
     );
     setVersionSourceId(call.data.id);
     router.refresh();
+    onChanged?.();
   }
 
   async function saveName(template: StructureTemplateView) {
@@ -554,6 +566,7 @@ export function StructureTemplatePanel({
     }
     setMessage("模板名称已保存。");
     router.refresh();
+    onChanged?.();
   }
 
   async function setStatus(template: StructureTemplateView, status: "active" | "archived") {
@@ -576,6 +589,7 @@ export function StructureTemplatePanel({
     }
     setMessage(status === "active" ? "已启用，之后生成的文案会按它组织结构。" : "已停用。");
     router.refresh();
+    onChanged?.();
   }
 
   async function dismissSample(sample: StructureSampleView) {
@@ -598,6 +612,7 @@ export function StructureTemplatePanel({
     }
     setMessage("已忽略这条样本，数据保留。");
     router.refresh();
+    onChanged?.();
   }
 
   return (

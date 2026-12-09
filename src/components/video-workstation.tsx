@@ -108,11 +108,14 @@ export function VideoWorkstation({
   sources,
   recordings,
   canWrite,
+  onChanged,
 }: {
   jobs: VideoJobView[];
   sources: VideoSourceOptions;
   recordings: StructureSampleView[];
   canWrite: boolean;
+  /** 河系抽屉里使用时，写操作成功后重读面板数据。 */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const initialKind: VideoSourceKind =
@@ -218,6 +221,7 @@ export function VideoWorkstation({
         : `已记录，但这次没有生成：${call.data.qa.reason ?? "原因未知"}。可以稍后重生成。`,
     );
     router.refresh();
+    onChanged?.();
   }
 
   async function regenerate(job: VideoJobView) {
@@ -242,6 +246,7 @@ export function VideoWorkstation({
         : `重生成失败：${call.data.qa.reason ?? "原因未知"}。上一版脚本仍保留。`,
     );
     router.refresh();
+    onChanged?.();
   }
 
   async function markReviewed(job: VideoJobView) {
@@ -275,6 +280,7 @@ export function VideoWorkstation({
         : "已标记为已审，现在可以导出素材包或传草稿箱。",
     );
     router.refresh();
+    onChanged?.();
   }
 
   async function runQa(job: VideoJobView) {
@@ -298,6 +304,7 @@ export function VideoWorkstation({
         : `质检未通过：${failures.map((item) => item.label).join("、")}。修正后重生成，或填理由覆盖。`,
     );
     router.refresh();
+    onChanged?.();
   }
 
   async function saveVideoPath(job: VideoJobView) {
@@ -324,6 +331,7 @@ export function VideoWorkstation({
     }
     setMessage("成片路径已登记。换文件后需要重新传草稿箱。");
     router.refresh();
+    onChanged?.();
   }
 
   async function uploadVideoFile(job: VideoJobView, file: File | null) {
@@ -344,6 +352,7 @@ export function VideoWorkstation({
     }
     setMessage("成片已上传并登记。");
     router.refresh();
+    onChanged?.();
   }
 
   async function uploadDraft(job: VideoJobView) {
@@ -374,6 +383,7 @@ export function VideoWorkstation({
     const label = VIDEO_DRAFT_STATUS_LABEL[call.data.draftStatus] ?? call.data.draftStatus;
     setMessage(`${label}${call.data.note ? `：${call.data.note}` : ""}`);
     router.refresh();
+    onChanged?.();
   }
 
   async function registerPublish(job: VideoJobView) {
@@ -411,6 +421,7 @@ export function VideoWorkstation({
     setPublishUrl(call.data.externalUrl ?? "");
     setMessage("已登记发布。之后每天的数据采集窗口会尝试读取这个视频的数据。");
     router.refresh();
+    onChanged?.();
   }
 
   async function exportJob(job: VideoJobView) {
@@ -431,6 +442,7 @@ export function VideoWorkstation({
       `素材包已写到 ${call.data.exportPath}/：${call.data.files.join("、")}。素材文件仍是占位。`,
     );
     router.refresh();
+    onChanged?.();
   }
 
   function scheduleRenderPoll(id: string) {
@@ -449,6 +461,7 @@ export function VideoWorkstation({
         scheduleRenderPoll(id);
       } else {
         router.refresh();
+    onChanged?.();
       }
     }, 2000);
   }

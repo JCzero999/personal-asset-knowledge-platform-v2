@@ -5468,3 +5468,34 @@ ADR-111 把河系层做成了与首页同源的 3D 银河，但点进节点后�
 ### 不做
 
 不改闲鱼工具本身代码；不新建账号、不切账号、不绕风控；不把密码或 token 写进代码、文档、测试、日志或 commit；不做跨进程登录冷却；不 push 远程仓库。
+
+## ADR-115｜运营河系：自媒体卫星抽屉升级为可操作功能面板
+
+- 状态：已采纳（2026-12-09）
+- 关联：条目 55；ADR-110 / ADR-111 / ADR-112 / ADR-113（河系、星系、地月与抽屉）、ADR-109（运营页三段 Tab）。相关文件：`src/lib/media-panels.ts`、`src/lib/media-panel-data.ts`、`src/server/services/media-panel-service.ts`、`src/app/api/admin/media/panel/route.ts`、`src/components/media-sections.tsx`、`src/components/media-satellite-panel.tsx`、`src/components/operations-galaxy.tsx`、`src/app/admin/media/page.tsx`、`src/components/media-controls.tsx`、`src/components/media-asset-publish-form.tsx`、`src/components/login-status-refresh.tsx`、`src/components/structure-controls.tsx`、`src/components/video-workstation.tsx`、`src/app/globals.css`、`tests/lib/media-panels.test.ts`、`scripts/verify-media-panels.mjs`
+
+### 背景
+
+主人 2026-12-09 在地月视角打开「自媒体运营 → 发布 → 运营规则」时反馈：卫星抽屉只有标题、一句描述和一块只读摘要；底部「进入功能」「打开所属页面」两个按钮都跳回列表视图，等于在抽屉里什么都没做。要求点任何一颗自媒体卫星，抽屉里直接出现该流程对应的页面内容（数据、按钮、表单、开关都能用），3D 河系与地月保留，列表视图结构不变。
+
+### 决策
+
+1. **卫星 id = 面板 id。** `src/lib/media-panels.ts` 维护 12 个面板 id（与 `MEDIA_GROUPS` 的锚点一一对应）和标题 / 分组 / 深链；`operations-galaxy.ts` 给自媒体运营的每颗卫星加 `panel: anchor`，其余节点不填，继续使用只读摘要与快捷审核。测试锁定「面板 id ↔ 锚点」「每颗自媒体卫星都有面板」「非自媒体卫星不挂面板」。
+2. **一套区块，两处渲染。** 把 `/admin/media` 的 12 个服务端区块抽成 `src/components/media-sections.tsx` 的客户端区块组件；列表页从服务端把数据当 props 传入，抽屉从新接口拿到同一形状的数据后渲染同一个组件。写操作、权限判断、校验与数据规则仍在原交互控件（`media-controls`、`media-asset-publish-form`、`login-status-refresh`、`structure-controls`、`video-workstation`）和服务层，不出现第二套业务规则。
+3. **数据接口只读、复用现有服务。** 新增 `GET /api/admin/media/panel`（`system:read`），由 `buildMediaPanelData()` 调用页面原本使用的 `mediaOverview / listEpisodes / listCopies / metricReminder / listMetricsWindow / listStructure* / listVideo* / latestLoginStatuses` 等服务函数组装 JSON；不新增表、不新增写接口、不改任何口径。本机 `status.json` / `alerts.jsonl` 读不到时返回空值，不让抽屉整体失败。
+4. **抽屉升级。** 桌面宽度 `clamp(560px, 48vw, 760px)`（1440 实测 691px），可点「全屏 / 还原」；头部吸顶，显示节点 · 行星、卫星名、「在列表视图中打开」兜底链接与关闭按钮；正文独立滚动；打开时焦点进入关闭按钮，关闭后回到触发卫星；ESC 仍逐层返回。移动端 ≤720px 为整屏 sheet（390 实测 390×844）。
+5. **按钮收敛。** 删除「进入功能」「打开所属页面」；只保留一个次级兜底链接「在列表视图中打开」，仍写 `pakp.operations-view=list` 与最近列表地址，深链到 `/admin/media#<锚点>`。
+6. **按需加载与即时刷新。** 抽屉面板用 `next/dynamic`（`ssr: false`）加载，河系 / 地月首屏不下载 12 个区块；打开才请求面板接口。交互控件新增可选 `onChanged`，写操作成功后抽屉重读面板接口，无需关闭重开；`router.refresh()` 仍保留给列表页。打开抽屉不卸载 3D canvas，场景继续动画（实测 116 rAF/秒）。
+7. **不可内嵌的情况。** 本轮自媒体运营 12 颗卫星全部可内嵌，无空壳；其他五个运营节点不在本条范围内，仍保持原只读摘要 / 快捷审核。
+
+### 后果
+
+- 新增接口 `GET /api/admin/media/panel` 与 `buildMediaPanelData`；`/admin/media` 页面数据装配也改走同一函数，页面与抽屉不会再漂移。
+- `operations-galaxy.ts` 的 `GalaxySatellite` 增加可选 `panel`；`SatelliteDrawer` 重排为吸顶头 + 滚动正文，并增加全屏开关。
+- 12 个交互控件增加可选 `onChanged`（默认不传，列表页行为不变）。
+- 验证脚本 `scripts/verify-media-panels.mjs`：真实数据库副本 + mock 身份，12 颗卫星逐个打开并截图 `docs/screenshots/operations-media-*.png`；抽屉宽度 691 / 无横向溢出 / 无旧按钮 / 有兜底链接；真实把「作品数据自动采集」改为关闭并保存，数据库 `media_settings.metrics_auto_enabled=0`、`audit_events` 留痕 `media.settings.update`、面板接口即时返回 `false`；移动端 390 整屏；xl 字号无溢出；console error 0。
+- 已知取舍：面板数据一次取整页同一份，单次抽屉打开会比只取一块略重；这是为了不复制业务规则、不让页面与抽屉出现两套装配。面板接口仍是只读，所有写操作走原有接口。
+
+### 不做
+
+不改六个列表页与 `/admin/operations` 的导航信息架构、路由、面包屑、白洞、雷达或 ESC；不删列表视图任何区块、功能或锚点；不新增表、迁移或写接口；不把其他五个运营节点改成完整面板；不改评分、收入、发布与需求规则；不 push 远程仓库。

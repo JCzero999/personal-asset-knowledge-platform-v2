@@ -16826,7 +16826,10 @@ a.import-extract-item-name:hover {
   to { transform: rotate(360deg); }
 }
 
-/* ---- 右侧抽屉 ---- */
+/* ---- 右侧抽屉（ADR-110 / ADR-115） ----
+   桌面默认 ≥560px，可全屏；头部吸顶、内部滚动。移动端整屏 sheet。
+   抽屉里直接渲染 `/admin/media` 的同一个功能区块，因此宽度和滚动优先保证
+   表单、表格可读。 */
 .og-drawer {
   animation: og-drawer-in 180ms ease-out;
   background: var(--cosmic-panel);
@@ -16837,21 +16840,101 @@ a.import-extract-item-name:hover {
   color: var(--cosmic-ink);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
-  overflow-y: auto;
-  padding: var(--sp-5);
+  overflow: hidden;
+  padding: 0;
   position: fixed;
   right: 0;
   top: 0;
-  width: min(420px, 92vw);
+  width: clamp(560px, 48vw, 760px);
   z-index: 80;
+}
+
+.og-drawer.is-max {
+  border-left: 0;
+  width: 100vw;
 }
 
 .og-drawer-head {
   align-items: flex-start;
+  background: var(--cosmic-panel);
+  border-bottom: 1px solid var(--cosmic-hairline);
   display: flex;
+  flex: 0 0 auto;
   gap: var(--sp-3);
   justify-content: space-between;
+  padding: var(--sp-4) var(--sp-5);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.og-drawer-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.og-drawer-head-actions {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--sp-2);
+}
+
+.og-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+}
+
+/* 抽屉里的功能区块：收紧间距，表格允许横向滚动。 */
+.og-drawer-body .admin-zone {
+  gap: var(--sp-3);
+}
+
+.og-drawer-body .admin-zone-head h2 {
+  font-size: var(--fs-15);
+}
+
+.og-drawer-body .panel-heading {
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+}
+
+.og-drawer-body .admin-table-scroll {
+  overflow-x: auto;
+}
+
+.og-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.og-panel-state {
+  align-items: center;
+  color: var(--cosmic-muted);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  justify-content: center;
+  min-height: 220px;
+  padding: var(--sp-5);
+  text-align: center;
+}
+
+.og-panel-state p {
+  font-size: var(--fs-13);
+  margin: 0;
+}
+
+.og-panel-refreshing {
+  color: var(--cosmic-eyebrow);
+  font-size: var(--fs-11);
+  margin: 0;
 }
 
 .og-drawer-kicker {
@@ -16859,6 +16942,33 @@ a.import-extract-item-name:hover {
   font-size: var(--fs-11);
   letter-spacing: 0.08em;
   margin: 0;
+}
+
+.og-drawer-fallback {
+  color: var(--cosmic-accent);
+  font-size: var(--fs-12);
+  margin-top: 2px;
+  text-decoration: none;
+  width: fit-content;
+}
+
+.og-drawer-fallback:hover {
+  text-decoration: underline;
+}
+
+.og-drawer-tool {
+  background: var(--cosmic-glass-softer);
+  border: 1px solid var(--cosmic-hairline);
+  border-radius: var(--r-pill);
+  color: var(--cosmic-muted);
+  cursor: pointer;
+  font-size: var(--fs-11);
+  height: 30px;
+  padding: 0 12px;
+}
+
+.og-drawer-tool:hover {
+  color: var(--cosmic-ink);
 }
 
 .og-drawer-close {
@@ -17105,6 +17215,26 @@ a.import-extract-item-name:hover {
   }
 
   .og-radar-level {
+    display: none;
+  }
+
+  /* 移动端整屏 sheet：抽屉占满视口，内部仍可滚动。 */
+  .og-drawer,
+  .og-drawer.is-max {
+    border-left: 0;
+    width: 100vw;
+  }
+
+  .og-drawer-head {
+    padding: var(--sp-3) var(--sp-4);
+  }
+
+  .og-drawer-body {
+    padding: var(--sp-3) var(--sp-4) var(--sp-6);
+  }
+
+  /* 手机上抽屉本来就是整屏，隐藏多余的全屏按钮。 */
+  .og-drawer-tool {
     display: none;
   }
 

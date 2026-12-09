@@ -172,6 +172,11 @@ export interface GalaxySatellite {
   description: string;
   /** 跳到现有页面 / 锚点，不复制功能。 */
   href: string;
+  /**
+   * 有面板 id 时，抽屉直接渲染该功能区块（ADR-115）。
+   * 目前只有自媒体运营的卫星填；其余节点仍用只读摘要 + 兜底链接。
+   */
+  panel?: string;
   summary?: GalaxySummary;
   quickAction?: GalaxyQuickAction;
 }
@@ -843,6 +848,7 @@ const MEDIA_NODE: GalaxyNode = {
         label: copy.label,
         description: copy.description,
         href: `/admin/media#${anchor}`,
+        panel: anchor,
         summary: describeMedia,
       };
     }),

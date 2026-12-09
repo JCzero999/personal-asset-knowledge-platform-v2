@@ -1,3 +1,16 @@
+## 2026-12-09（运营河系：自媒体卫星抽屉变成可操作功能面板）
+
+- 问题：地月视角点开自媒体卫星，抽屉只有标题、一句描述和只读摘要，「进入功能」「打开所属页面」两个按钮都跳回列表，等于在抽屉里什么都做不了。见 ADR-115。
+- 注册表：`src/lib/media-panels.ts` 把 12 个面板 id 与 `MEDIA_GROUPS` 锚点一一对应；`GalaxySatellite` 新增可选 `panel`，自媒体运营的每颗卫星都填自己的锚点，其他五个节点不填、保持原摘要与快捷审核。
+- 一套区块两处渲染：把 `/admin/media` 的 12 个区块抽成 `src/components/media-sections.tsx` 客户端组件；列表页服务端传数据、抽屉从新接口取同形状数据，两边渲染同一组件。写操作、校验与权限仍在原交互控件和服务层，没有第二套业务规则。
+- 只读面板接口：`GET /api/admin/media/panel`（`system:read`）由 `buildMediaPanelData()` 复用页面原本的 `mediaOverview / listEpisodes / listCopies / metricReminder / listMetricsWindow / listStructure* / listVideo* / latestLoginStatuses` 等服务函数组装；不新增表、迁移或写接口，本机 status / alerts 读不到时返回空值。
+- 抽屉升级：桌面 `clamp(560px, 48vw, 760px)`（1440 实测 691px），全屏 / 还原；头部吸顶（节点 · 行星、卫星名、单一兜底链接、关闭），正文独立滚动；移动端 ≤720px 整屏 sheet（390 实测 390×844）；焦点进入关闭按钮、关闭回到触发卫星，ESC 逐层返回不变。
+- 按钮收敛：删除「进入功能」「打开所属页面」，只留「在列表视图中打开」，深链 `/admin/media#<锚点>`，最近列表地址仍走 `pakp.operations-last-href`。
+- 按需加载与即时刷新：面板 `next/dynamic`（`ssr:false`）打开才加载；交互控件加可选 `onChanged`，写成功后抽屉重读面板接口，不用关闭重开；3D canvas 不卸载，实测 116 rAF/秒。
+- 真实操作：验收脚本把「作品数据自动采集」改为关闭并保存，数据库 `media_settings.metrics_auto_enabled=0`、`audit_events` 留痕 `media.settings.update`、面板接口即时返回 `false`。
+- 验证：`scripts/verify-media-panels.mjs` 用真实库副本 + mock 身份逐颗打开 12 颗卫星，抽屉宽 691、无横向溢出、无旧按钮、有兜底链接、WebGL 存活、console error 0；xl 字号无溢出；截图 `docs/screenshots/operations-media-*.png` 与事实 `operations-media-panels-facts.json`。
+- 测试：全量 155 文件 / 1686 条通过、5 跳过；`lint` 0 error（23 条既有 warning）、`tsc --noEmit`、`npm run build`、主题 / 对比度通过。不 push。
+
 ## 2026-12-08（AIHOT 热点源接入：精选 / 热榜只读入库 + 极简热点页）
 
 - 数据源：只用 aihot.news 公开只读 JSON 接口（`/api/v1/items?mode=selected&window=24h` 与 `/api/v1/hot-topics`），匿名访问、带 gzip 与署名、ETag 条件请求；每次采集固定 2 个请求，手动刷新 5 分钟冷却。不用浏览器、不登录、不抓 HTML、不绕频率限制。见 ADR-102。
