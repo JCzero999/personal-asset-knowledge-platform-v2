@@ -1,11 +1,10 @@
 "use client";
 
-import { aiNewsHeatLabel } from "@/lib/ai-news";
-import { formatDateTime } from "@/lib/content-format";
 import type { AiNewsPanelData } from "@/lib/operation-panel-data";
-import type { AiNewsItemView } from "@/lib/ai-news";
+import { formatDateTime } from "@/lib/content-format";
 
-import { AiNewsApproveButton, AiNewsRefreshButton } from "../ai-news-controls";
+import { AiNewsRefreshButton } from "../ai-news-controls";
+import { AiNewsFilterList } from "../list-views";
 
 const RUN_STATUS_LABEL = {
   ok: "成功",
@@ -25,44 +24,6 @@ function Empty({ title, hint }: { title: string; hint: string }) {
         <strong>{title}</strong>
         <p>{hint}</p>
       </div>
-    </div>
-  );
-}
-
-function ItemTable({ items }: { items: AiNewsItemView[] }) {
-  return (
-    <div className="admin-table-scroll">
-      <table className="admin-table">
-        <thead>
-          <tr>
-            <th scope="col">标题</th>
-            <th scope="col">来源</th>
-            <th scope="col">分类</th>
-            <th scope="col">时间</th>
-            <th scope="col">热度</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <tr key={item.id}>
-              <td>
-                <a href={item.url} target="_blank" rel="noreferrer">
-                  {item.title}
-                </a>
-              </td>
-              <td>{item.sourceName ?? "—"}</td>
-              <td>
-                {item.categoryLabel}
-                {item.categoryInferred ? "（推断）" : ""}
-              </td>
-              <td>
-                <time dateTime={item.occurredAt}>{formatDateTime(item.occurredAt)}</time>
-              </td>
-              <td>{aiNewsHeatLabel(item)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -103,7 +64,12 @@ export function AiNewsListSection({
           hint="等每天自动抓取，或点下面的「立即刷新」；接口失败只记原因，不会写假条目。"
         />
       ) : (
-        <ItemTable items={items} />
+        <AiNewsFilterList
+          items={items}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          filterLabel="按分类、来源与标题筛选"
+        />
       )}
 
       <div className="og-panel-actions">
@@ -141,41 +107,13 @@ export function AiNewsCandidatesSection({
           hint="等每天抓取新条目，或到「今日精选 / 分类热榜」里先刷新一次。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">候选</th>
-                <th scope="col">分类</th>
-                <th scope="col">时间</th>
-                {canWrite ? <th scope="col">操作</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    <a href={item.url} target="_blank" rel="noreferrer">
-                      {item.title}
-                    </a>
-                  </td>
-                  <td>
-                    {item.categoryLabel}
-                    {item.categoryInferred ? "（推断）" : ""}
-                  </td>
-                  <td>
-                    <time dateTime={item.occurredAt}>{formatDateTime(item.occurredAt)}</time>
-                  </td>
-                  {canWrite ? (
-                    <td>
-                      <AiNewsApproveButton id={item.id} onChanged={onChanged} />
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <AiNewsFilterList
+          items={items}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          showApprove
+          filterLabel="按分类、来源与标题筛选"
+        />
       )}
       {!canWrite ? (
         <p className="og-drawer-empty">当前账号只能看，不能通过候选。</p>

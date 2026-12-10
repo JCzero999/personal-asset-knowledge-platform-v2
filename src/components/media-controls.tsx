@@ -1234,11 +1234,13 @@ export function MediaLeadActions({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [confirmIgnore, setConfirmIgnore] = useState(false);
 
   async function run(action: "convert" | "ignore") {
     if (busy) return;
     setBusy(true);
     setMessage(null);
+    setConfirmIgnore(false);
     const call = await callJson<Record<string, unknown>>(
       `/api/admin/media/leads/${encodeURIComponent(leadId)}`,
       {
@@ -1273,9 +1275,35 @@ export function MediaLeadActions({
       <button className="text-button" type="button" disabled={busy} onClick={() => void run("convert")}>
         转成需求
       </button>
-      <button className="text-button" type="button" disabled={busy} onClick={() => void run("ignore")}>
-        忽略
-      </button>
+      {confirmIgnore ? (
+        <>
+          <button
+            className="text-button"
+            type="button"
+            disabled={busy}
+            onClick={() => void run("ignore")}
+          >
+            确认忽略
+          </button>
+          <button
+            className="text-button"
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirmIgnore(false)}
+          >
+            取消
+          </button>
+        </>
+      ) : (
+        <button
+          className="text-button"
+          type="button"
+          disabled={busy}
+          onClick={() => setConfirmIgnore(true)}
+        >
+          忽略
+        </button>
+      )}
       {message ? <p className="form-hint">{message}</p> : null}
     </div>
   );

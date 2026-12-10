@@ -169,7 +169,7 @@ export function OperationSatellitePanel({
       ) : null}
 
       {data.node === "packs" && panelId === "packs-approved" ? (
-        <PacksApprovedSection data={data.data} canWrite={canWrite} onChanged={onChanged} />
+        <PacksApprovedSection data={data.data} canWrite={canWrite} />
       ) : null}
       {data.node === "packs" && panelId === "packs-list" ? (
         <PacksListSection data={data.data} onChanged={onChanged} />

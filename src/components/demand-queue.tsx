@@ -1,20 +1,16 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { callJson } from "@/lib/api-fetch";
-import { formatDateTime } from "@/lib/content-format";
 import {
-  DEMAND_CHANNEL_LABEL,
-  DEMAND_STATUS_LABEL,
   type DemandListFilter,
   type DemandTopicCounts,
   type DemandTopicView,
 } from "@/lib/demand-topic";
 
-import { DemandReviewButtons } from "./demand-topic-controls";
 import { DEMAND_TOPICS_CHANGED_EVENT } from "./demand-events";
+import { DemandTopicsFilterList } from "./list-views";
 
 export interface DemandQueueData {
   items: DemandTopicView[];
@@ -114,7 +110,7 @@ export function DemandQueue({
     <div className="admin-queue" aria-busy={busy} aria-label="需求主题队列">
       <div className="admin-filters">
         <label className="admin-filter">
-          <span>状态</span>
+          <span>更多筛选 · 状态</span>
           <select
             name="status"
             value={filter}
@@ -137,59 +133,14 @@ export function DemandQueue({
       ) : null}
 
       <section className="panel admin-table-panel" aria-label="需求主题队列">
-        {data.items.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-copy">
-              <strong>{emptyCopy(filter)}</strong>
-              <p>自己补一条，或等每天的收集任务。收集到的题目都会先出现在待审核。</p>
-            </div>
-          </div>
-        ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">题目</th>
-                  <th scope="col">来源</th>
-                  <th scope="col">收集时间</th>
-                  <th scope="col">状态</th>
-                  {canWrite ? <th scope="col">操作</th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      {item.topicText}
-                      {item.sourceUrl ? (
-                        <>
-                          {" "}
-                          <a href={item.sourceUrl} rel="noreferrer">公开链接</a>
-                        </>
-                      ) : null}
-                    </td>
-                    <td>{DEMAND_CHANNEL_LABEL[item.channel]}</td>
-                    <td><time dateTime={item.collectedAt}>{formatDateTime(item.collectedAt)}</time></td>
-                    <td>{DEMAND_STATUS_LABEL[item.status]}</td>
-                    {canWrite ? (
-                      <td>
-                        {item.status === "pending" ? (
-                          <DemandReviewButtons id={item.id} onChanged={() => void load(filter)} />
-                        ) : item.status === "approved" ? (
-                          <Link className="text-button" href="/admin/generated-packs">
-                            去生成知识包
-                          </Link>
-                        ) : (
-                          "已拒绝"
-                        )}
-                      </td>
-                    ) : null}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <DemandTopicsFilterList
+          items={data.items}
+          canWrite={canWrite}
+          onChanged={() => void load(filter)}
+          emptyTitle={emptyCopy(filter)}
+          emptyHint="自己补一条，或等每天的收集任务。收集到的题目都会先出现在待审核。"
+          filterLabel="按来源、状态与题目筛选"
+        />
       </section>
     </div>
   );

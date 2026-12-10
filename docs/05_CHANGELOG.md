@@ -1,3 +1,11 @@
+## 2026-12-10（列表与抽屉：词云筛选 + 标题优先减负）
+
+- 问题：运营列表全是文字表格，没有按兴趣筛选的入口；负责人要求词云筛选、标题优先、功能不减。见 ADR-124。
+- 词云：从当前列表真实数据抽词（显式标签权重 2、标题 / 摘要词权重 1，同义词合并，数字过滤），最多 20 词，字号随频次；多选固定 OR（任一命中），选中高亮 / 计数 / 清空；数据不足显示空状态。精确状态下拉保留为「更多筛选」。
+- 列表：粗体标题 + 时间 / 状态 / 来源 chips + 可展开详情 + 右侧操作；按状态分组带计数；移动 390 下 chips 换行、操作落到行尾。拒绝需求、忽略雷达候选、忽略线索改为行内二次确认。
+- 覆盖：需求队列（待审核 / 记录 / 全部）、AI 热点、内容抓取、生成知识包、交付与经营列表；五类运营抽屉与自媒体 12 颗卫星中所有带列表的分区。新增 `src/lib/list-filter.ts`、`src/components/filter-cloud.tsx`、`src/components/list-views.tsx`，写操作与业务规则未动。
+- 验证：`docs/screenshots/item68-*` 含桌面 1440、移动 390、列表筛选前后与 5 个抽屉；typecheck、lint、主题、对比度、生产构建通过；全量 Vitest 1730 条通过（`--testTimeout=20000`；默认 5 秒下 `media-bridge-scripts` 并发冷启动会超时，单独重跑通过，与本改动无关）。不新增迁移、不 push。
+
 ## 2026-12-10（doctor：cua-driver 支持已知安装路径与 MCP 注册检查）
 
 - 问题：cua-driver 已安装在 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`，未加入 PATH；doctor 只查 PATH，所以显示「跳过：未发现」，但 Claude Code 的 `claude mcp list` 已显示 `cua-driver Connected`。

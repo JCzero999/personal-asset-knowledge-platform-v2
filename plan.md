@@ -147,6 +147,8 @@
 
 - [x] 2026-12-10 迁移与 AI 快速上手包（ADR-118，条目 59）：新增 `docs/ONBOARDING_AGENT.md`，固定七部分——业务闭环与服务清单、30 分钟从零启动（依赖 / `.env.local` 键名与获取方式 / 迁移 / 启动顺序 / 逐项验证）、登录态清单（Logto owner sub、闲鱼工具、ego 平台、DeepSeek）、故障手册（dev 编译 worker 崩溃、迁移落后、localhost 与 127.0.0.1 的 Cookie、闲鱼 token、公众号 robots、端口占用、原生模块、可选工具、循环停摆）、铁律、给下一个 AI 的 10 条最短指令、doctor 对照表。新增 `scripts/doctor.mts` 与 `npm run doctor`：五类只读检查、中文表格、通过 / 警告 / 失败 / 跳过四级，失败退出码非 0；修复建议逐条指向手册章节。`package.json` 另加 `ops:loop`，`.env.example` 补 `OPS_OWNER_SUB` 与闲鱼自动登录两个键名。本机实跑 28 项全通过、退出码 0；真实缺口（`data/`、`.env.local`、Docker 命名卷、平台登录态）写入手册。不改业务逻辑、不新增迁移、不 push。补：cua-driver 未加入 PATH 时按已知安装路径探测并输出完整路径与版本，另只读检查 `claude mcp list` 的注册状态；手册 §4.8 / §7 同步。
 
+- [x] 2026-12-10 列表与抽屉的词云筛选、标题优先减负（ADR-124，条目 68）：列表顶部新增词云，词来自当前数据的显式标签与标题 / 摘要，显式标签权重 2、频次决定字号；多选固定 OR（任一命中），选中高亮 / 计数 / 清空，空词云给空状态。覆盖需求队列、AI 热点、内容抓取、生成知识包、交付与经营列表及五类运营抽屉与自媒体 12 颗卫星中所有带列表的分区；精确筛选改为「更多筛选」保留。列表改为粗体标题 + 紧凑 meta chips + 可展开详情 + 右侧操作，移动端 390 可用；拒绝需求 / 忽略候选 / 忽略线索改为行内二次确认。新增 `src/lib/list-filter.ts`、`src/components/filter-cloud.tsx`、`src/components/list-views.tsx` 与样式，写操作与业务规则未动。截图见 `docs/screenshots/item68-*`；typecheck / lint / 主题 / 对比度 / build 通过，全量 Vitest 1730 条通过。不新增迁移、不 push。
+
 ### 人怎么用
 
 1. 用管理员账号登录。

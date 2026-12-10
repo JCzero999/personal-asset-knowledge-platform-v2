@@ -3,10 +3,10 @@ import Link from "next/link";
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import { AiNewsRefreshButton } from "@/components/ai-news-controls";
 import { Icon } from "@/components/icon";
+import { AiNewsFilterList } from "@/components/list-views";
 import {
   AI_NEWS_SITE_URL,
   aiNewsCategoryText,
-  aiNewsHeatLabel,
   type AiNewsRunStatus,
 } from "@/lib/ai-news";
 import { formatDateTime } from "@/lib/content-format";
@@ -141,41 +141,7 @@ export default async function AiNewsPage() {
             </div>
           </div>
         ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">标题</th>
-                  <th scope="col">来源</th>
-                  <th scope="col">分类</th>
-                  <th scope="col">时间</th>
-                  <th scope="col">热度</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <a href={item.url} target="_blank" rel="noreferrer">
-                        {item.title}
-                      </a>
-                    </td>
-                    <td>{item.sourceName ?? "—"}</td>
-                    <td>
-                      {item.categoryLabel}
-                      {item.categoryInferred ? "（推断）" : ""}
-                    </td>
-                    <td>
-                      <time dateTime={item.occurredAt}>
-                        {formatDateTime(item.occurredAt)}
-                      </time>
-                    </td>
-                    <td>{aiNewsHeatLabel(item)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <AiNewsFilterList items={data.items} canWrite={canWrite} />
         )}
       </section>
 

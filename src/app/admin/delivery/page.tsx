@@ -2,11 +2,16 @@ import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import type { AdminTocItem } from "@/components/admin-toc";
 import { CostDashboard } from "@/components/cost-dashboard";
 import { DeliveryCostForm } from "@/components/delivery-cost-form";
-import { ListingAssetLinks } from "@/components/listing-asset-links";
 import { Icon } from "@/components/icon";
+import {
+  DeliveryChannelsFilterList,
+  DeliveryDailyFilterList,
+  DeliveryMediumsFilterList,
+  DeliveryOrdersFilterList,
+} from "@/components/list-views";
+import { ListingAssetLinks } from "@/components/listing-asset-links";
 import { formatFen, localDateKey } from "@/lib/commerce";
 import {
-  capabilityLabel,
   deliveryOverview,
   fetchListingAssetOverview,
   orderAttributionOverview,
@@ -21,19 +26,6 @@ import { listVocabulary } from "@/server/services/vocabulary-service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const CHANNEL_STATE_LABELS = {
-  active: "在用",
-  planned: "计划中",
-  paused: "暂停",
-} as const;
-
-const ATTRIBUTION_STATUS_LABELS = {
-  attributed: "已归因",
-  pending: "待确认",
-  unmatched: "未匹配",
-  manual: "手工记账",
-} as const;
 
 const TOC: readonly AdminTocItem[] = [
   { id: "delivery-overview", label: "本月概览" },
@@ -77,7 +69,6 @@ export default async function DeliveryPage() {
   const costOverview = modelCostSummary(db, session.sub, now);
   const canWrite = hasPermission(session, "settings:write");
   const vocabulary = listVocabulary(db);
-  const mediumName = new Map(overview.mediums.map((item) => [item.id, item.name]));
 
   const stats = [
     { label: "本月收入", value: formatFen(analysis.revenueFen), icon: "database" as const },
@@ -164,32 +155,7 @@ export default async function DeliveryPage() {
             </p>
           </div>
         </div>
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">渠道</th>
-                <th scope="col">状态</th>
-                <th scope="col">能做什么</th>
-                <th scope="col">交付方式</th>
-                <th scope="col">由谁执行</th>
-                <th scope="col">说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              {overview.channels.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.name}</td>
-                  <td>{CHANNEL_STATE_LABELS[item.state]}</td>
-                  <td>{item.capabilities.map(capabilityLabel).join(" / ")}</td>
-                  <td>{item.mediums.map((id) => mediumName.get(id) ?? id).join(" / ")}</td>
-                  <td>{item.operator}</td>
-                  <td>{item.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DeliveryChannelsFilterList channels={overview.channels} mediums={overview.mediums} />
       </section>
 
       <section
@@ -203,28 +169,7 @@ export default async function DeliveryPage() {
             <p>卖出去以后，东西以什么形式到买家手里。</p>
           </div>
         </div>
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">方式</th>
-                <th scope="col">类型</th>
-                <th scope="col">状态</th>
-                <th scope="col">说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              {overview.mediums.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.name}</td>
-                  <td>{item.kind === "link" ? "链接" : item.kind === "text" ? "文字" : "邮件"}</td>
-                  <td>{CHANNEL_STATE_LABELS[item.state]}</td>
-                  <td>{item.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DeliveryMediumsFilterList mediums={overview.mediums} />
       </section>
 
       <section
@@ -264,35 +209,7 @@ export default async function DeliveryPage() {
             </div>
           </div>
         ) : (
-          <details className="admin-inline-details">
-            <summary>最近订单（{Math.min(attribution.items.length, 20)} 笔）</summary>
-            <div className="admin-table-scroll">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th scope="col">日期</th>
-                    <th scope="col">订单号</th>
-                    <th scope="col">商品标题</th>
-                    <th scope="col">金额</th>
-                    <th scope="col">归因状态</th>
-                    <th scope="col">说明</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {attribution.items.slice(0, 20).map((item) => (
-                    <tr key={item.entryId}>
-                      <td>{item.entryDate}</td>
-                      <td>{item.externalOrderId ?? "—"}</td>
-                      <td>{item.title || "—"}</td>
-                      <td>{formatFen(item.amountFen)}</td>
-                      <td>{ATTRIBUTION_STATUS_LABELS[item.status]}</td>
-                      <td>{attributionDetail(item)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
+          <DeliveryOrdersFilterList items={attribution.items} />
         )}
 
         <div className="panel-heading">
@@ -401,31 +318,7 @@ export default async function DeliveryPage() {
             </p>
           </div>
         </div>
-        <details className="admin-inline-details">
-          <summary>每日明细（{analysis.daily.length} 天）</summary>
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">日期</th>
-                  <th scope="col">收入</th>
-                  <th scope="col">开支</th>
-                  <th scope="col">净额</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...analysis.daily].reverse().map((day) => (
-                  <tr key={day.date}>
-                    <td>{day.date}</td>
-                    <td>{day.revenueFen > 0 ? formatFen(day.revenueFen) : "—"}</td>
-                    <td>{day.costFen > 0 ? formatFen(day.costFen) : "—"}</td>
-                    <td>{day.revenueFen === 0 && day.costFen === 0 ? "—" : formatFen(day.netFen)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
+        <DeliveryDailyFilterList days={analysis.daily} />
       </section>
     </AdminPageShell>
   );

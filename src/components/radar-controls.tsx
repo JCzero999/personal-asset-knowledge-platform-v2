@@ -167,11 +167,13 @@ export function RadarCandidateActions({
   const router = useRouter();
   const [busy, setBusy] = useState<"approve" | "dismiss" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDismiss, setConfirmDismiss] = useState(false);
 
   async function run(action: "approve" | "dismiss") {
     if (busy) return;
     setBusy(action);
     setError(null);
+    setConfirmDismiss(false);
     const call = await callJson(`/api/admin/radar/candidates/${id}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -200,14 +202,35 @@ export function RadarCandidateActions({
       >
         {busy === "approve" ? "处理中…" : "通过，生成需求"}
       </button>
-      <button
-        className="btn btn-secondary"
-        type="button"
-        disabled={busy !== null}
-        onClick={() => void run("dismiss")}
-      >
-        {busy === "dismiss" ? "处理中…" : "忽略"}
-      </button>
+      {confirmDismiss ? (
+        <>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void run("dismiss")}
+          >
+            {busy === "dismiss" ? "处理中…" : "确认忽略"}
+          </button>
+          <button
+            className="text-button"
+            type="button"
+            disabled={busy !== null}
+            onClick={() => setConfirmDismiss(false)}
+          >
+            取消
+          </button>
+        </>
+      ) : (
+        <button
+          className="btn btn-secondary"
+          type="button"
+          disabled={busy !== null}
+          onClick={() => setConfirmDismiss(true)}
+        >
+          忽略
+        </button>
+      )}
       {error ? <p className="admin-action-note is-error" role="alert">{error}</p> : null}
     </div>
   );
