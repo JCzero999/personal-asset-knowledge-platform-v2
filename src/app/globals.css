@@ -9600,6 +9600,89 @@ a.object-main:hover small {
 }
 
 /* ============================================================
+   运营列表页（ADR-128）：需求 / 热点 / 抓取 / 生成 / 交付与自媒体
+   共用同一套内容节奏与右侧目录卡；列表行本身沿用 ADR-124 的
+   FilterableList，不另写一套。这里只补页面级间距与标题层级。
+   ============================================================ */
+
+.operations-list-dashboard .admin-page-main {
+  gap: var(--sp-8);
+}
+
+.operations-list-dashboard .admin-section-stack {
+  gap: var(--sp-8);
+}
+
+/* 四个统计卡时并成一行，不再出现 3 + 1 的孤行；窄屏自动回落，
+   两张卡时也均分整行。 */
+.operations-list-dashboard .admin-stats {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+/* 一级区块标题与自媒体运营页的 `.admin-zone-head h2` 同字号；
+   列表行、chips、词云与空状态保持 ADR-124 的既有样式。 */
+.operations-list-dashboard .admin-section-stack > .panel > .panel-heading h2,
+.operations-list-dashboard .admin-page-main > .panel > .panel-heading h2,
+.operations-list-dashboard .admin-page-main > .admin-zone > .admin-zone-head h2 {
+  font-size: var(--fs-20);
+}
+
+@media (min-width: 1400px) {
+  .operations-list-dashboard.admin-page-layout {
+    grid-template-columns: minmax(0, 1fr) 212px;
+  }
+
+  .operations-list-dashboard .admin-toc {
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-card);
+    padding: var(--sp-4) var(--sp-3) var(--sp-5);
+  }
+
+  .operations-list-dashboard .admin-toc-title {
+    color: var(--text-2);
+    padding-left: var(--sp-3);
+  }
+
+  .operations-list-dashboard .admin-toc-link.is-active {
+    background: var(--accent-050);
+  }
+}
+
+/* 后台第二列目录只留菜单项（ADR-128）：没有分组标题时不再缩进与画竖线。 */
+.dir-group.is-flat .dir-item {
+  margin-left: 0;
+  padding-left: var(--sp-3);
+}
+
+.dir-group.is-flat .dir-item::before {
+  display: none;
+}
+
+/* 窄屏页头：标题独占一行，操作按钮另起一行并可换行，
+   避免 AI 热点 / 内容抓取这类多按钮页把标题挤成竖排。 */
+@media (max-width: 800px) {
+  .admin-page-head {
+    flex-wrap: wrap;
+  }
+
+  .admin-page-head .workspace-greeting {
+    flex: 1 1 100%;
+  }
+
+  .admin-page-head .header-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    padding-top: 0;
+  }
+
+  .admin-page-head .admin-action-buttons {
+    justify-content: flex-start;
+  }
+}
+
+/* ============================================================
    发布页（ADR-119）：登录状态 → 最近发布记录 → 选资产发布。
    表格给平台 / 状态 / 操作最小列宽，长错误可展开；窄屏横向滚动。
    ============================================================ */
@@ -16714,6 +16797,38 @@ a.import-extract-item-name:hover {
   overflow: hidden;
   padding: var(--sp-4) var(--sp-5) var(--sp-4);
   position: relative;
+}
+
+/* 河系 ⇄ 星系连续转场（ADR-128，条目 70）：
+   3D 画布由相机飞入 / 飞出，DOM 覆层先淡出，避免文字先瞬切。
+   节点按钮的 opacity 由每帧投影内联写入，用动画盖住内联值。 */
+.og-galaxy.is-flight .og-wordcloud,
+.og-galaxy.is-flight .og-word-tip,
+.og-galaxy.is-flight .og-wordcloud-caption,
+.og-galaxy.is-flight .og-river-hint,
+.og-galaxy.is-flight .og-toolbar,
+.og-galaxy.is-flight .og-bodies,
+.og-galaxy.is-flight .og-stage,
+.og-galaxy.is-flight .og-radar,
+.og-galaxy.is-flight .og-river-controls,
+.og-galaxy.is-flight .og-float-switch,
+.og-galaxy.is-flight .og-focus-scrim {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+@keyframes og-flight-node-out {
+  to { opacity: 0; }
+}
+
+.og-galaxy.is-flight .og-node {
+  animation: og-flight-node-out 200ms ease forwards;
+  pointer-events: none;
+}
+
+.og-galaxy.is-flight .og-canvas {
+  cursor: progress;
 }
 
 .og-toolbar {

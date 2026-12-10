@@ -5,6 +5,7 @@ import {
   OPERATIONS_FLOW_EDGES,
   OPERATIONS_GALAXY,
   OPERATIONS_LAST_HREF_STORAGE_KEY,
+  OPERATIONS_LEVEL_FLIGHT_MS,
   OPERATIONS_LIST_DEFAULT_HREF,
   OPERATIONS_COMPOSITION,
   OPERATIONS_NODE_COLORS,
@@ -112,6 +113,11 @@ describe("运营河系配置", () => {
       expect(ids.has(from)).toBe(true);
       expect(ids.has(to)).toBe(true);
     }
+  });
+
+  it("河系 ⇄ 星系转场时长在 600–900ms（ADR-128）", () => {
+    expect(OPERATIONS_LEVEL_FLIGHT_MS).toBeGreaterThanOrEqual(600);
+    expect(OPERATIONS_LEVEL_FLIGHT_MS).toBeLessThanOrEqual(900);
   });
 
   it("行星与卫星 id 不重复，卫星都跳到现有页面", () => {

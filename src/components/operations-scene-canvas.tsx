@@ -51,6 +51,8 @@ export interface OperationsRuntimeStats {
   blackHole?: { x: number; y: number; radius: number };
   /** 场景自检：往返后不应残留星系层（叠影回归）。 */
   debug?: { systemActive: boolean; nodePlanets: number };
+  /** 河系 ⇄ 星系转场方向（ADR-128）；验收脚本据此确认不是瞬切。 */
+  flight?: "in" | "out" | null;
 }
 
 /** 河系 / 星系交互对场景的引用（ADR-122 / 条目 67）；父组件只改相、不改 React 状态。 */
@@ -58,6 +60,12 @@ export interface OperationsSceneHandle {
   setZoom(level: OperationsCameraLevel, zoom: number): void;
   orbitBy(level: OperationsCameraLevel, deltaYaw: number, deltaPitch: number): void;
   resetView(level: OperationsCameraLevel): void;
+  /** 连续空间转场（ADR-128，条目 70）：相机飞入 / 飞出，时长走完由父组件切层。 */
+  startFlight(
+    target: OperationsCameraLevel,
+    nodeIndex: number | null,
+    durationMs: number,
+  ): void;
 }
 
 export function supportsWebGl(): boolean {
@@ -144,6 +152,7 @@ export const OperationsSceneCanvas = forwardRef<
   const systemRotationRef = useRef(systemRotationOn);
   const qualityAnimateRef = useRef(true);
   const sceneRef = useRef<OperationsScene | null>(null);
+  const flightTimerRef = useRef<number | null>(null);
   const statsRef = useRef<OperationsRuntimeStats | null>(null);
   const loopRef = useRef<{
     start(): void;
@@ -208,6 +217,20 @@ export const OperationsSceneCanvas = forwardRef<
       },
       resetView(level: OperationsCameraLevel) {
         sceneRef.current?.resetView(level);
+      },
+      startFlight(target, nodeIndex, durationMs) {
+        sceneRef.current?.startFlight(target, nodeIndex, durationMs);
+        if (statsRef.current) {
+          statsRef.current.flight = target === "system" ? "in" : "out";
+        }
+        // 自转暂停时 rAF 也停了；转场必须自己把循环拉起来，走完再交还给自转开关。
+        loopRef.current?.start();
+        if (flightTimerRef.current) window.clearTimeout(flightTimerRef.current);
+        flightTimerRef.current = window.setTimeout(() => {
+          flightTimerRef.current = null;
+          if (statsRef.current) statsRef.current.flight = null;
+          syncLoopForRotation();
+        }, durationMs + 80);
       },
     }),
     [],
@@ -445,6 +468,10 @@ export const OperationsSceneCanvas = forwardRef<
 
     return () => {
       disposed = true;
+      if (flightTimerRef.current) {
+        window.clearTimeout(flightTimerRef.current);
+        flightTimerRef.current = null;
+      }
       stopLoop();
       loopRef.current = null;
       statsRef.current = null;

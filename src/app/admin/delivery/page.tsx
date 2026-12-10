@@ -105,6 +105,7 @@ export default async function DeliveryPage() {
         tags: vocabulary.tags.length,
       }}
       toc={TOC}
+      layoutClassName="operations-list-dashboard"
     >
       <section
         className="admin-zone admin-anchor"

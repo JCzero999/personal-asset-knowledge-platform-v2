@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
+import type { AdminTocItem } from "@/components/admin-toc";
 import { AiNewsRefreshButton } from "@/components/ai-news-controls";
 import { Icon } from "@/components/icon";
 import { AiNewsFilterList } from "@/components/list-views";
@@ -28,6 +29,12 @@ const RUN_STATUS_LABEL: Record<AiNewsRunStatus, string> = {
   skipped: "跳过",
   failed: "失败",
 };
+
+/** 页内目录（ADR-128）：与其余运营列表页同一套右侧目录版式。 */
+const TOC: readonly AdminTocItem[] = [
+  { id: "ai-news-overview", label: "今日概览" },
+  { id: "ai-news-list", label: "今日精选与热点" },
+];
 
 function shortTime(value: string | null): string {
   if (!value) return "还没有";
@@ -79,8 +86,14 @@ export default async function AiNewsPage() {
           {canWrite ? <AiNewsRefreshButton /> : null}
         </div>
       }
+      toc={TOC}
+      layoutClassName="operations-list-dashboard"
     >
-      <section className="admin-stats" aria-label="AI 热点概览">
+      <section
+        className="admin-stats admin-anchor"
+        id="ai-news-overview"
+        aria-label="AI 热点概览"
+      >
         <div className="admin-stat">
           <span className="admin-stat-icon" aria-hidden="true">
             <Icon name="inbox" size={18} />

@@ -5928,3 +5928,38 @@ ADR-125 的只读审计确认：`renderGeneratedPackMarkdown` 会把 `sourceUrl`
 ### 不做
 
 不改评分、实践结算、知识包与 agent-tools 契约；不改 `src/lib/operations-*`、`src/lib/galaxy-*`、`src/components/operations-*`、`src/components/galaxy-*`、发布页、费用、闲鱼 / 交付业务逻辑与 `scripts/ops-*`；不新增迁移、不删数据、不加新业务规则；不开始阶段 6；不 push。
+
+## ADR-128｜运营列表对齐自媒体页、二级导航减负与河系连续转场
+
+- 状态：已采纳（2026-12-10）
+- 关联：条目 70；ADR-048（AI-Native 增量增强）、ADR-124（列表与抽屉视觉减负）、ADR-111 / ADR-122（运营河系与相机交互）。相关文件：`src/components/directory.tsx`、`src/app/admin/{ai-news,capture,demand-topics,generated-packs,delivery}/page.tsx`、`src/app/globals.css`、`src/lib/operations-galaxy.ts`、`src/lib/operations-scene.ts`、`src/components/operations-scene-canvas.tsx`、`src/components/operations-galaxy.tsx`、`tests/lib/operations-galaxy.test.ts`
+
+### 背景
+
+负责人以 `/admin/media` 为设计基准，要求把列表视图下的需求主题、AI 热点、内容抓取、生成知识包、交付与经营五个板块对齐；二级导航顶部「运营 / 需求·热点·素材·生成·交付·自媒体 / 日常业务」与系统目录的大标题、描述、分组标签属于冗余，要移除；运营菜单顺序改为素材 / 来源优先；河系点击节点目前瞬切到星系，要做连续空间转场。约束：不删功能、不改路由与核心链路、不动发布与闲鱼 / 交付业务规则。
+
+### 决策
+
+1. **列表页只补差异，不重做。** 先实拍并量取 computed style：五个页面的列表行（15px / 650 标题、14px×16px 行距）、meta chips（12px）、词云（21.5px 词）、空状态与自媒体页已一致，按「已对齐」保留，不改 ADR-124 的 `FilterableList`。实际差异只有页面级节奏：五个页面统一加 `operations-list-dashboard`，主区与分区间距用 `--sp-8`，一级区块标题用 `--fs-20` 对齐 `.admin-zone-head h2`；AI 热点与内容抓取补上与其余三页一致的右侧页内目录（`AdminToc`，≥1400px 为 212px 卡片）；统计卡用 `auto-fit / minmax(170px, 1fr)`，四张卡并成一行，三张卡均分，不再出现 3 + 1 孤行；≤800px 头部操作区允许换行，修掉 390px 下 AI 热点与内容抓取的横向溢出。未搬自媒体的 Tab / 看板 / KPI 架构——那会变成重建，违背「只补差异」。
+2. **二级导航只留菜单。** `OperationsDirectory` 删除 `dir-head` 大标题、描述与「日常业务」分组标签；`AdminDirectory` 同样删除头部，所有分组传 `showLabel={false}`，并去掉 `.dir-item` 的缩进与前置圆点。当前项高亮、路由、hover / focus 全部保留；`WorkspaceDirectory`（工作台）不动。系统目录在 `/admin/system`、`/admin/users` 实测 `head:0, labels:0, flat:4, items:9`。
+3. **运营菜单顺序。** `ADMIN_OPERATIONS` 改为 AI 热点 → 内容抓取 → 需求主题 → 生成知识包 → 交付与经营 → 自媒体运营；`OPERATIONS_HOME`（河系视图）仍由 `OperationsDirectory` 固定渲染在最前。只改数组顺序，不改 href 与页面内容。
+4. **河系 ⇄ 星系连续转场。** 新增 `OPERATIONS_LEVEL_FLIGHT_MS = 780`（测试锁定 600–900ms）。`operations-scene.ts` 新增 `startFlight(target, nodeIndex, durationMs)`：点击时从当前相机位置 / 朝向，按 `easeInOutCubic` 插值到目标层真实机位（星系层用 `nodeOrbitPoint` + `nodesGroup.localToWorld` + `resolveSystemCameraDistance` 算出该节点的最终取景，河系层回到盘面全景），相机在同一个 Three.js 场景内连续移动；页面覆层（词云、节点标签、工具栏、雷达等）200ms 淡出，画布不换、不闪。`operations-galaxy.tsx` 在飞行期间不立即 `setLevel`，780ms 结束后才提交层级并重建对应 DOM；返回河系反向播放。飞行期间禁用滚轮、键盘、拖拽与双击，避免和相机动画打架；原有「拖动 >6px 不算点击」的判定未改。
+5. **降级。** `prefers-reduced-motion: reduce`、静态 / 无 WebGL 模式直接切层，不播动画；自转暂停时飞行自行拉起 rAF，结束再交还自转开关；组件卸载清理飞行定时器。
+
+### 备选与取舍
+
+- **CSS 淡入淡出换层**：实现最轻，但相机没有空间位移，仍是「淡出→淡入」，不满足「沿节点方向飞入」。
+- **换场景 / 换页面再动画**：会重建 WebGL 上下文与 DOM，首帧卡顿且中转姿势不可控；改为同场景同相机。
+- **直接照搬自媒体页的 Tab / 看板结构**：需要重排五个页面的信息架构，等于重建，与「不推倒重来、只补差异」冲突。
+- **缩短到 300ms**：接近瞬切，负责人明确要求 600–900ms 的连续感；780ms 在测试里锁死。
+
+### 后果
+
+- 五个列表页与自媒体页共享同一套内容节奏与右侧目录，列表行 / 词云 / chips / 空状态保持 ADR-124 原样；AI 热点、内容抓取新增目录锚点，深链行为不变。
+- 二级导航更短，但每个入口仍可读；运营入口顺序变成「来源 → 需求 → 生成 → 交付 → 自媒体」。
+- 河系点击进入星系有 780ms 的连续推进，返回同样连续；CDP 实测：点击后 35ms 仍为 `level:"river", flight:"in"`，258ms 首个节点宽 140→154px，690ms 为 228px，914ms 才变 `level:"system"`；返回时 31–704ms 保持 `flight:"out"`，815ms 回到 `level:"river"`；`prefers-reduced-motion` 下 120ms 已是 `level:"system", flight:""`。
+- 验证截图：`docs/screenshots/item70-before-*`（改造前基准）、`item70-after-*`（五个列表 1440 / 390、导航 1440 / 390、系统目录）、`item70-flight-0-before.png` 至 `item70-flight-6-reduced-system.png`（转场关键帧）。`tests/lib/operations-galaxy.test.ts` 新增时长区间断言；typecheck、lint、主题、对比度、`NEXT_DIST_DIR=.next-build build` 通过，全量 Vitest 1771 条通过（`--testTimeout=20000`；默认 5 秒下 `media-bridge-scripts` 冷启动超时与本次无关）。
+
+### 不做
+
+不改路由、首页入口、发布页与 xianyu / 交付业务规则、费用、平台暂停开关（`src/server/services/platform-pause-service*`、`scripts/ops-*`、`src/modules/delivery/**` 的逻辑）；不改 `docs/INCIDENTS.md` 规则部分；不改列表行、词云、chips、空状态的既有样式；不做 Tab / 看板重构；不新增迁移、不删功能、不开始阶段 6、不 push。

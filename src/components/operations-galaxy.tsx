@@ -28,6 +28,7 @@ import { isMediaPanelId } from "@/lib/media-panels";
 import { isOperationPanelId } from "@/lib/operation-panels";
 import {
   OPERATIONS_GALAXY,
+  OPERATIONS_LEVEL_FLIGHT_MS,
   OPERATIONS_NODE_COLORS,
   OPERATIONS_NODE_IDS,
   OPERATIONS_ORBIT,
@@ -136,6 +137,12 @@ const LEVEL_LABEL: Record<Level, string> = {
 
 const MOBILE_QUERY = "(max-width: 720px)";
 const TABLET_QUERY = "(max-width: 1100px)";
+
+/** 系统「减少动态效果」：转场与自转的默认值都以此为准。 */
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 interface CloudWord {
   word: string;
@@ -691,6 +698,8 @@ function useViewportTier(): ViewportTier {
 
 export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const [level, setLevel] = useState<Level>("river");
+  /** 河系 ⇄ 星系相机的飞行方向；为 null 表示不在转场中（ADR-128）。 */
+  const [flight, setFlight] = useState<{ dir: "in" | "out" } | null>(null);
   const [nodeId, setNodeId] = useState<OperationsNodeId | null>(null);
   const [planetId, setPlanetId] = useState<string | null>(null);
   const [drawerSatelliteId, setDrawerSatelliteId] = useState<string | null>(null);
@@ -756,6 +765,9 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   /** 这次手势是拖动 / 捏合：松开时记一笔，吞掉随后那次 click。 */
   const gestureMovedRef = useRef(false);
   const dragEndAtRef = useRef(0);
+  /** 转场中：拦截重复点击与相机手势，走完再交还。 */
+  const flightRef = useRef(false);
+  const flightTimerRef = useRef<number | null>(null);
 
   const node = nodeById(nodeId);
   const planet = planetById(node, planetId);
@@ -892,7 +904,8 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     }
   }, []);
 
-  const goRiver = useCallback(() => {
+  /** 正常切换层时的落点：清掉下层选中项。 */
+  const commitRiver = useCallback(() => {
     setLevel("river");
     setNodeId(null);
     setPlanetId(null);
@@ -900,7 +913,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     setHoverBody(null);
   }, []);
 
-  const openNode = useCallback((id: OperationsNodeId) => {
+  const commitNode = useCallback((id: OperationsNodeId) => {
     setLevel("system");
     setNodeId(id);
     setPlanetId(null);
@@ -908,7 +921,55 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     setHoverBody(null);
   }, []);
 
+  /** 有 WebGL 场景、首帧已出且未开启「减少动态效果」时才跑空间转场。 */
+  const canAnimateLevelChange = useCallback(
+    () => stageMode === "webgl" && hasFrame && !prefersReducedMotion(),
+    [hasFrame, stageMode],
+  );
+
+  useEffect(() => () => {
+    if (flightTimerRef.current) window.clearTimeout(flightTimerRef.current);
+  }, []);
+
+  const goRiver = useCallback(() => {
+    if (flightRef.current) return;
+    // 只在星系 → 河系这一层做转场；地月返回星系仍立即切。
+    if (level !== "system" || !canAnimateLevelChange()) {
+      commitRiver();
+      return;
+    }
+    flightRef.current = true;
+    setFlight({ dir: "out" });
+    sceneRef.current?.startFlight("river", null, OPERATIONS_LEVEL_FLIGHT_MS);
+    flightTimerRef.current = window.setTimeout(() => {
+      flightTimerRef.current = null;
+      flightRef.current = false;
+      setFlight(null);
+      commitRiver();
+    }, OPERATIONS_LEVEL_FLIGHT_MS);
+  }, [canAnimateLevelChange, commitRiver, level]);
+
+  const openNode = useCallback((id: OperationsNodeId) => {
+    if (flightRef.current) return;
+    // 星系内换节点、从地月返回等不是「河系 → 星系」，保持原行为直接切。
+    if (level !== "river" || !canAnimateLevelChange()) {
+      commitNode(id);
+      return;
+    }
+    const nodeIndex = OPERATIONS_NODE_IDS.indexOf(id);
+    flightRef.current = true;
+    setFlight({ dir: "in" });
+    sceneRef.current?.startFlight("system", nodeIndex, OPERATIONS_LEVEL_FLIGHT_MS);
+    flightTimerRef.current = window.setTimeout(() => {
+      flightTimerRef.current = null;
+      flightRef.current = false;
+      setFlight(null);
+      commitNode(id);
+    }, OPERATIONS_LEVEL_FLIGHT_MS);
+  }, [canAnimateLevelChange, commitNode, level]);
+
   const openPlanet = useCallback((id: string) => {
+    if (flightRef.current) return;
     setLevel("moon");
     setPlanetId(id);
     setDrawerSatelliteId(null);
@@ -920,6 +981,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   }, []);
 
   const back = useCallback(() => {
+    if (flightRef.current) return;
     if (drawerSatelliteId) {
       setDrawerSatelliteId(null);
       return;
@@ -1012,6 +1074,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     const element = canvasRef.current;
     if (!element || (level !== "river" && level !== "system")) return;
     const onWheel = (event: WheelEvent) => {
+      if (flightRef.current) return;
       const target = event.target as Element | null;
       if (target?.closest(".og-river-controls, .og-float-switch, .og-radar")) return;
       event.preventDefault();
@@ -1027,6 +1090,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   useEffect(() => {
     if (level !== "river" && level !== "system") return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (flightRef.current) return;
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -1067,7 +1131,8 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   const onCanvasPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if ((level !== "river" && level !== "system")
+      if (flightRef.current
+        || (level !== "river" && level !== "system")
         || event.button !== 0
         || ignoresGesture(event)) return;
       // 空白处按下就把焦点交给画布：空格暂停自转才对键盘 / 鼠标用户都可用。
@@ -1098,6 +1163,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   const onCanvasPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (flightRef.current) return;
       const pointers = pointersRef.current;
       if (!pointers.has(event.pointerId)) return;
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -1173,6 +1239,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   const onCanvasDoubleClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (flightRef.current) return;
       if (level !== "river" && level !== "system") return;
       if (performance.now() - dragEndAtRef.current < RIVER_DRAG_CLICK_GUARD_MS) return;
       const target = event.target as Element | null;
@@ -1208,7 +1275,13 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const showFallbackStage = stageMode === "static" || !hasFrame;
 
   return (
-    <div className={`og-galaxy is-${level}`} data-mobile-query={MOBILE_QUERY}>
+    <div
+      className={`og-galaxy is-${level}${flight ? ` is-flight is-flight-${flight.dir}` : ""}`}
+      data-mobile-query={MOBILE_QUERY}
+      data-level={level}
+      data-flight={flight?.dir ?? ""}
+      aria-busy={flight ? true : undefined}
+    >
       {level !== "river" ? (
         <div className="og-toolbar">
           <nav className="og-breadcrumb" aria-label="面包屑">

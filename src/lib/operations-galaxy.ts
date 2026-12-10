@@ -1762,6 +1762,14 @@ export function wordOrbitPoint(
 /* ------------------------------------------------------------------ */
 
 /**
+ * 河系 → 星系 / 星系 → 河系的相机转场时长（ADR-128，条目 70）。
+ *
+ * 点击节点后相机沿节点方向飞入，转场走完再切到星系视图；返回时反向
+ * 缩小。`prefers-reduced-motion` 下不跑转场，直接切层。
+ */
+export const OPERATIONS_LEVEL_FLIGHT_MS = 780;
+
+/**
  * 星系视图与地月视图的局部尺寸，单位与河系盘面一致（1 = 星系半径），
  * 由 `resolveOperationsComposition().scale` 换算成世界单位（ADR-112）。
  *

@@ -61,10 +61,19 @@ function DirLink({ item }: { item: DirItem }) {
   );
 }
 
-function DirGroup({ label, items }: { label: string; items: DirItem[] }) {
+function DirGroup({
+  label,
+  items,
+  showLabel = true,
+}: {
+  label: string;
+  items: DirItem[];
+  /** 后台目录不再显示分组大标题（ADR-128），只留菜单项本身。 */
+  showLabel?: boolean;
+}) {
   return (
-    <div className="dir-group">
-      <p className="dir-label">{label}</p>
+    <div className={`dir-group${showLabel ? "" : " is-flat"}`}>
+      {showLabel ? <p className="dir-label">{label}</p> : null}
       {items.map((item) => (
         <DirLink item={item} key={item.href} />
       ))}
@@ -87,10 +96,12 @@ function VocabularyGroup({
   session,
   counts,
   active = null,
+  showLabel = true,
 }: {
   session: Session | null;
   counts?: TaxonomyCounts;
   active?: "categories" | "tags" | null;
+  showLabel?: boolean;
 }) {
   const items: DirItem[] = [];
   if (hasPermission(session, "vocabulary:category:write")) {
@@ -111,15 +122,17 @@ function VocabularyGroup({
   }
   if (items.length === 0) return null;
 
-  return <DirGroup label="分类与标签" items={items} />;
+  return <DirGroup label="分类与标签" items={items} showLabel={showLabel} />;
 }
 
 function AccountGroup({
   session,
   active = null,
+  showLabel = true,
 }: {
   session: Session | null;
   active?: string | null;
+  showLabel?: boolean;
 }) {
   if (!hasPermission(session, "user:read")) return null;
 
@@ -128,7 +141,7 @@ function AccountGroup({
     { label: "角色", href: "/admin/roles", active: active === "/admin/roles" },
   ];
 
-  return <DirGroup label="账号" items={items} />;
+  return <DirGroup label="账号" items={items} showLabel={showLabel} />;
 }
 
 /** 工作台的「管理」入口：只保留词表；账号（用户 / 角色）留在系统目录里。 */
@@ -243,22 +256,22 @@ export function WorkspaceDirectory({
   );
 }
 
-/** 六个运营页的路径与标签。图标栏的「运营」高亮、第二列目录与
- * 权限拒绝页共用这一份，避免各写一套顺序。 */
-export const ADMIN_OPERATIONS = [
-  { label: "需求主题", href: "/admin/demand-topics" },
-  { label: "AI 热点", href: "/admin/ai-news" },
-  { label: "内容抓取", href: "/admin/capture" },
-  { label: "生成知识包", href: "/admin/generated-packs" },
-  { label: "交付与经营", href: "/admin/delivery" },
-  { label: "自媒体运营", href: "/admin/media" },
-] as const;
-
 /** 运营的第一入口：全宽河系页（ADR-111）。 */
 export const OPERATIONS_HOME = {
   label: "河系视图",
   href: "/admin/operations",
 } as const;
+
+/** 六个运营列表入口的顺序（ADR-128）：素材类入口在前，
+ * 河系视图单独放在最上面；只改顺序，路径与页面内容不动。 */
+export const ADMIN_OPERATIONS = [
+  { label: "AI 热点", href: "/admin/ai-news" },
+  { label: "内容抓取", href: "/admin/capture" },
+  { label: "需求主题", href: "/admin/demand-topics" },
+  { label: "生成知识包", href: "/admin/generated-packs" },
+  { label: "交付与经营", href: "/admin/delivery" },
+  { label: "自媒体运营", href: "/admin/media" },
+] as const;
 
 /** 当前路径是否属于「运营」（河系首页 + 六项，含生成知识包详情）。 */
 export function isAdminOperationsPath(path: string): boolean {
@@ -272,7 +285,8 @@ export function isAdminOperationsPath(path: string): boolean {
 
 /**
  * 第二列「运营」目录：只在六个运营页使用。
- * 仍是 `.directory` 版式，只有一组，与系统目录的层级感一致。
+ * 仍是 `.directory` 版式，但不再重复页头大标题、描述与分组头（ADR-128），
+ * 只保留菜单项与当前项高亮；系统目录同样处理。
  */
 export function OperationsDirectory({
   session,
@@ -299,11 +313,7 @@ export function OperationsDirectory({
 
   return (
     <aside className="directory" aria-label="运营目录">
-      <header className="dir-head">
-        <strong>运营</strong>
-        <span>需求 · 热点 · 素材 · 生成 · 交付 · 自媒体</span>
-      </header>
-      <DirGroup label="日常业务" items={items} />
+      <DirGroup label="日常业务" items={items} showLabel={false} />
       <p className="dir-note">这里是日常运营入口；生成物不会自动进知识库，也不参与资产打分。</p>
     </aside>
   );
@@ -341,14 +351,11 @@ export function AdminDirectory({
 
   return (
     <aside className="directory" aria-label="系统目录">
-      <header className="dir-head">
-        <strong>系统</strong>
-        <span>账号与运维</span>
-      </header>
-      <DirGroup label="概览" items={overview} />
+      <DirGroup label="概览" items={overview} showLabel={false} />
       <VocabularyGroup
         session={session}
         counts={taxonomyCounts}
+        showLabel={false}
         active={
           active === "/admin/vocabulary/categories"
             ? "categories"
@@ -357,8 +364,8 @@ export function AdminDirectory({
               : null
         }
       />
-      <AccountGroup session={session} active={active} />
-      {system.length > 0 ? <DirGroup label="运维" items={system} /> : null}
+      <AccountGroup session={session} active={active} showLabel={false} />
+      {system.length > 0 ? <DirGroup label="运维" items={system} showLabel={false} /> : null}
       <p className="dir-note">改内容仍回工作台。需求、生成、交付与自媒体在左侧「运营」里，生成物不会自动进知识库。</p>
     </aside>
   );

@@ -1,3 +1,11 @@
+## 2026-12-10（运营列表对齐自媒体页、二级导航减负与河系连续转场）
+
+- 问题：列表视图下的需求主题、AI 热点、内容抓取、生成知识包、交付与经营与 `/admin/media` 的页面节奏不一致；二级导航顶部大标题 / 描述 / 分组标签冗余；运营菜单顺序需要按「来源 → 需求 → 生成 → 交付 → 自媒体」调整；河系点击节点瞬切到星系，缺连续空间转场。见 ADR-128。
+- 对比结论：列表行、meta chips、词云、空状态已与自媒体页一致（15px / 650 标题、14px×16px 行距、12px chips、21.5px 词），按原样保留；只补差异——五个页面统一 `operations-list-dashboard`（主区 / 分区间距 `--sp-8`、一级标题 `--fs-20`）、AI 热点与内容抓取补右侧目录卡（≥1400px 212px）、统计卡 `auto-fit / minmax(170px, 1fr)` 消除 3 + 1 孤行、≤800px 头部操作区换行修掉 390px 溢出。
+- 导航：`OperationsDirectory` / `AdminDirectory` 删除大标题、描述与分组标签，条目去缩进与圆点，当前项高亮与路由不变；`ADMIN_OPERATIONS` 改为 AI 热点 → 内容抓取 → 需求主题 → 生成知识包 → 交付与经营 → 自媒体运营，河系视图仍固定在最前。`/admin/system`、`/admin/users` 实测多余头部 0、标签 0。
+- 转场：新增 `OPERATIONS_LEVEL_FLIGHT_MS = 780`；`operations-scene.ts` 在同一 Three.js 场景内按 `easeInOutCubic` 把相机从当前机位插值到目标层真实机位（星系层按节点世界坐标与取景距离计算），DOM 覆层 200ms 淡出，780ms 后才提交层级；返回反向播放。`prefers-reduced-motion` / 静态 / 无 WebGL 直接切层；飞行期间禁用滚轮 / 键盘 / 拖拽 / 双击，原「拖动 >6px 不算点击」保留。
+- 验证：CDP 实测点击后 35ms 仍 `river / flight:in`，258ms 首节点宽 140→154px，690ms 228px，914ms 才 `system`；返回 31–704ms `flight:out`，815ms 回 `river`；减弱动效 120ms 已 `system`。截图 `docs/screenshots/item70-before-*`、`item70-after-*`（五页 1440 / 390、导航、系统目录）、`item70-flight-0..6-*.png`。`tests/lib/operations-galaxy.test.ts` 增加 600–900ms 断言；typecheck、lint、主题、对比度、`NEXT_DIST_DIR=.next-build build` 通过，全量 Vitest 1771 条通过（`--testTimeout=20000`）。不改路由、业务规则与列表行样式；不 push。
+
 ## 2026-12-10（自动发布内容剥离公开链接 + 统一引流词过滤）
 
 - 问题：ADR-125 审计发现知识包正文的「- 公开链接：<sourceUrl>」会随一期进入 `media_copies.body` 自动发到小红书 / 抖音 / 公众号；闲鱼商品描述含「下载链接」；模型提示与桥接工单没有统一引流词过滤。主人拍板「立即过滤（推荐）」。见 ADR-126 / `docs/INCIDENTS.md` 第一条「进展」。

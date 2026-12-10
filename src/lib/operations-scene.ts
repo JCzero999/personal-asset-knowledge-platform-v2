@@ -256,6 +256,16 @@ export interface OperationsScene {
   setWordCount(count: number, coreCount?: number, density?: OperationsWordDensity): void;
   /** 切换河系 / 星系 / 地月；相机在同一场景里过渡。 */
   setView(view: OperationsSceneView): void;
+  /**
+   * 河系 ⇄ 星系的连续空间转场（ADR-128，条目 70）：相机从当前机位
+   * 沿目标节点方向平滑飞入 / 飞出，`durationMs` 后停在该层机位；
+   * 调用方在时长走完后才切层。减少动态效果时直接落到目标机位。
+   */
+  startFlight(
+    target: OperationsCameraLevel,
+    nodeIndex: number | null,
+    durationMs: number,
+  ): void;
   /** 悬停高亮当前层的第 index 个天体；null 取消。 */
   setHover(index: number | null): void;
   /** 缩放指定层（0.6–2.5）；超出范围由场景夹取。 */
@@ -1473,6 +1483,84 @@ export function createOperationsScene(options: {
   function rigFor(level: OperationsCameraLevel): OrbitRig {
     return level === "system" ? systemRig : riverRig;
   }
+
+  /**
+   * 河系 ⇄ 星系转场（ADR-128，条目 70）。
+   *
+   * 只动相机：起点是调用瞬间的机位，终点是该层原本就该在的机位
+   * （星系 = 节点恒星，河系 = 盘面中心）。缓动走完后由 React 切层，
+   * 场景再按新层建 / 拆。这样切层时相机已经在终点，不会「闪」。
+   */
+  interface LevelFlight {
+    target: OperationsCameraLevel;
+    startedAt: number;
+    durationMs: number;
+    fromPosition: THREE.Vector3;
+    fromLook: THREE.Vector3;
+    toPosition: THREE.Vector3;
+    toLook: THREE.Vector3;
+  }
+  let levelFlight: LevelFlight | null = null;
+
+  function easeInOutCubic(value: number): number {
+    return value < 0.5
+      ? 4 * value * value * value
+      : 1 - Math.pow(-2 * value + 2, 3) / 2;
+  }
+
+  /** 指定层的默认机位；星系层在场景还没建时也能按节点轨道点算出来。 */
+  function resolveLevelPose(
+    target: OperationsCameraLevel,
+    nodeIndex: number | null,
+  ): { position: { x: number; y: number; z: number }; look: { x: number; y: number; z: number } } {
+    if (target === "system" && nodeIndex !== null) {
+      const orbit = nodeOrbitPoint(nodeIndex, OPERATIONS_NODE_IDS.length);
+      const center = new THREE.Vector3(orbit.x, orbit.y, orbit.z);
+      nodesGroup.localToWorld(center);
+      return resolveOrbitCameraPose({
+        center: { x: center.x, y: center.y, z: center.z },
+        baseDistance: resolveSystemCameraDistance(
+          viewWidth / Math.max(1, viewHeight),
+          compositionScale,
+          quality.mobile ? 0.78 : undefined,
+        ),
+        zoom: systemRig.zoom,
+        yaw: systemRig.yaw,
+        pitch: systemRig.pitch,
+      });
+    }
+
+    return resolveOrbitCameraPose({
+      center: { x: root.position.x, y: root.position.y, z: root.position.z },
+      baseDistance: GALAXY_CONFIG.camera.distance,
+      zoom: riverRig.zoom,
+      yaw: riverRig.yaw,
+      pitch: riverRig.pitch,
+    });
+  }
+
+  function startLevelFlight(
+    target: OperationsCameraLevel,
+    nodeIndex: number | null,
+    durationMs: number,
+  ): void {
+    // 减少动态效果 / 静态帧：不跑转场，相机直接落到该层机位。
+    if (!quality.animate) {
+      levelFlight = null;
+      updateCameraTarget(true);
+      return;
+    }
+    const pose = resolveLevelPose(target, nodeIndex);
+    levelFlight = {
+      target,
+      startedAt: performance.now(),
+      durationMs: Math.max(120, durationMs),
+      fromPosition: cameraState.position.clone(),
+      fromLook: cameraState.look.clone(),
+      toPosition: new THREE.Vector3(pose.position.x, pose.position.y, pose.position.z),
+      toLook: new THREE.Vector3(pose.look.x, pose.look.y, pose.look.z),
+    };
+  }
   /** 自转 / 吸积盘角度按帧累加：暂停后停在此刻，继续时不跳一帧。 */
   let spinAngle = 0;
   let diskAngle = 0;
@@ -2060,7 +2148,22 @@ export function createOperationsScene(options: {
 
     // 河系也要每帧跟目标：缩放 / 拖拽只改目标机位，由这里的阻尼平滑过渡。
     updateCameraTarget(false);
-    if (animate) {
+    if (levelFlight) {
+      // 转场期间直接按缓动插值相机，不跟层机位走阻尼；走完清掉。
+      const progress = Math.min(
+        1,
+        Math.max(0, (performance.now() - levelFlight.startedAt) / levelFlight.durationMs),
+      );
+      const eased = easeInOutCubic(progress);
+      cameraState.position.lerpVectors(
+        levelFlight.fromPosition,
+        levelFlight.toPosition,
+        eased,
+      );
+      cameraState.look.lerpVectors(levelFlight.fromLook, levelFlight.toLook, eased);
+      applyCamera();
+      if (progress >= 1) levelFlight = null;
+    } else if (animate) {
       const halfLife = 240;
       cameraState.position.x = dampValue(
         cameraState.position.x,
@@ -2194,6 +2297,10 @@ export function createOperationsScene(options: {
       if (!quality.animate) {
         render(lastElapsed, 16, true);
       }
+    },
+    startFlight(target: OperationsCameraLevel, nodeIndex: number | null, durationMs: number) {
+      startLevelFlight(target, nodeIndex, durationMs);
+      if (levelFlight && !quality.animate) render(lastElapsed, 16, true);
     },
     setHover(index: number | null) {
       hoverIndex = index === null ? null : Math.max(0, Math.floor(index));

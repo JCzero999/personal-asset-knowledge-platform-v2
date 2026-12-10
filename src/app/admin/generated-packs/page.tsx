@@ -44,6 +44,7 @@ export default async function GeneratedPacksPage() {
         tags: vocabulary.tags.length,
       }}
       toc={TOC}
+      layoutClassName="operations-list-dashboard"
     >
       <div className="admin-section-stack">
         <section

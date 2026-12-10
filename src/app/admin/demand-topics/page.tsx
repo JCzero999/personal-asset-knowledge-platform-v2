@@ -112,6 +112,7 @@ export default async function DemandTopicsPage({
         tags: vocabulary.tags.length,
       }}
       toc={toc}
+      layoutClassName="operations-list-dashboard"
     >
       <div className="admin-section-stack">
         <section className="panel admin-anchor" id="demand-keyword-cloud" aria-labelledby="demand-keyword-cloud-heading">

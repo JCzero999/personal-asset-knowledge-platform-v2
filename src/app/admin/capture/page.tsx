@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
+import type { AdminTocItem } from "@/components/admin-toc";
 import { CaptureFetchForm, CaptureWechatForm } from "@/components/capture-controls";
 import { Icon } from "@/components/icon";
 import { CaptureItemsFilterList, CaptureRunsFilterList } from "@/components/list-views";
@@ -22,6 +23,15 @@ import { requireSession } from "@/server/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+/** 页内目录（ADR-128）：与其余运营列表页同一套右侧目录版式。 */
+const TOC: readonly AdminTocItem[] = [
+  { id: "capture-wechat", label: "粘贴公众号链接" },
+  { id: "capture-fetch", label: "抓一条" },
+  { id: "capture-list", label: "待处理素材" },
+  { id: "capture-runs", label: "最近抓取记录" },
+  { id: "capture-platform", label: "平台能力与边界" },
+];
 
 function shortTime(value: string | null): string {
   if (!value) return "还没有";
@@ -65,6 +75,8 @@ export default async function CapturePage() {
           </Link>
         </div>
       }
+      toc={TOC}
+      layoutClassName="operations-list-dashboard"
     >
       <section className="admin-stats" aria-label="内容抓取概览">
         <div className="admin-stat">
@@ -111,7 +123,9 @@ export default async function CapturePage() {
       <div className="admin-anchor" id="capture-wechat">
         {canWrite ? <CaptureWechatForm /> : null}
       </div>
-      {canWrite ? <CaptureFetchForm /> : null}
+      <div className="admin-anchor" id="capture-fetch">
+        {canWrite ? <CaptureFetchForm /> : null}
+      </div>
 
       <section
         className="panel admin-table-panel admin-anchor"
