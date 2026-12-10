@@ -9410,6 +9410,10 @@ a.object-main:hover small {
   gap: var(--sp-6);
 }
 
+.media-dashboard .media-tabbar {
+  scroll-margin-top: 128px;
+}
+
 .media-dashboard .media-tab {
   background: var(--surface-2);
   border-color: var(--line-strong);
@@ -9488,6 +9492,28 @@ a.object-main:hover small {
   gap: var(--sp-8);
 }
 
+/* 同一阶段一次一块。区块仍挂载，只是不占布局；换编号卡改 data-active-anchor。
+   选择器与 MEDIA_PANEL_IDS 一一对应。河系抽屉不在 .media-tab-panels 里，不受影响。 */
+.media-dashboard .media-tab-panels[data-active-anchor] > [data-media-group] {
+  display: none;
+}
+
+.media-dashboard .media-tab-panels[data-active-anchor="media-structures"] > #media-structures,
+.media-dashboard .media-tab-panels[data-active-anchor="media-video"] > #media-video,
+.media-dashboard .media-tab-panels[data-active-anchor="media-episodes"] > #media-episodes,
+.media-dashboard .media-tab-panels[data-active-anchor="media-leads"] > #media-leads,
+.media-dashboard .media-tab-panels[data-active-anchor="media-login-status"] > #media-login-status,
+.media-dashboard .media-tab-panels[data-active-anchor="media-asset-publish"] > #media-asset-publish,
+.media-dashboard .media-tab-panels[data-active-anchor="media-health"] > #media-health,
+.media-dashboard .media-tab-panels[data-active-anchor="media-rules"] > #media-rules,
+.media-dashboard .media-tab-panels[data-active-anchor="media-platforms"] > #media-platforms,
+.media-dashboard .media-tab-panels[data-active-anchor="media-overview"] > #media-overview,
+.media-dashboard .media-tab-panels[data-active-anchor="media-data"] > #media-data,
+.media-dashboard .media-tab-panels[data-active-anchor="media-feedback"] > #media-feedback {
+  display: flex;
+  flex-direction: column;
+}
+
 .media-dashboard .media-tab-panels > [data-media-group] {
   background: var(--surface-2);
   border: 1px solid var(--line-strong);
@@ -9537,7 +9563,8 @@ a.object-main:hover small {
     grid-template-columns: minmax(0, 1fr) 212px;
   }
 
-  .media-dashboard .admin-anchor {
+  .media-dashboard .admin-anchor,
+  .media-dashboard .media-tabbar {
     scroll-margin-top: var(--sp-8);
   }
 

@@ -21,12 +21,27 @@ import {
  * 运营页三段 Tab（ADR-109）+ 当前组的区块卡。
  *
  * 三个分组在服务端就已经渲染好，客户端只加一组隐藏 radio + Tab 按钮：
- * CSS 用 `radio:checked ~ 面板[data-media-group]` 决定显示哪组，所以首屏
- * 不闪、不丢内容，锚点 id 和表单状态也都保留。点击目录或区块卡里的跨组
- * 锚点时先切组再滚动，旧深链（#media-structures 等）不失效。
+ * CSS 用 `radio:checked ~ 面板[data-media-group]` 决定显示哪组。组内再按
+ * `data-active-anchor` 只显示一个区块，其余用 display:none 收起，组件仍挂载，
+ * 表单与展开状态不丢。点编号卡或目录锚点换成那一块，不把同组其它块堆在下面。
+ * 旧深链（#media-structures 等）不失效。
  *
- * 区块卡只是当前组锚点的另一份入口，不新增区块、不隐藏表单。
+ * 没带锚点时显示该组第一块。河系抽屉不经过这里。
  */
+
+function rememberAnchor(id: string) {
+  const nextHash = `#${id}`;
+  if (window.location.hash !== nextHash) {
+    window.history.replaceState(null, "", nextHash);
+  }
+}
+
+/** 换块后把阶段 Tab 对齐到滚动区顶部，编号卡和这一块紧跟在下面。 */
+function alignDashboard(tabbar: HTMLElement | null) {
+  tabbar?.scrollIntoView({ block: "start" });
+  document.querySelector(".detail-scroll")?.dispatchEvent(new Event("scroll"));
+}
+
 export function MediaTabs({
   groups,
   labels,
@@ -43,38 +58,35 @@ export function MediaTabs({
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
-    function scrollToAnchor(id: string) {
-      const target = document.getElementById(id);
-      if (target) target.scrollIntoView({ block: "start" });
-    }
-
-    function applyHash(initial: boolean) {
+    function applyHash() {
       const id = normalizeHash(window.location.hash);
       const group = groupForAnchor(id);
       if (!group) return;
       setActive(group);
       setAnchor(id);
-      // 初次进入要等另一组解除 display:none 再滚动，否则元素没有布局框。
-      window.setTimeout(() => scrollToAnchor(id), initial ? 80 : 0);
+      window.setTimeout(() => alignDashboard(tabbarRef.current), 80);
     }
 
-    applyHash(true);
-    const onHashChange = () => applyHash(false);
+    applyHash();
+    const onHashChange = () => applyHash();
     window.addEventListener("hashchange", onHashChange);
 
-    // `.admin-toc` 用 replaceState 跳转，不会触发 hashchange；
-    // 在捕获阶段先切组，等状态应用后再把目标滚进视口。
+    // 目录用 replaceState，不会触发 hashchange。捕获阶段先换块，并拦住目录自己的滚动，
+    // 否则它会把这一块滚到顶、把编号卡推出视口。
     function onClick(event: MouseEvent) {
       const element = event.target as HTMLElement | null;
-      const anchor = element?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
-      if (!anchor) return;
-      const id = normalizeHash(anchor.getAttribute("href") ?? "");
+      const link = element?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+      if (!link) return;
+      const id = normalizeHash(link.getAttribute("href") ?? "");
       const group = groupForAnchor(id);
       if (!group) return;
+      event.preventDefault();
+      event.stopPropagation();
       setActive(group);
       setAnchor(id);
+      rememberAnchor(id);
       window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => scrollToAnchor(id));
+        window.requestAnimationFrame(() => alignDashboard(tabbarRef.current));
       });
     }
     document.addEventListener("click", onClick, true);
@@ -89,8 +101,10 @@ export function MediaTabs({
     setActive(group.id);
     const nextAnchor = firstAnchorOf(group.id);
     setAnchor(nextAnchor);
-    if (nextAnchor) window.history.replaceState(null, "", `#${nextAnchor}`);
-    tabbarRef.current?.scrollIntoView({ block: "start" });
+    if (nextAnchor) rememberAnchor(nextAnchor);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => alignDashboard(tabbarRef.current));
+    });
   }
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -167,7 +181,9 @@ export function MediaTabs({
         </nav>
       ) : null}
 
-      <div className="media-tab-panels">{children}</div>
+      <div className="media-tab-panels" data-active-anchor={anchor}>
+        {children}
+      </div>
     </div>
   );
 }
