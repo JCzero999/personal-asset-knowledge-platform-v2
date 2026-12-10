@@ -9,6 +9,7 @@ import {
   resolveGalaxyQuality,
   type GalaxyQuality,
 } from "@/lib/galaxy";
+import type { OperationsCameraLevel } from "@/lib/operations-galaxy";
 import type {
   OperationsFrame,
   OperationsScene,
@@ -43,17 +44,20 @@ export interface OperationsRuntimeStats {
   zoom?: number;
   /** 银河盘自转是否暂停。 */
   rotationPaused?: boolean;
+  /** 星系目标缩放与暂停状态；与河系各自一份。 */
+  systemZoom?: number;
+  systemRotationPaused?: boolean;
   /** 最近一帧黑洞的屏幕坐标，验收脚本用它检查盘面是否居中。 */
   blackHole?: { x: number; y: number; radius: number };
   /** 场景自检：往返后不应残留星系层（叠影回归）。 */
   debug?: { systemActive: boolean; nodePlanets: number };
 }
 
-/** 河系交互对场景的引用（ADR-122）；父组件只通过它改相、不改 React 状态。 */
+/** 河系 / 星系交互对场景的引用（ADR-122 / 条目 67）；父组件只改相、不改 React 状态。 */
 export interface OperationsSceneHandle {
-  setZoom(zoom: number): void;
-  orbitBy(deltaYaw: number, deltaPitch: number): void;
-  resetView(): void;
+  setZoom(level: OperationsCameraLevel, zoom: number): void;
+  orbitBy(level: OperationsCameraLevel, deltaYaw: number, deltaPitch: number): void;
+  resetView(level: OperationsCameraLevel): void;
 }
 
 export function supportsWebGl(): boolean {
@@ -100,6 +104,10 @@ export const OperationsSceneCanvas = forwardRef<
     zoom: number;
     /** 银河盘自转开关。 */
     rotationOn: boolean;
+    /** 星系目标缩放；与河系各自记忆。 */
+    systemZoom: number;
+    /** 星系公转 / 恒星自转开关。 */
+    systemRotationOn: boolean;
     onFrame: (frame: OperationsFrame) => void;
   }
 >(function OperationsSceneCanvas(
@@ -112,6 +120,8 @@ export const OperationsSceneCanvas = forwardRef<
     hoverIndex,
     zoom,
     rotationOn,
+    systemZoom,
+    systemRotationOn,
     onFrame,
   },
   ref,
@@ -130,6 +140,8 @@ export const OperationsSceneCanvas = forwardRef<
   const hoverRef = useRef(hoverIndex);
   const zoomRef = useRef(zoom);
   const rotationRef = useRef(rotationOn);
+  const systemZoomRef = useRef(systemZoom);
+  const systemRotationRef = useRef(systemRotationOn);
   const qualityAnimateRef = useRef(true);
   const sceneRef = useRef<OperationsScene | null>(null);
   const statsRef = useRef<OperationsRuntimeStats | null>(null);
@@ -146,36 +158,56 @@ export const OperationsSceneCanvas = forwardRef<
 
   useEffect(() => {
     zoomRef.current = zoom;
-    sceneRef.current?.setZoom(zoom);
+    sceneRef.current?.setZoom("river", zoom);
     if (statsRef.current) statsRef.current.zoom = zoom;
   }, [zoom]);
 
   useEffect(() => {
-    rotationRef.current = rotationOn;
-    sceneRef.current?.setRotationPaused(!rotationOn);
-    if (statsRef.current) statsRef.current.rotationPaused = !rotationOn;
+    systemZoomRef.current = systemZoom;
+    sceneRef.current?.setZoom("system", systemZoom);
+    if (statsRef.current) statsRef.current.systemZoom = systemZoom;
+  }, [systemZoom]);
+
+  /**
+   * 两层共用同一个 rAF：只要任一层还在自转，场景就继续跑；
+   * reduced-motion 下两层都暂停后补一帧，冻结在当前位置。
+   */
+  function syncLoopForRotation(): void {
     const loop = loopRef.current;
     if (!loop) return;
-    if (rotationOn) {
+    if (rotationRef.current || systemRotationRef.current) {
       loop.start();
     } else if (!qualityAnimateRef.current) {
-      // reduced-motion 下没有常驻 rAF：停转后补一帧，冻结在当前位置。
       loop.stop();
       loop.renderStill();
     }
+  }
+
+  useEffect(() => {
+    rotationRef.current = rotationOn;
+    sceneRef.current?.setRotationPaused(!rotationOn, "river");
+    if (statsRef.current) statsRef.current.rotationPaused = !rotationOn;
+    syncLoopForRotation();
   }, [rotationOn]);
+
+  useEffect(() => {
+    systemRotationRef.current = systemRotationOn;
+    sceneRef.current?.setRotationPaused(!systemRotationOn, "system");
+    if (statsRef.current) statsRef.current.systemRotationPaused = !systemRotationOn;
+    syncLoopForRotation();
+  }, [systemRotationOn]);
 
   useImperativeHandle(
     ref,
     () => ({
-      setZoom(nextZoom: number) {
-        sceneRef.current?.setZoom(nextZoom);
+      setZoom(level: OperationsCameraLevel, nextZoom: number) {
+        sceneRef.current?.setZoom(level, nextZoom);
       },
-      orbitBy(deltaYaw: number, deltaPitch: number) {
-        sceneRef.current?.orbitBy(deltaYaw, deltaPitch);
+      orbitBy(level: OperationsCameraLevel, deltaYaw: number, deltaPitch: number) {
+        sceneRef.current?.orbitBy(level, deltaYaw, deltaPitch);
       },
-      resetView() {
-        sceneRef.current?.resetView();
+      resetView(level: OperationsCameraLevel) {
+        sceneRef.current?.resetView(level);
       },
     }),
     [],
@@ -237,6 +269,8 @@ export const OperationsSceneCanvas = forwardRef<
       animate: quality.animate,
       zoom: zoomRef.current,
       rotationPaused: !rotationRef.current,
+      systemZoom: systemZoomRef.current,
+      systemRotationPaused: !systemRotationRef.current,
     };
     statsRef.current = stats;
 
@@ -283,7 +317,7 @@ export const OperationsSceneCanvas = forwardRef<
     function startLoop() {
       // 普通模式常驻 rAF；reduced-motion 下只有用户主动打开自转时才跑。
       if (disposed || rafId || !scene) return;
-      if (!quality.animate && !rotationRef.current) return;
+      if (!quality.animate && !rotationRef.current && !systemRotationRef.current) return;
       if (document.hidden) return;
       startedAt = performance.now() - frames * 16;
       lastDrawAt = 0;
@@ -339,12 +373,18 @@ export const OperationsSceneCanvas = forwardRef<
         );
         created.setView(viewRef.current);
         created.setHover(hoverRef.current);
-        created.setZoom(zoomRef.current);
-        created.setRotationPaused(!rotationRef.current);
+        created.setZoom("river", zoomRef.current);
+        created.setZoom("system", systemZoomRef.current);
+        created.setRotationPaused(!rotationRef.current, "river");
+        created.setRotationPaused(!systemRotationRef.current, "system");
         stats.zoom = zoomRef.current;
         stats.rotationPaused = !rotationRef.current;
+        stats.systemZoom = systemZoomRef.current;
+        stats.systemRotationPaused = !systemRotationRef.current;
 
-        const motionEnabled = quality.animate || rotationRef.current;
+        const motionEnabled = quality.animate
+          || rotationRef.current
+          || systemRotationRef.current;
         const drawStart = performance.now();
         created.render(0, 16, !motionEnabled);
         stats.dpr = dpr;

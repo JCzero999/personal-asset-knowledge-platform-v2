@@ -73,12 +73,20 @@ export function writeStoredOperationsView(
 }
 
 /* ------------------------------------------------------------------ */
-/* 河系视图交互（ADR-122）                                            */
+/* 河系 / 星系相机交互（ADR-122 / 条目 67）                           */
 /* ------------------------------------------------------------------ */
+
+/**
+ * 相机交互适用的显示层。河系与星系共用同一套拖拽 / 缩放 / 复位策略，
+ * 但各自保存一份偏好，返回河系不会被星系视角影响。
+ */
+export type OperationsCameraLevel = "river" | "system";
 
 /** 缩放与自转开关在会话之间保持；返回河系不重置。 */
 export const RIVER_INTERACTION_STORAGE_KEY = "pakp.operations-river-view";
-/** 缩放下限：再小盘面会碎成点，标签挤在一起。 */
+/** 星系层的缩放 / 自转单独一份，不与河系互相覆盖（条目 67）。 */
+export const SYSTEM_INTERACTION_STORAGE_KEY = "pakp.operations-system-view";
+/** 缩放下限：再小盘面会碎成点，标签挤在一起。两层共用。 */
 export const RIVER_ZOOM_MIN = 0.6;
 /** 缩放上限：再大只能看到盘面一角，六个节点会跑出取景。 */
 export const RIVER_ZOOM_MAX = 2.5;
@@ -99,39 +107,60 @@ export interface StoredRiverView {
   rotation: boolean;
 }
 
-export function clampRiverZoom(value: number): number {
+/** 星系层与河系层用同一个偏好形状，但各自一份存储键。 */
+export type StoredOrbitView = StoredRiverView;
+
+export function clampOrbitZoom(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.min(RIVER_ZOOM_MAX, Math.max(RIVER_ZOOM_MIN, value));
 }
 
+/** 河系层的旧名字，保留给既有场景与测试。 */
+export function clampRiverZoom(value: number): number {
+  return clampOrbitZoom(value);
+}
+
 /** 键盘 / 按钮一档缩放；`direction` 1 放大、-1 缩小。 */
-export function stepRiverZoom(current: number, direction: 1 | -1): number {
+export function stepOrbitZoom(current: number, direction: 1 | -1): number {
   const factor = direction === 1 ? RIVER_ZOOM_STEP : 1 / RIVER_ZOOM_STEP;
-  return clampRiverZoom(clampRiverZoom(current) * factor);
+  return clampOrbitZoom(clampOrbitZoom(current) * factor);
+}
+
+export function stepRiverZoom(current: number, direction: 1 | -1): number {
+  return stepOrbitZoom(current, direction);
 }
 
 /** 控件上显示的整数百分比。 */
+export function orbitZoomPercent(zoom: number): number {
+  return Math.round(clampOrbitZoom(zoom) * 100);
+}
+
 export function riverZoomPercent(zoom: number): number {
-  return Math.round(clampRiverZoom(zoom) * 100);
+  return orbitZoomPercent(zoom);
+}
+
+export function orbitInteractionStorageKey(level: OperationsCameraLevel): string {
+  return level === "system" ? SYSTEM_INTERACTION_STORAGE_KEY : RIVER_INTERACTION_STORAGE_KEY;
 }
 
 /**
- * 读取河系交互偏好；缺省 / 非法值回 `null`，由调用方决定默认。
+ * 读取某一层的交互偏好；缺省 / 非法值回 `null`，由调用方决定默认。
  * 只认 `{ zoom: 0.6–2.5, rotation: boolean }`，不让损坏的存储把视图带偏。
  */
-export function readStoredRiverView(
+function readStoredOrbitPreference(
   storage: Pick<Storage, "getItem"> | null | undefined,
-): StoredRiverView | null {
+  key: string,
+): StoredOrbitView | null {
   if (!storage) return null;
   try {
-    const raw = storage.getItem(RIVER_INTERACTION_STORAGE_KEY);
+    const raw = storage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const record = parsed as Record<string, unknown>;
     if (typeof record.zoom !== "number" || !Number.isFinite(record.zoom)) return null;
     return {
-      zoom: clampRiverZoom(record.zoom),
+      zoom: clampOrbitZoom(record.zoom),
       rotation: typeof record.rotation === "boolean" ? record.rotation : true,
     };
   } catch {
@@ -139,26 +168,68 @@ export function readStoredRiverView(
   }
 }
 
-export function writeStoredRiverView(
+function writeStoredOrbitPreference(
   storage: Pick<Storage, "setItem"> | null | undefined,
-  view: StoredRiverView,
+  key: string,
+  view: StoredOrbitView,
 ): void {
   if (!storage) return;
   try {
     storage.setItem(
-      RIVER_INTERACTION_STORAGE_KEY,
-      JSON.stringify({ zoom: clampRiverZoom(view.zoom), rotation: Boolean(view.rotation) }),
+      key,
+      JSON.stringify({ zoom: clampOrbitZoom(view.zoom), rotation: Boolean(view.rotation) }),
     );
   } catch {
     // 隐私模式 / 配额满：记不住偏好不影响当前会话。
   }
 }
 
+export function readStoredOrbitView(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+  level: OperationsCameraLevel,
+): StoredOrbitView | null {
+  return readStoredOrbitPreference(storage, orbitInteractionStorageKey(level));
+}
+
+export function writeStoredOrbitView(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  level: OperationsCameraLevel,
+  view: StoredOrbitView,
+): void {
+  writeStoredOrbitPreference(storage, orbitInteractionStorageKey(level), view);
+}
+
+export function readStoredRiverView(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+): StoredRiverView | null {
+  return readStoredOrbitView(storage, "river");
+}
+
+export function writeStoredRiverView(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  view: StoredRiverView,
+): void {
+  writeStoredOrbitView(storage, "river", view);
+}
+
+export function readStoredSystemView(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+): StoredOrbitView | null {
+  return readStoredOrbitView(storage, "system");
+}
+
+export function writeStoredSystemView(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  view: StoredOrbitView,
+): void {
+  writeStoredOrbitView(storage, "system", view);
+}
+
 /**
  * 自转默认值：`prefers-reduced-motion` 下强制关（系统偏好优先），
- * 其余情况沿用上次显式选择，从没选过默认开。
+ * 其余情况沿用上次显式选择，从没选过默认开。两层共用同一规则。
  */
-export function resolveRiverRotationDefault(input: {
+export function resolveOrbitRotationDefault(input: {
   stored: boolean | null;
   reducedMotion: boolean;
 }): boolean {
@@ -166,7 +237,14 @@ export function resolveRiverRotationDefault(input: {
   return input.stored ?? true;
 }
 
-export interface RiverCameraPose {
+export function resolveRiverRotationDefault(input: {
+  stored: boolean | null;
+  reducedMotion: boolean;
+}): boolean {
+  return resolveOrbitRotationDefault(input);
+}
+
+export interface OrbitCameraPose {
   position: { x: number; y: number; z: number };
   look: { x: number; y: number; z: number };
   distance: number;
@@ -175,11 +253,53 @@ export interface RiverCameraPose {
   pitch: number;
 }
 
+export type RiverCameraPose = OrbitCameraPose;
+
+/** 俯仰夹在 ±上限内；非法值回 0。 */
+export function clampOrbitPitch(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(RIVER_ORBIT_PITCH_LIMIT, Math.max(-RIVER_ORBIT_PITCH_LIMIT, value));
+}
+
 /**
- * 河系取景：以盘面中心为观察点，缩放改相机距离，拖拽改方位 / 俯仰。
- * 纯函数，场景每帧调用；默认 `zoom = 1, yaw = 0, pitch = 0` 与
- * `GALAXY_CONFIG.camera.distance` 的原机位完全重合，不改旧构图。
+ * 共用取景：观察一个三维中心，缩放改相机距离，拖拽改方位 / 俯仰。
+ * 默认 `zoom = 1, yaw = 0, pitch = 0` 时相机落在中心正前方的
+ * `baseDistance` 处，与河系 / 星系原机位完全重合，不改旧构图。
  */
+export function resolveOrbitCameraPose(input: {
+  center?: { x?: number; y?: number; z?: number };
+  baseDistance?: number;
+  zoom?: number;
+  yaw?: number;
+  pitch?: number;
+}): OrbitCameraPose {
+  const centerX = Number.isFinite(input.center?.x) ? (input.center?.x as number) : 0;
+  const centerY = Number.isFinite(input.center?.y) ? (input.center?.y as number) : 0;
+  const centerZ = Number.isFinite(input.center?.z) ? (input.center?.z as number) : 0;
+  const baseDistance = Number.isFinite(input.baseDistance) && (input.baseDistance as number) > 0
+    ? (input.baseDistance as number)
+    : GALAXY_CONFIG.camera.distance;
+  const zoom = clampOrbitZoom(input.zoom ?? 1);
+  const yaw = Number.isFinite(input.yaw) ? (input.yaw as number) : 0;
+  const pitch = clampOrbitPitch(input.pitch ?? 0);
+  const distance = baseDistance / zoom;
+  const horizontal = Math.cos(pitch) * distance;
+
+  return {
+    position: {
+      x: centerX + Math.sin(yaw) * horizontal,
+      y: centerY + Math.sin(pitch) * distance,
+      z: centerZ + Math.cos(yaw) * horizontal,
+    },
+    look: { x: centerX, y: centerY, z: centerZ },
+    distance,
+    zoom,
+    yaw,
+    pitch,
+  };
+}
+
+/** 河系取景：盘面中心在 z = 0，等价于共用取景的二维用法。 */
 export function resolveRiverCameraPose(input: {
   centerX?: number;
   centerY?: number;
@@ -188,32 +308,13 @@ export function resolveRiverCameraPose(input: {
   yaw?: number;
   pitch?: number;
 }): RiverCameraPose {
-  const centerX = Number.isFinite(input.centerX) ? (input.centerX as number) : 0;
-  const centerY = Number.isFinite(input.centerY) ? (input.centerY as number) : 0;
-  const baseDistance = Number.isFinite(input.baseDistance) && (input.baseDistance as number) > 0
-    ? (input.baseDistance as number)
-    : GALAXY_CONFIG.camera.distance;
-  const zoom = clampRiverZoom(input.zoom ?? 1);
-  const yaw = Number.isFinite(input.yaw) ? (input.yaw as number) : 0;
-  const pitch = Math.min(
-    RIVER_ORBIT_PITCH_LIMIT,
-    Math.max(-RIVER_ORBIT_PITCH_LIMIT, Number.isFinite(input.pitch) ? (input.pitch as number) : 0),
-  );
-  const distance = baseDistance / zoom;
-  const horizontal = Math.cos(pitch) * distance;
-
-  return {
-    position: {
-      x: centerX + Math.sin(yaw) * horizontal,
-      y: centerY + Math.sin(pitch) * distance,
-      z: Math.cos(yaw) * horizontal,
-    },
-    look: { x: centerX, y: centerY, z: 0 },
-    distance,
-    zoom,
-    yaw,
-    pitch,
-  };
+  return resolveOrbitCameraPose({
+    center: { x: input.centerX, y: input.centerY, z: 0 },
+    baseDistance: input.baseDistance,
+    zoom: input.zoom,
+    yaw: input.yaw,
+    pitch: input.pitch,
+  });
 }
 
 /**
@@ -1237,12 +1338,13 @@ export const OPERATIONS_WORD_LAYOUT = {
   mobileCoreFontScaleMax: 2.2,
   mobileSecondaryFontScaleMin: 0.72,
   mobileSecondaryFontScaleMax: 0.94,
-  /** 低透明度：核心 1，次级 0.58（手机 0.72，小屏更需要可读性）。 */
-  secondaryOpacity: 0.58,
+  /** 低透明度：核心 1，次级 0.70（手机 0.72，小屏更需要可读性）。
+   *  条目 67：从 0.58 提到 0.70，冷色词在深空底上仍能看清。 */
+  secondaryOpacity: 0.7,
   mobileSecondaryOpacity: 0.72,
   /** 核心词在远侧也不完全消失。 */
   coreDepthFloor: 0.62,
-  secondaryDepthFloor: 0.42,
+  secondaryDepthFloor: 0.5,
   /** 局部 z 厚度：投影后近大远小。 */
   coreLift: 0.055,
   secondaryLift: 0.09,
@@ -1295,6 +1397,54 @@ export function secondaryWordFontScale(
     ? OPERATIONS_WORD_LAYOUT.mobileSecondaryFontScaleMax
     : OPERATIONS_WORD_LAYOUT.secondaryFontScaleMax;
   return min + (max - min) * safe;
+}
+
+/**
+ * 星环词云的热力色阶（条目 67）：颜色只表达热度，不跟主题走。
+ *
+ * 权重已经归一化到 0–1，字号同时按权重放大。五个档位固定为暖白 → 暖金
+ * → 紫粉 → 蓝紫 → 灰紫；相邻档位在深空底色上可肉眼区分，最低档也保持
+ * 足够亮度，不会低到看不清。颜色不读 `--cosmic-accent`，切主题不变。
+ */
+export interface OperationsWordHeat {
+  /** 0 = 最热，4 = 最冷。 */
+  tier: number;
+  /** 文字颜色（固定色值，与主题无关）。 */
+  color: string;
+  /** 核心词光晕；次级词只用文字本身的对比度。 */
+  glow: string;
+  /** 更外圈的柔光。 */
+  glowSoft: string;
+  /** 图例 / 无障碍短标签。 */
+  label: string;
+}
+
+export const OPERATIONS_WORD_HEAT_TIERS: readonly OperationsWordHeat[] = [
+  { tier: 0, color: "#FFF3E2", glow: "rgba(255, 220, 178, 0.72)", glowSoft: "rgba(255, 198, 138, 0.28)", label: "最热" },
+  { tier: 1, color: "#FFC574", glow: "rgba(255, 176, 82, 0.55)", glowSoft: "rgba(255, 160, 60, 0.22)", label: "热" },
+  { tier: 2, color: "#F0A6DE", glow: "rgba(232, 138, 214, 0.46)", glowSoft: "rgba(220, 120, 200, 0.2)", label: "温" },
+  { tier: 3, color: "#AEB6FF", glow: "rgba(150, 162, 255, 0.4)", glowSoft: "rgba(132, 146, 255, 0.18)", label: "凉" },
+  { tier: 4, color: "#B6BED8", glow: "rgba(146, 156, 190, 0.32)", glowSoft: "rgba(126, 136, 176, 0.16)", label: "冷" },
+] as const;
+
+/**
+ * 权重 → 热力档位。前三名强制最亮（即使权重差距很小，也保证主次一眼
+ * 可见）；其余按权重阈值分档，权重与 rank 同向（后端按分数排序）。
+ */
+export function resolveOperationsWordHeat(
+  weight: number,
+  rank: number,
+): OperationsWordHeat {
+  const safeWeight = Number.isFinite(weight) ? Math.min(1, Math.max(0, weight)) : 0;
+  const safeRank = Number.isFinite(rank)
+    ? Math.max(1, Math.floor(rank))
+    : Number.MAX_SAFE_INTEGER;
+
+  if (safeRank <= 3 || safeWeight >= 0.82) return OPERATIONS_WORD_HEAT_TIERS[0]!;
+  if (safeWeight >= 0.6) return OPERATIONS_WORD_HEAT_TIERS[1]!;
+  if (safeWeight >= 0.42) return OPERATIONS_WORD_HEAT_TIERS[2]!;
+  if (safeWeight >= 0.26) return OPERATIONS_WORD_HEAT_TIERS[3]!;
+  return OPERATIONS_WORD_HEAT_TIERS[4]!;
 }
 
 /** 点词去「需求主题 → 选题雷达」，并把词带在查询里。 */

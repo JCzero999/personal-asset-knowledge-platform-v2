@@ -1,0 +1,149 @@
+{
+  "wordcloud-dark": {
+    "theme": "galaxy",
+    "count": 68,
+    "colors": [
+      "rgb(255, 243, 226)",
+      "rgb(255, 197, 116)",
+      "rgb(240, 166, 222)",
+      "rgb(174, 182, 255)",
+      "rgb(182, 190, 216)"
+    ],
+    "fontSizes": [
+      34.8,
+      34.32,
+      34.2,
+      34.08,
+      33.84,
+      33.24,
+      32.64,
+      32.52
+    ],
+    "caption": "字号与颜色 = 热度（近 7 天出现次数）· 68 词选题雷达 →"
+  },
+  "wordcloud-light": {
+    "theme": "sand",
+    "count": 68,
+    "colors": [
+      "rgb(255, 243, 226)",
+      "rgb(255, 197, 116)",
+      "rgb(240, 166, 222)",
+      "rgb(174, 182, 255)",
+      "rgb(182, 190, 216)"
+    ],
+    "fontSizes": [
+      34.8,
+      34.32,
+      34.2,
+      34.08,
+      33.84,
+      33.24,
+      32.64,
+      32.52
+    ],
+    "caption": "字号与颜色 = 热度（近 7 天出现次数）· 68 词选题雷达 →"
+  },
+  "word-color-theme-diffs": [],
+  "wordcloud-mobile-dark": {
+    "count": 26,
+    "colors": [
+      "rgb(255, 243, 226)",
+      "rgb(255, 197, 116)",
+      "rgb(240, 166, 222)",
+      "rgb(174, 182, 255)",
+      "rgb(182, 190, 216)"
+    ]
+  },
+  "wordcloud-mobile-light": {
+    "count": 26,
+    "colors": [
+      "rgb(255, 243, 226)",
+      "rgb(255, 197, 116)",
+      "rgb(240, 166, 222)",
+      "rgb(174, 182, 255)",
+      "rgb(182, 190, 216)"
+    ]
+  },
+  "system-shell": {
+    "level": "og-canvas is-system",
+    "planets": 3,
+    "toolbar": true,
+    "controls": true,
+    "stats": {
+      "systemActive": true,
+      "nodePlanets": 6
+    }
+  },
+  "system-rotation-off": {
+    "text": "自转 关",
+    "pressed": "false",
+    "riverPaused": false,
+    "systemPaused": true
+  },
+  "system-planet-displacement-drag": 193.1,
+  "system-zoom-in": {
+    "label": "157%",
+    "percent": 157,
+    "riverStats": 1,
+    "systemStats": 1.5683121854901685
+  },
+  "system-reset-double-click": {
+    "label": "100%",
+    "percent": 100,
+    "riverStats": 1,
+    "systemStats": 1
+  },
+  "system-reset-key-0": {
+    "label": "100%",
+    "percent": 100,
+    "riverStats": 1,
+    "systemStats": 1
+  },
+  "system-key-space": {
+    "before": "false",
+    "after": {
+      "text": "自转 开",
+      "pressed": "true",
+      "riverPaused": false,
+      "systemPaused": false
+    }
+  },
+  "river-zoom-before-system": {
+    "label": "135%",
+    "percent": 135,
+    "riverStats": 1.349858807576003,
+    "systemStats": 1
+  },
+  "system-zoom-before-return": {
+    "label": "60%",
+    "percent": 60,
+    "riverStats": 1.349858807576003,
+    "systemStats": 0.6
+  },
+  "river-zoom-after-return": {
+    "label": "135%",
+    "percent": 135,
+    "riverStats": 1.349858807576003,
+    "systemStats": 0.6
+  },
+  "stored-views": {
+    "river": "{\"zoom\":1.349858807576003,\"rotation\":true}",
+    "system": "{\"zoom\":0.6,\"rotation\":false}"
+  },
+  "system-mobile-touch-drag": 14.7,
+  "system-mobile-pinch": {
+    "before": {
+      "label": "60%",
+      "percent": 60,
+      "riverStats": 1.349858807576003,
+      "systemStats": 0.6
+    },
+    "after": {
+      "label": "168%",
+      "percent": 168,
+      "riverStats": 1.349858807576003,
+      "systemStats": 1.68
+    }
+  },
+  "console-errors": 0
+}

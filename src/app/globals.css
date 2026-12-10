@@ -16577,6 +16577,20 @@ a.import-extract-item-name:hover {
   cursor: grabbing;
 }
 
+/* 星系层与河系同一套拖拽 / 缩放（条目 67）。 */
+.og-canvas.is-system {
+  cursor: grab;
+  touch-action: none;
+}
+
+.og-canvas.is-system.is-dragging {
+  cursor: grabbing;
+}
+
+.og-canvas.is-system.is-dragging * {
+  cursor: grabbing;
+}
+
 /* 画布内浮动控件：款式对齐图谱页的玻璃条，不再占一条顶部栏。 */
 .og-float-switch {
   align-items: center;
@@ -16809,7 +16823,9 @@ a.import-extract-item-name:hover {
   to { transform: rotate(348deg) scaleY(0.42); }
 }
 
-/* ---- 星环词云（ADR-121）：核心词一圈、次级词环带，统一主题色 ---- */
+/* ---- 星环词云（ADR-121）：核心词一圈、次级词环带 ----
+   颜色由热度色阶内联到 `--og-word-color`（条目 67）：不读主题色，
+   切主题时词的颜色不变；字号与颜色共同编码近 7 天热度。 */
 .og-wordcloud {
   inset: 0;
   pointer-events: none;
@@ -16818,7 +16834,7 @@ a.import-extract-item-name:hover {
 }
 
 .og-word {
-  color: var(--cosmic-accent);
+  color: var(--og-word-color, var(--cosmic-accent));
   font-weight: 600;
   line-height: 1.12;
   max-width: 24ch;
@@ -16833,30 +16849,22 @@ a.import-extract-item-name:hover {
   will-change: transform, opacity;
 }
 
-/* 核心词：高亮 + 主题色光晕；前两个用更亮的品牌浅色，仍属同一色系。 */
+/* 核心词：高亮 + 对应热度档位的光晕。 */
 .og-word[data-tier="core"] {
   font-weight: 700;
   text-shadow:
-    0 0 10px var(--cosmic-accent-55),
-    0 0 26px var(--cosmic-accent-14),
+    0 0 10px var(--og-word-glow, var(--cosmic-accent-55)),
+    0 0 26px var(--og-word-glow-soft, var(--cosmic-accent-14)),
     0 1px 3px var(--cosmic-bg);
 }
 
-.og-word[data-tier="core"][data-core-rank="1"],
-.og-word[data-tier="core"][data-core-rank="2"] {
-  color: var(--galaxy-from);
-  text-shadow:
-    0 0 12px var(--cosmic-accent-55),
-    0 0 30px var(--cosmic-accent-14),
-    0 1px 3px var(--cosmic-bg);
-}
-
+/* 悬停只提亮当前热度色，不引入随主题变化的颜色字面量。 */
 .og-word:hover,
 .og-word:focus-visible {
-  color: var(--cosmic-ink);
+  filter: brightness(1.35) saturate(1.1);
   text-shadow:
-    0 0 14px var(--cosmic-accent-55),
-    0 0 30px var(--cosmic-accent-14),
+    0 0 14px var(--og-word-glow, var(--cosmic-accent-55)),
+    0 0 30px var(--og-word-glow-soft, var(--cosmic-accent-14)),
     0 1px 3px var(--cosmic-bg);
 }
 
@@ -16901,20 +16909,24 @@ a.import-extract-item-name:hover {
   line-height: 1.45;
 }
 
-/* 词云说明：只占底部一条，不压黑洞与节点。 */
+/* 词云说明：只占底部一条，不压黑洞与节点；编码说明过长时换行不溢出。 */
 .og-wordcloud-caption {
   align-items: center;
   bottom: 3.5%;
   color: var(--cosmic-eyebrow);
   display: flex;
+  flex-wrap: wrap;
   font-size: var(--fs-11);
-  gap: 8px;
+  gap: 4px 8px;
+  justify-content: center;
   left: 50%;
   letter-spacing: 0.04em;
   margin: 0;
+  max-width: calc(100% - var(--sp-6));
   position: absolute;
+  text-align: center;
   transform: translateX(-50%);
-  white-space: nowrap;
+  white-space: normal;
   z-index: 5;
 }
 
@@ -17376,6 +17388,13 @@ a.import-extract-item-name:hover {
   position: absolute;
   right: var(--sp-4);
   z-index: 5;
+}
+
+/* 星系层右下角有缩放 / 自转控件，提示上移一行，避免被控件压住。 */
+.og-stage-hint.is-system {
+  bottom: calc(var(--sp-3) + 80px);
+  max-width: 46%;
+  text-align: right;
 }
 
 @keyframes og-orbit-spin {
@@ -18169,6 +18188,11 @@ a.import-extract-item-name:hover {
   .og-stage-hint {
     bottom: var(--sp-2);
     right: var(--sp-2);
+  }
+
+  /* 手机星系：控件在左上、节点说明在左下，屏底不再塞提示。 */
+  .og-stage-hint.is-system {
+    display: none;
   }
 
   .og-drawer {
