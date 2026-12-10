@@ -8,6 +8,7 @@ import {
   startXianyuListing,
 } from "../../src/modules/studio/logic/listing-service";
 import {
+  buildXianyuProductBody,
   readXianyuConfig,
   sanitizeXianyuTitle,
   xianyuSign,
@@ -82,6 +83,22 @@ describe("闲鱼上架", () => {
     const title = sanitizeXianyuTitle(`${"知".repeat(70)}🔥`);
     expect(title).toHaveLength(60);
     expect(title).not.toContain("🔥");
+  });
+
+  it("商品描述不再写下载链接，摘要里的链接与微信会被过滤", () => {
+    const config = readXianyuConfig(fullEnv).config;
+    const body = buildXianyuProductBody(config, {
+      packId: "pack-1",
+      title: "整理笔记的方法",
+      summary: "先按问题归档。看 https://example.com/x，微信：abc12345",
+      generatedMarker: "generated-content",
+      priceFen: 800,
+    });
+    const shop = (body.publish_shop as { title: string; content: string }[])[0];
+    expect(shop.content).toContain("交付文件");
+    expect(shop.content).not.toContain("下载链接");
+    expect(shop.content).not.toContain("example.com");
+    expect(shop.content).not.toContain("微信");
   });
 
   it("配置不全时列出缺项，不发请求", async () => {

@@ -8,6 +8,11 @@ import type {
   MediaEpisodeStatus,
   MediaPlatformId,
 } from "@/lib/media";
+import {
+  sanitizeOutboundList,
+  sanitizeOutboundText,
+  type OutboundRemovalCategory,
+} from "@/lib/outbound-sanitizer";
 import { isStructurePlatformId } from "@/lib/structures";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
@@ -170,6 +175,17 @@ function extractTags(topicText: string, title: string, platform: MediaPlatform):
   return unique;
 }
 
+interface CopySanitizeReport {
+  field: "title" | "body" | "tags";
+  removedChars: number;
+  categories: OutboundRemovalCategory[];
+}
+
+interface BuiltCopy {
+  row: typeof mediaCopies.$inferInsert;
+  sanitize: CopySanitizeReport[];
+}
+
 function buildCopy(
   episode: { title: string; topicText: string; bodyMarkdown: string },
   platform: MediaPlatform,
@@ -179,45 +195,94 @@ function buildCopy(
   tagsOverride?: string[],
   structureTemplateIds: string[] = [],
   divergence: MediaDivergence | undefined = undefined,
-): typeof mediaCopies.$inferInsert {
-  const title = truncateTitle(episode.title, platform.titleMax);
-  const generatedTags = tagsOverride
-    ? tagsOverride
-        .map((tag) => tag.trim().replace(/^#+/, ""))
-        .filter((tag) => tag.length > 0 && tag.length <= 20)
-        .filter((tag, index, list) => list.indexOf(tag) === index)
-        .slice(0, platform.tagMax)
-    : [];
+): BuiltCopy {
+  // 先按统一出站口径过滤，再截断标题：避免 URL 被截成半截后认不出来。
+  const titleSanitized = sanitizeOutboundText(episode.title);
+  const title = truncateTitle(titleSanitized.text, platform.titleMax) || "未命名内容";
+  const bodySanitized = sanitizeOutboundText(body);
+  const generatedTagResult = tagsOverride
+    ? sanitizeOutboundList(
+        tagsOverride
+          .map((tag) => tag.trim().replace(/^#+/, ""))
+          .filter((tag) => tag.length > 0 && tag.length <= 20)
+          .filter((tag, index, list) => list.indexOf(tag) === index)
+          .slice(0, platform.tagMax),
+      )
+    : { items: [] as string[], removedChars: 0, categories: [] as OutboundRemovalCategory[] };
+  const generatedTags = generatedTagResult.items;
   // 抖音要求 3–5 个话题。模型少给时用同一套确定性抽取补齐，
   // 仍然凑不够就按实际数量发，不为凑数造无关标签。
-  const deterministicTags = extractTags(episode.topicText, episode.title, platform);
+  const deterministicTagResult = sanitizeOutboundList(
+    extractTags(episode.topicText, episode.title, platform),
+  );
+  const deterministicTags = deterministicTagResult.items;
   const baseTags = generatedTags.length > 0 ? generatedTags : deterministicTags;
-  const tags =
+  const mergedTags =
     platform.id === "douyin" && baseTags.length < 3
       ? [...baseTags, ...deterministicTags.filter((tag) => !baseTags.includes(tag))].slice(
           0,
           platform.tagMax,
         )
       : baseTags.slice(0, platform.tagMax);
+  const finalTagResult = sanitizeOutboundList(mergedTags);
+  const tags = [...new Set(finalTagResult.items)];
+  const tagRemovedChars =
+    generatedTagResult.removedChars +
+    deterministicTagResult.removedChars +
+    finalTagResult.removedChars;
+  const tagCategories = [
+    ...new Set([
+      ...generatedTagResult.categories,
+      ...deterministicTagResult.categories,
+      ...finalTagResult.categories,
+    ]),
+  ];
+
+  const sanitize: CopySanitizeReport[] = [];
+  if (titleSanitized.removedChars > 0) {
+    sanitize.push({
+      field: "title",
+      removedChars: titleSanitized.removedChars,
+      categories: titleSanitized.categories,
+    });
+  }
+  if (bodySanitized.removedChars > 0) {
+    sanitize.push({
+      field: "body",
+      removedChars: bodySanitized.removedChars,
+      categories: bodySanitized.categories,
+    });
+  }
+  if (tagRemovedChars > 0) {
+    sanitize.push({
+      field: "tags",
+      removedChars: tagRemovedChars,
+      categories: tagCategories,
+    });
+  }
+
   return {
-    id: ulid(),
-    episodeId: "",
-    platform: platform.id,
-    title,
-    body,
-    tags: JSON.stringify(tags),
-    images: "[]",
-    structureTemplateIds: JSON.stringify(structureTemplateIds),
-    divergence: divergence ?? null,
-    collectionId,
-    coverPath: null,
-    mediaPath: null,
-    status: "draft",
-    externalUrl: null,
-    error: null,
-    publishedAt: null,
-    createdAt: nowIso,
-    updatedAt: nowIso,
+    row: {
+      id: ulid(),
+      episodeId: "",
+      platform: platform.id,
+      title,
+      body: bodySanitized.text,
+      tags: JSON.stringify(tags),
+      images: "[]",
+      structureTemplateIds: JSON.stringify(structureTemplateIds),
+      divergence: divergence ?? null,
+      collectionId,
+      coverPath: null,
+      mediaPath: null,
+      status: "draft",
+      externalUrl: null,
+      error: null,
+      publishedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    sanitize,
   };
 }
 
@@ -507,6 +572,13 @@ export async function prepareCopies(
 
   // 先算好要生成的正文，再进事务；模型调用可能几十秒，不能占着写锁。
   const freshByPlatform = new Map<string, typeof mediaCopies.$inferInsert>();
+  const sanitizeReports: {
+    copyId: string;
+    platform: MediaPlatformId;
+    fields: CopySanitizeReport[];
+    removedChars: number;
+    categories: OutboundRemovalCategory[];
+  }[] = [];
   for (const platform of platforms) {
     const existing = existingByPlatform.get(platform.id);
     if (existing && existing.status !== "draft") continue;
@@ -528,19 +600,26 @@ export async function prepareCopies(
     const structureTemplateIds = content.usedStructure
       ? structure?.templates.map((template) => template.id) ?? []
       : [];
-    freshByPlatform.set(
-      platform.id,
-      buildCopy(
-        episode,
-        platform,
-        nowIso,
-        content.body,
-        platform.id === "wechat_mp" ? wechatDefaultCollection?.id ?? null : null,
-        content.tags,
-        structureTemplateIds,
-        options.divergence,
-      ),
+    const built = buildCopy(
+      episode,
+      platform,
+      nowIso,
+      content.body,
+      platform.id === "wechat_mp" ? wechatDefaultCollection?.id ?? null : null,
+      content.tags,
+      structureTemplateIds,
+      options.divergence,
     );
+    freshByPlatform.set(platform.id, built.row);
+    if (built.sanitize.length > 0) {
+      sanitizeReports.push({
+        copyId: existing?.id ?? built.row.id,
+        platform: platform.id,
+        fields: built.sanitize,
+        removedChars: built.sanitize.reduce((sum, item) => sum + item.removedChars, 0),
+        categories: [...new Set(built.sanitize.flatMap((item) => item.categories))],
+      });
+    }
   }
 
   let created = 0;
@@ -594,6 +673,19 @@ export async function prepareCopies(
           .run();
         refreshed += 1;
       }
+    }
+
+    // 出站过滤有命中时记审计：谁、哪条文案、移除了多少字符、命中哪些类别。
+    // 过滤本身不阻断生成；正文被删空的拦截放在发布前（publish-service）。
+    if (sanitizeReports.length > 0) {
+      writeAudit(database, {
+        actor,
+        action: "media.copies.sanitized",
+        targetType: "media_episode",
+        targetId: episodeId,
+        detail: { copies: sanitizeReports },
+        createdAt: nowIso,
+      });
     }
 
     // 有排期就是「已排期」，没排期回到「待发布」；发布中 / 已发布不动。

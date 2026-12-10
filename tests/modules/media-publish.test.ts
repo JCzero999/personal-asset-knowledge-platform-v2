@@ -96,6 +96,33 @@ describe("自媒体发布", () => {
     expect(copies.every((item) => Boolean(item.externalUrl))).toBe(true);
   });
 
+  it("发布前统一过滤旧文案里的链接与微信号，并写审计", async () => {
+    const episodeId = await seedEpisode(handle, "旧文案过滤");
+    const xhs = listCopies(handle.db, episodeId).find(
+      (item) => item.platform === "xiaohongshu",
+    )!;
+    // 模拟旧库里已经存下的、带站外链接与联系方式的文案。
+    updateCopy(handle.db, actor, xhs.id, {
+      body: "先改最近一段经历。\n\n公开链接：https://www.bilibili.com/video/BV1xx\n微信号：abc12345",
+    });
+
+    const bridge = new FakeBridge();
+    await publishEpisode(handle.db, actor, episodeId, {
+      mode: "auto",
+      bridge,
+      now: new Date("2027-05-01T09:00:00Z"),
+    });
+
+    const job = bridge.calls.find((item) => item.platform === "xiaohongshu")!;
+    expect(job.body).toContain("先改最近一段经历。");
+    expect(job.body).not.toContain("bilibili");
+    expect(job.body).not.toContain("公开链接");
+    expect(job.body).not.toContain("微信号");
+    expect(
+      listAuditEvents(handle.db, { action: "media.publish.sanitized" }).items.length,
+    ).toBeGreaterThan(0);
+  });
+
   it("公众号发布带上合集名，并补写文案的合集链接", async () => {
     const collection = createCollection(handle.db, actor, {
       platform: "wechat_mp",

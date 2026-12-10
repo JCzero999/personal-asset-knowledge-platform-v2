@@ -75,3 +75,9 @@
   | `scripts/media-bridge.mts` 的发布工单 | 桥接 → ego → 平台 | 中：工单原样带 `title` / `body` / `tags`，桥接不做引流词过滤 | 主人拍板后可在桥接入参增加统一文案体检；本次不改 |
 
   现有库内文案抽查：`media_copies` 中 3 条正文带 `https://`（均来自同一份知识包的 B 站公开链接），1 条公众号文案含「公众号后台回复」字样（只发公众号本身）；`generated_packs` 中未发现微信 / 加 V / vx / 二维码等真正的站外联系方式，`私信` / `VX` 命中均为「隐私信息」与 ULID 的误匹配。未修改任何文案或已排队内容。
+- **2026-12-10（进展：主人拍板「立即过滤」并已落地，ADR-126）**：主人在审计清单上选择「立即过滤（推荐）」，要求自动发到平台的正文 / 标题 / 描述不再出现「公开链接：URL」等站外引流内容，并加统一违禁引流词过滤。已落地：
+  - **源头修复**：`renderGeneratedPackMarkdown` 不再把 `sourceUrl` 写成「- 公开链接：…」进正文；`sourceUrl` 只留在 `generated_packs.source_url` 与生成入参里。
+  - **统一 sanitizer**：新增 `src/lib/outbound-sanitizer.ts`，集中定义链接整行标签、裸域名后缀、微信号 / 加 V / vx / VX / QQ / 二维码 / 公众号后台回复 / 私聊引导等词表；生成时、发布前、`stripGenerationMeta`、闲鱼商品描述走同一套规则。移除内容写审计（`media.copies.sanitized` / `media.publish.sanitized` / `commerce.listing.sanitized`，含 copy id、移除字符数与类别）。
+  - **提示词**：知识包、小红书、抖音、公众号四套系统提示与轻度润色规则追加「不写站外联系方式 / 链接、不引导站外或私聊」，原有风格与事实要求不变。
+  - **只读统计（正式库副本）**：`media_copies` 13 条中 4 条会命中（3 条为同一份知识包的「公开链接：https://www.bilibili.com/video/BV1MiP6zREcr/」，1 条公众号文案含「公众号后台回复「先锋队」」）；`generated_packs` 10 条中 1 条正文带公开链接行。抽样过滤后链接整行消失、正文其余段落与本地图片占位保留。未修改正式库文案。
+  - **验证**：单测新增公开链接行剥离、URL / 微信号 / 加 V 移除、忠实模式要点不变、程序 / 链接数据 / 公众号运营不误伤、图片占位保留；全量测试、lint、typecheck 通过。未连接任何平台、未打开 ego、未发布内容。详见 ADR-126。

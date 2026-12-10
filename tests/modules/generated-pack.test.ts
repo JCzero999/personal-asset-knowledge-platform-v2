@@ -69,6 +69,33 @@ describe("生成知识包", () => {
     expect(document.metadata.kind).toBe("generated-knowledge-pack");
   });
 
+  it("sourceUrl 只留在内部字段，不写进正文的公开链接行", () => {
+    const document = renderGeneratedPackMarkdown({
+      source: {
+        demandTopicId: "topic-1",
+        topicText: "怎么整理笔记",
+        sourceUrl: "https://www.bilibili.com/video/BV1xx",
+      },
+      payload: {
+        title: "整理笔记",
+        summary: "先按问题归档，再统一命名。",
+        audience: "笔记很多的人。",
+        keyPoints: ["按问题归档", "统一命名"],
+        steps: ["列出笔记", "重命名"],
+        checklist: ["能搜到", "不重复"],
+        cautions: [],
+        evidenceIds: [],
+      },
+      model: "test-model",
+      generatedAt: new Date("2026-12-05T00:00:00.000Z"),
+      evidence: [],
+    });
+
+    expect(document.markdown).not.toContain("公开链接");
+    expect(document.markdown).not.toContain("bilibili");
+    expect(document.metadata.demandTopicId).toBe("topic-1");
+  });
+
   it("模型给的证据 id 只能是候选的子集", () => {
     const payload = parseGeneratedPackPayload(
       { ...JSON.parse(modelOutput), evidenceIds: ["asset-1", "made-up"] },

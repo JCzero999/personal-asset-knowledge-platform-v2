@@ -6,6 +6,7 @@ import {
   type MediaEpisodeStatus,
   type MediaSourceKind,
 } from "@/lib/media";
+import { sanitizeOutboundText } from "@/lib/outbound-sanitizer";
 import { getObject, listObjects } from "@/shared/contracts/object-service";
 import { getGeneratedPack, listGeneratedPacks } from "@/shared/contracts/studio-pack";
 import type { ActorContext } from "@/server/authz";
@@ -45,7 +46,12 @@ export interface EpisodeView {
   updatedAt: string;
 }
 
-/** 去掉只给内部看的「生成内容」说明与元数据，留下可以公开的正文。 */
+/**
+ * 去掉只给内部看的「生成内容」说明与元数据，留下可以公开的正文。
+ *
+ * 生成说明本身清完后，再复用统一出站 sanitizer 兜底：历史知识包里残留的
+ * 「公开链接：…」行、站外 URL 与联系方式也一并去掉，口径与发布前一致。
+ */
 export function stripGenerationMeta(markdown: string): string {
   const lines = markdown.split(/\r?\n/);
   const kept: string[] = [];
@@ -63,7 +69,7 @@ export function stripGenerationMeta(markdown: string): string {
     kept.push(line);
   }
 
-  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return sanitizeOutboundText(kept.join("\n")).text;
 }
 
 function toView(row: MediaEpisodeRow): EpisodeView {

@@ -5851,3 +5851,43 @@ ADR-124 的单一全局开关只能「全停 / 全放」，无法表达这个决
 ### 不做
 
 不自动判断平台处罚是否解除；不恢复闲鱼任何自动动作；不修改自动生成文案的引流策略（由主人拍板）；不删除或改写历史事故记录；不 push；不开始阶段 6。
+
+## ADR-126｜自动发布内容剥离公开链接 + 统一引流词过滤
+
+- 状态：已采纳（2026-12-10）
+- 关联：ADR-125、`docs/INCIDENTS.md` 第一条「进展」、`plan.md`、`docs/05_CHANGELOG.md`。相关文件：`src/lib/generated-pack.ts`、`src/lib/outbound-sanitizer.ts`、`src/modules/media/logic/episode-service.ts`、`src/modules/media/logic/copy-service.ts`、`src/modules/media/logic/publish-service.ts`、`src/modules/media/logic/xiaohongshu-copy.ts`、`src/modules/media/logic/douyin-copy.ts`、`src/modules/media/logic/wechat-article.ts`、`src/modules/media/logic/divergence.ts`、`src/modules/studio/logic/generation.ts`、`src/modules/studio/logic/xianyu-butler.ts`、`src/modules/studio/logic/listing-service.ts`。
+
+### 背景
+
+ADR-125 的只读审计确认：`renderGeneratedPackMarkdown` 会把 `sourceUrl` 写成「- 公开链接：https://…」进知识包正文，`stripGenerationMeta` 未过滤该行，链接会随 `media_copies.body` 自动发到小红书 / 抖音 / 公众号；闲鱼商品描述含「下载链接」；模型提示与桥接工单没有统一引流词过滤。闲鱼处罚通知点名的正是「商品留言 / 信息含站外引流、垃圾广告」类内容；闲鱼本身已永久停用，但其他渠道同样不得留引流信息。主人拍板选择「立即过滤（推荐）」：自动发到平台的标题 / 正文 / 描述不再出现公开链接等站外引流内容，并加统一违禁引流词过滤。
+
+### 决策
+
+1. **源头修复。** `renderGeneratedPackMarkdown` 不再渲染「- 公开链接：<sourceUrl>」行；`sourceUrl` 只留在 `generated_packs.source_url` 与生成入参里，不进入正文或任何对外文案字段。知识包其它「链接 / 网址 / 来源」行一并检查：`来源需求` 行仍由 `stripGenerationMeta` 过滤，未发现其它链接行。
+2. **统一出站 sanitizer。** 新增 `src/lib/outbound-sanitizer.ts`，纯函数、可配置。词表集中在 `DEFAULT_OUTBOUND_SANITIZER_CONFIG`：
+   - `linkLineLabels`：公开链接、原文链接、来源链接、下载链接、购买链接、网盘链接、站外链接、网址、URL、来源需求等整行删除；
+   - `bareDomainTlds`：识别裸域名，避免把 `app.db`、`Node.js` 当网址；
+   - `contactPatternSources`：微信号、加 V / 加微信、vx / VX / wx、QQ 号 / 群、二维码 / 扫码、公众号后台回复、私聊 / 私信引导、邮箱；
+   - 调用方可覆盖标签表、域名后缀，并追加自定义联系方式正则。
+3. **各出口接入。**
+   - 生成文案时：`buildCopy` 对标题、正文、标签先过滤再截断，避免 URL 被截成半截；命中的文案写审计 `media.copies.sanitized`。
+   - 发布前最后一关：`publishEpisode` 对读库得到的标题 / 正文 / 标签再过滤一次，覆盖旧库已存文案和人工编辑文案；命中的 copy 写审计 `media.publish.sanitized`，记录平台、copy id、移除字符数与类别。过滤后正文为空时停在「等你点发布」，不把空正文交给桥接。
+   - `stripGenerationMeta` 复用同一 sanitizer，历史知识包里的「公开链接」行与联系方式一并清掉，避免两套规则漂移。
+   - 闲鱼商品描述：`buildXianyuProductBody` 过滤标题与描述，固定句改为「付款后按闲管家的自动发货设置发送交付文件」；`startXianyuListing` 命中时写审计 `commerce.listing.sanitized`。闲鱼仍永久停用。
+4. **提示词。** 生成知识包、小红书、抖音、公众号四套系统提示各追加一条：不写站外联系方式（微信 / QQ / 二维码等）和网址链接，不引导读者去站外或私聊；轻度润色共用规则追加「不新增站外联系方式 / 链接」。既有风格、事实与长度要求不变。
+5. **误伤防护。** 不删单独的「公众号」「私信」「链接」等词，只删引流用法；「程序」「链接数据」「公众号运营」「不要私信陌生人」保持不变。Markdown 本地图片路径与 `{{flow}}` 等正文占位原样保留。过滤后清理行尾空格、合并连续空行、去掉只剩标点的空行，不产生空段。
+6. **只读统计。** 用正式库副本（`VACUUM` 前文件复制，只读打开）统计：`media_copies` 共 13 条，4 条会命中——3 条来自同一份知识包正文的「公开链接：https://www.bilibili.com/video/BV1MiP6zREcr/」，1 条公众号文案含「公众号后台回复「先锋队」」；`generated_packs` 共 10 条，1 条正文带公开链接行。抽样过滤前后：
+   - 小红书排队文案：`· 公开链接：https://www.bilibili.com/video/BV1MiP6zREcr/` → 整行消失，正文从「用富兰克林法拆解目标岗位简历」开始。
+   - 公众号排队文案：`- 公开链接：https://…` → 整行消失，正文从「## 一句话结论」开始。
+   - 公众号暂停文案：「提交入口在公众号后台回复「先锋队」。」→ 引流短语移除，本地图片占位与其它段落保留。
+   未修改正式库任何文案或已排队内容；下次生成 / 发布时自动生效。
+
+### 后果
+
+- 新生成的文案与旧库待发文案在发布前都过同一套规则；站外链接、联系方式与公开链接行不再进入平台正文。
+- 过滤不阻断生成；只有正文被删空时才拦截发布并转人工。审计保留移除字符数与类别，便于排查误伤。
+- 不删数据、不改核心链路、不新增迁移、不触碰平台；验证只用副本库与单测，未打开 ego、未发布任何内容。不 push。
+
+### 不做
+
+不改 `src/lib/operations-*`、`src/lib/galaxy-*`、`src/components/operations-*`、`src/components/media-sections.tsx`；不改视频脚本生成链路（视频脚本不自动发布为平台图文）；不删除历史文案；不自动发布验证；不 push。

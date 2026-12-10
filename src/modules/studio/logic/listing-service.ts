@@ -4,6 +4,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
 import type { CommerceListingView, ListingState } from "@/lib/commerce";
 import { GENERATED_PACK_MARKER } from "@/lib/generated-pack";
+import { sanitizeOutboundText } from "@/lib/outbound-sanitizer";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { ulid } from "@/server/db/id";
@@ -195,12 +196,36 @@ export async function startXianyuListing(
     })
     .run();
 
+  // 上架描述与标题也走统一出站过滤；命中时记审计，不静默删内容。
+  const outboundTitle = sanitizeOutboundText(pack.title);
+  const outboundSummary = sanitizeOutboundText(pack.summary);
+  if (outboundTitle.removedChars + outboundSummary.removedChars > 0) {
+    writeAudit(db, {
+      actor,
+      action: "commerce.listing.sanitized",
+      targetType: "commerce_listing",
+      targetId: id,
+      detail: {
+        packId,
+        removedChars: outboundTitle.removedChars + outboundSummary.removedChars,
+        categories: [
+          ...new Set([...outboundTitle.categories, ...outboundSummary.categories]),
+        ],
+        fields: {
+          title: outboundTitle.removedChars,
+          summary: outboundSummary.removedChars,
+        },
+      },
+      createdAt: nowIso,
+    });
+  }
+
   const result = await createAndPublishXianyuProduct(
     read.config,
     {
       packId: pack.id,
-      title: pack.title,
-      summary: pack.summary,
+      title: outboundTitle.text,
+      summary: outboundSummary.text,
       generatedMarker: GENERATED_PACK_MARKER,
       priceFen,
     },
