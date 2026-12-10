@@ -1,15 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-
-import { callJson } from "@/lib/api-fetch";
-import { formatFen } from "@/lib/commerce";
 import { formatDateTime } from "@/lib/content-format";
-import { DEMAND_CHANNEL_LABEL, DEMAND_STATUS_LABEL } from "@/lib/demand-topic";
 import type { PacksPanelData } from "@/lib/operation-panel-data";
 
+import { FilterableList, type FilterableRow } from "../filter-cloud";
 import { PromotePackButton } from "../generated-pack-actions";
+import { PacksApprovedFilterList, PacksListFilterList } from "../list-views";
 
 function PanelNote({ children }: { children: React.ReactNode }) {
   return <p className="og-drawer-desc">{children}</p>;
@@ -26,62 +22,16 @@ function Empty({ title, hint }: { title: string; hint: string }) {
   );
 }
 
-function GeneratePackAction({
-  demandTopicId,
-  canWrite,
-  onChanged,
-}: {
-  demandTopicId: string;
-  canWrite: boolean;
-  onChanged: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function run() {
-    if (busy) return;
-    setBusy(true);
-    setMessage(null);
-    setError(null);
-    const call = await callJson<{ id: string; title: string }>(
-      `/api/admin/demand-topics/${demandTopicId}/generate`,
-      { method: "POST" },
-    );
-    setBusy(false);
-    if (!call.ok) {
-      setError(call.message);
-      return;
-    }
-    setMessage(`已生成「${call.data.title}」。`);
-    onChanged();
-  }
-
-  if (!canWrite) return <span>—</span>;
-
-  return (
-    <div className="admin-action-buttons">
-      <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => void run()}>
-        {busy ? "生成中…" : "生成知识包"}
-      </button>
-      {message ? (
-        <Link className="text-button" href="/admin/generated-packs#pack-list">
-          查看生成列表
-        </Link>
-      ) : null}
-      {error ? <p className="admin-action-note is-error" role="alert">{error}</p> : null}
-    </div>
-  );
+function emptyBlock(title: string, hint: string) {
+  return <Empty title={title} hint={hint} />;
 }
 
 export function PacksApprovedSection({
   data,
   canWrite,
-  onChanged,
 }: {
   data: PacksPanelData;
   canWrite: boolean;
-  onChanged: () => void;
 }) {
   const approved = data.approved;
   return (
@@ -96,50 +46,10 @@ export function PacksApprovedSection({
           hint="先到「需求主题 → 待审核」补一条或审核候选，通过后回到这里生成。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">题目</th>
-                <th scope="col">来源</th>
-                <th scope="col">收集时间</th>
-                <th scope="col">状态</th>
-                {canWrite ? <th scope="col">操作</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {approved.items.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    {item.topicText}
-                    {item.sourceUrl ? (
-                      <>
-                        {" "}
-                        <a href={item.sourceUrl} target="_blank" rel="noreferrer">
-                          公开链接
-                        </a>
-                      </>
-                    ) : null}
-                  </td>
-                  <td>{DEMAND_CHANNEL_LABEL[item.channel]}</td>
-                  <td>
-                    <time dateTime={item.collectedAt}>{formatDateTime(item.collectedAt)}</time>
-                  </td>
-                  <td>{DEMAND_STATUS_LABEL[item.status]}</td>
-                  {canWrite ? (
-                    <td>
-                      <GeneratePackAction
-                        demandTopicId={item.id}
-                        canWrite={canWrite}
-                        onChanged={onChanged}
-                      />
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <PacksApprovedFilterList
+          items={approved.items}
+          canWrite={canWrite}
+        />
       )}
     </div>
   );
@@ -152,7 +62,6 @@ export function PacksListSection({
   data: PacksPanelData;
   onChanged: () => void;
 }) {
-  const feedback = new Map(data.feedback.map((item) => [item.packId, item]));
   return (
     <div className="og-panel-table">
       <PanelNote>
@@ -165,52 +74,11 @@ export function PacksListSection({
           hint="到「可生成题目」里点「生成知识包」；生成物会出现在这里。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">标题</th>
-                <th scope="col">来源需求</th>
-                <th scope="col">生成时间</th>
-                <th scope="col">依据</th>
-                <th scope="col">销售反馈</th>
-                <th scope="col">查看</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.packs.map((pack) => {
-                const item = feedback.get(pack.id);
-                return (
-                  <tr key={pack.id}>
-                    <td>
-                      <span className="meta-chip">生成内容</span>{" "}
-                      <a className="text-button" href={`/admin/generated-packs/${pack.id}`}>
-                        {pack.title}
-                      </a>
-                    </td>
-                    <td>{pack.topicText}</td>
-                    <td>
-                      <time dateTime={pack.generatedAt}>{formatDateTime(pack.generatedAt)}</time>
-                    </td>
-                    <td>{pack.evidence.length} 项内库资产</td>
-                    <td>
-                      {item
-                        ? `${item.feedback.label}${
-                            item.feedback.score !== null ? `（${item.feedback.score}/5）` : ""
-                          }${item.soldCount > 0 ? ` · ${formatFen(item.revenueFen)}` : ""}`
-                        : "—"}
-                    </td>
-                    <td>
-                      <a className="text-button" href={`/admin/generated-packs/${pack.id}`}>
-                        打开
-                      </a>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <PacksListFilterList
+          packs={data.packs}
+          feedback={data.feedback}
+          onChanged={onChanged}
+        />
       )}
       <button type="button" className="og-panel-refresh" onClick={onChanged}>
         刷新生成列表
@@ -230,6 +98,32 @@ export function PacksExternalSection({
 }) {
   const promoted = data.packs.filter((pack) => pack.objectId);
   const notPromoted = data.packs.filter((pack) => !pack.objectId);
+  const rows: FilterableRow[] = data.packs.map((pack) => ({
+    id: pack.id,
+    titleText: pack.title,
+    title: pack.title,
+    text: [pack.topicText, pack.summary, pack.model].join(" "),
+    tags: [pack.objectId ? "已入库" : "未入库", pack.model],
+    group: pack.objectId ? "已入库" : "未入库",
+    meta: [
+      { label: "来源需求", value: pack.topicText },
+      { label: "生成", value: formatDateTime(pack.generatedAt), tone: "time" },
+      {
+        label: "状态",
+        value: pack.objectId ? "已入库" : "未入库",
+        tone: "status",
+      },
+    ],
+    actions: pack.objectId ? (
+      <a className="text-button" href={`/admin/objects/${pack.objectId}`}>
+        打开这条资产
+      </a>
+    ) : canWrite ? (
+      <PromotePackButton packId={pack.id} promotedObjectId={null} onChanged={onChanged} />
+    ) : (
+      <span className="field-note">只读</span>
+    ),
+  }));
 
   return (
     <div className="og-panel-table">
@@ -237,78 +131,18 @@ export function PacksExternalSection({
         已入库 {promoted.length} 份，未入库 {notPromoted.length} 份。
         人工点「存进知识库」才入库；入库后不打分、不送六维评估。
       </PanelNote>
-
-      {promoted.length === 0 ? (
+      {data.packs.length === 0 ? (
         <Empty
           title="还没有存进知识库的生成物"
-          hint="在下面未入库列表里点「存进知识库」，之后这里会出现外库资产入口。"
+          hint="在未入库列表里点「存进知识库」，之后这里会出现外库资产入口。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">标题</th>
-                <th scope="col">来源需求</th>
-                <th scope="col">入库时间</th>
-                <th scope="col">外库资产</th>
-              </tr>
-            </thead>
-            <tbody>
-              {promoted.map((pack) => (
-                <tr key={pack.id}>
-                  <td>{pack.title}</td>
-                  <td>{pack.topicText}</td>
-                  <td>
-                    <time dateTime={pack.generatedAt}>{formatDateTime(pack.generatedAt)}</time>
-                  </td>
-                  <td>
-                    <a className="text-button" href={`/admin/objects/${pack.objectId}`}>
-                      打开这条资产
-                    </a>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <FilterableList
+          rows={rows}
+          label="按入库状态、模型与标题筛选"
+          empty={emptyBlock("还没有生成物", "先到「可生成题目」里生成知识包。")}
+        />
       )}
-
-      {notPromoted.length > 0 ? (
-        <>
-          <h3 className="og-panel-subhead">未入库的生成物</h3>
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">标题</th>
-                  <th scope="col">来源需求</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {notPromoted.map((pack) => (
-                  <tr key={pack.id}>
-                    <td>{pack.title}</td>
-                    <td>{pack.topicText}</td>
-                    <td>
-                      {canWrite ? (
-                        <PromotePackButton
-                          packId={pack.id}
-                          promotedObjectId={null}
-                          onChanged={onChanged}
-                        />
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      ) : null}
     </div>
   );
 }

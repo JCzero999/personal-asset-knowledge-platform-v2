@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import type { AdminTocItem } from "@/components/admin-toc";
-import { AiNewsApproveButton } from "@/components/ai-news-controls";
+import { AiNewsFilterList, RadarCandidatesFilterList, RadarRunsFilterList } from "@/components/list-views";
 import { DemandQueue } from "@/components/demand-queue";
 import { KeywordCloud } from "@/components/keyword-cloud";
 import {
@@ -9,15 +9,9 @@ import {
   DemandTopicForm,
 } from "@/components/demand-topic-controls";
 import {
-  RadarCandidateActions,
   RadarSettingsControls,
 } from "@/components/radar-controls";
-import { formatDateTime } from "@/lib/content-format";
 import { describeDemandReport, type DemandListFilter } from "@/lib/demand-topic";
-import {
-  RADAR_CANDIDATE_STATUS_LABEL,
-  RADAR_PLATFORM_LABEL,
-} from "@/lib/radar";
 import {
   demandCollectTriggerLabel,
   listDemandTopics,
@@ -206,73 +200,16 @@ export default async function DemandTopicsPage({
               </div>
             </div>
           ) : (
-            <div className="admin-table-scroll">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th scope="col">候选</th>
-                    <th scope="col">来源</th>
-                    <th scope="col">列表信号</th>
-                    <th scope="col">首见时间</th>
-                    <th scope="col">状态</th>
-                    {canWrite ? <th scope="col">操作</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {radarCandidates.map((item) => {
-                    const signalText = Object.entries(item.signals)
-                      .map(([key, value]) => `${key} ${value}`)
-                      .join(" · ");
-                    return (
-                      <tr key={item.id}>
-                        <td>
-                          <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
-                          {item.summary && item.summary !== item.title ? (
-                            <p className="admin-action-note">{item.summary}</p>
-                          ) : null}
-                        </td>
-                        <td>{RADAR_PLATFORM_LABEL[item.platform]}</td>
-                        <td>{signalText || "—"}</td>
-                        <td><time dateTime={item.firstSeenAt}>{formatDateTime(item.firstSeenAt)}</time></td>
-                        <td>{RADAR_CANDIDATE_STATUS_LABEL[item.status]}</td>
-                        {canWrite ? (
-                          <td><RadarCandidateActions id={item.id} /></td>
-                        ) : null}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <RadarCandidatesFilterList
+              items={radarCandidates}
+              canWrite={canWrite}
+            />
           )}
 
           {radarRuns.length > 0 ? (
             <details className="admin-details admin-details-table">
               <summary>最近采集记录</summary>
-              <div className="admin-table-scroll">
-                <table className="admin-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">最近采集</th>
-                      <th scope="col">来源</th>
-                      <th scope="col">结果</th>
-                      <th scope="col">读到 / 过滤 / 新增 / 重复</th>
-                      <th scope="col">原因</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {radarRuns.map((run) => (
-                      <tr key={run.id}>
-                        <td><time dateTime={run.finishedAt}>{formatDateTime(run.finishedAt)}</time></td>
-                        <td>{RADAR_PLATFORM_LABEL[run.platform]}</td>
-                        <td>{run.status}</td>
-                        <td>{run.candidatesFound} / {run.filtered} / {run.inserted} / {run.duplicates}</td>
-                        <td>{run.reason ?? "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <RadarRunsFilterList runs={radarRuns} />
             </details>
           ) : null}
         </section>
@@ -296,40 +233,11 @@ export default async function DemandTopicsPage({
               </div>
             </div>
           ) : (
-            <div className="admin-table-scroll">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th scope="col">候选</th>
-                    <th scope="col">来源</th>
-                    <th scope="col">分类</th>
-                    <th scope="col">时间</th>
-                    {canWrite ? <th scope="col">操作</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {aiNewsCandidates.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
-                      </td>
-                      <td>
-                        <span className="meta-chip">AIHOT</span>
-                        {item.sourceName ? <p className="admin-action-note">{item.sourceName}</p> : null}
-                      </td>
-                      <td>
-                        {item.categoryLabel}
-                        {item.categoryInferred ? "（推断）" : ""}
-                      </td>
-                      <td><time dateTime={item.occurredAt}>{formatDateTime(item.occurredAt)}</time></td>
-                      {canWrite ? (
-                        <td><AiNewsApproveButton id={item.id} /></td>
-                      ) : null}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <AiNewsFilterList
+              items={aiNewsCandidates}
+              canWrite={canWrite}
+              showApprove
+            />
           )}
         </section>
 

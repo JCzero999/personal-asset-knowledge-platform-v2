@@ -3,6 +3,13 @@
 import Link from "next/link";
 
 import { Icon } from "./icon";
+import {
+  FilterCloud,
+  FilterableList,
+  useListFilter,
+  type FilterableRow,
+  type ListFilterState,
+} from "./filter-cloud";
 import { LoginStatusRefresh } from "./login-status-refresh";
 import { MediaAssetPublishForm } from "./media-asset-publish-form";
 import { MediaRecentPublishPanel } from "./media-recent-publish";
@@ -28,7 +35,19 @@ import {
   type MediaCopyStatus,
   type MediaEpisodeStatus,
 } from "@/lib/media";
-import { VIDEO_PLATFORM_LABEL } from "@/lib/video";
+import { VIDEO_JOB_STATUS_LABEL, VIDEO_PLATFORM_LABEL } from "@/lib/video";
+import {
+  STRUCTURE_KIND_LABEL,
+  STRUCTURE_PLATFORM_LABEL,
+  STRUCTURE_SOURCE_TYPE_LABEL,
+  STRUCTURE_TEMPLATE_ORIGIN_LABEL,
+  STRUCTURE_TEMPLATE_STATUS_LABEL,
+} from "@/lib/structures";
+import {
+  buildFilterKeys,
+  matchesFilterKeys,
+  type FilterableTextItem,
+} from "@/lib/list-filter";
 import type { MediaPanelData } from "@/lib/media-panel-data";
 
 /**
@@ -87,6 +106,17 @@ const FEEDBACK_RUN_STATUS_LABEL: Record<string, string> = {
   insufficient: "样本不足",
   failed: "失败",
 };
+const STRUCTURE_RUN_STATUS_LABEL: Record<string, string> = {
+  ok: "成功",
+  partial: "部分成功",
+  skipped: "跳过",
+  failed: "失败",
+};
+const METRIC_RUN_STATUS_LABEL: Record<string, string> = {
+  ok: "已采",
+  skipped: "跳过",
+  failed: "失败",
+};
 
 function episodeStatusLabel(status: string): string {
   return MEDIA_EPISODE_STATUS_LABEL[status as MediaEpisodeStatus] ?? status;
@@ -100,6 +130,45 @@ function targetPlatforms(overview: MediaPanelData["overview"]) {
   return overview.platforms
     .filter((platform) => platform.state === "active" && platform.contentKind === "image-text")
     .map((platform) => ({ id: platform.id, name: platform.name }));
+}
+
+type SectionFilter = Pick<
+  ListFilterState<FilterableTextItem>,
+  "tags" | "selected" | "toggle" | "clear"
+>;
+
+/** 分区级词云：数据来自该区当前展示的条目，多选 OR。 */
+function SectionCloud({
+  filter,
+  label,
+  total,
+  shown,
+}: {
+  filter: SectionFilter;
+  label: string;
+  total: number;
+  shown: number;
+}) {
+  return (
+    <FilterCloud
+      tags={filter.tags}
+      selected={filter.selected}
+      total={total}
+      shown={shown}
+      label={label}
+      onToggle={filter.toggle}
+      onClear={filter.clear}
+    />
+  );
+}
+
+function filterBySelection<T>(
+  items: T[],
+  selected: string[],
+  toText: (item: T) => FilterableTextItem,
+): T[] {
+  if (selected.length === 0) return items;
+  return items.filter((item) => matchesFilterKeys(buildFilterKeys(toText(item)), selected));
 }
 
 export type MediaSectionProps = {
@@ -210,6 +279,32 @@ export function MediaAssetPublishSection({
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
   const { overview, publishableAssets, recentAssetPublishes } = data;
   const platforms = targetPlatforms(overview);
+  const filter = useListFilter([
+    ...recentAssetPublishes.map((item) => ({
+      id: `recent-${item.copyId}`,
+      title: item.assetTitle,
+      text: item.episodeTitle,
+      tags: [MEDIA_PLATFORM_LABEL[item.platform], copyStatusLabel(item.status)],
+    })),
+    ...publishableAssets.map((item) => ({
+      id: `asset-${item.id}`,
+      title: item.title,
+      text: [item.description ?? "", item.category ?? ""].join(" "),
+      tags: [item.library === "internal" ? "内库" : "外库", item.category ?? ""].filter(Boolean),
+    })),
+  ]);
+  const recent = filterBySelection(recentAssetPublishes, filter.selected, (item) => ({
+    id: item.copyId,
+    title: item.assetTitle,
+    text: item.episodeTitle,
+    tags: [MEDIA_PLATFORM_LABEL[item.platform], copyStatusLabel(item.status)],
+  }));
+  const assets = filterBySelection(publishableAssets, filter.selected, (item) => ({
+    id: item.id,
+    title: item.title,
+    text: [item.description ?? "", item.category ?? ""].join(" "),
+    tags: [item.library === "internal" ? "内库" : "外库", item.category ?? ""].filter(Boolean),
+  }));
 
   return (
     <section
@@ -218,15 +313,21 @@ export function MediaAssetPublishSection({
       aria-label="发布记录与选资产发布"
       data-media-group="publish"
     >
+      <SectionCloud
+        filter={filter}
+        label="按资产、平台与发布状态筛选"
+        total={recentAssetPublishes.length + publishableAssets.length}
+        shown={recent.length + assets.length}
+      />
       <MediaRecentPublishPanel
-        initialItems={recentAssetPublishes}
+        initialItems={recent}
         canWrite={canWrite}
         onChanged={onChanged}
       />
 
       {canWrite ? (
         <MediaAssetPublishForm
-          initialAssets={publishableAssets}
+          initialAssets={assets}
           platforms={platforms}
           publishMode={overview.settings.publishMode}
           onChanged={onChanged}
@@ -245,6 +346,21 @@ export function MediaLoginStatusSection({
   canWrite,
   onChanged,
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
+  const filter = useListFilter(
+    data.loginStatuses.map((item) => ({
+      id: item.platform,
+      title: item.label,
+      text: [item.statusText, item.detail ?? "", item.method, item.hint, item.source ?? ""].join(" "),
+      tags: [item.label, item.statusText, item.kind === "service" ? "服务" : "账号"],
+    })),
+  );
+  const statuses = filterBySelection(data.loginStatuses, filter.selected, (item) => ({
+    id: item.platform,
+    title: item.label,
+    text: [item.statusText, item.detail ?? "", item.method, item.hint, item.source ?? ""].join(" "),
+    tags: [item.label, item.statusText, item.kind === "service" ? "服务" : "账号"],
+  }));
+
   return (
     <section
       className="admin-zone admin-anchor"
@@ -260,8 +376,14 @@ export function MediaLoginStatusSection({
           发布前会对目标平台再预检一次，未登录的平台直接跳过并提醒。
         </p>
       </div>
+      <SectionCloud
+        filter={filter}
+        label="按平台与登录状态筛选"
+        total={data.loginStatuses.length}
+        shown={statuses.length}
+      />
       <LoginStatusRefresh
-        initialItems={data.loginStatuses}
+        initialItems={statuses}
         canWrite={canWrite}
         onChanged={onChanged}
       />
@@ -279,6 +401,21 @@ export function MediaHealthSection({
   data,
 }: Pick<MediaSectionProps, "data">) {
   const { ops, opsAlerts } = data;
+  const stateLabel = (state: string) =>
+    state === "ok" ? "正常" : state === "fail" ? "失败" : state === "warn" ? "警告" : "未知";
+  const checkRows: FilterableRow[] = (ops?.checks ?? []).map((check) => ({
+    id: check.id,
+    titleText: check.label,
+    title: check.label,
+    text: [check.detail, check.nextStep ?? "", stateLabel(check.state)].join(" "),
+    tags: [stateLabel(check.state), check.label],
+    group: stateLabel(check.state),
+    meta: [
+      { label: "状态", value: stateLabel(check.state), tone: "status" },
+      { label: "详情", value: check.detail, tone: "default" },
+    ],
+    detail: check.state === "fail" && check.nextStep ? <p>下一步：{check.nextStep}</p> : undefined,
+  }));
 
   return (
     <section
@@ -301,22 +438,8 @@ export function MediaHealthSection({
             </p>
           </div>
         </div>
-        {ops && ops.checks.length > 0 ? (
-          <ul className="ops-check-list">
-            {ops.checks.map((check) => (
-              <li className={`ops-check is-${check.state}`} key={check.id}>
-                <span
-                  className={`health-dot${check.state === "ok" ? " is-up" : ""}`}
-                  aria-hidden="true"
-                />
-                <strong>{check.label}</strong>
-                <span>{check.detail}</span>
-                {check.state === "fail" && check.nextStep ? (
-                  <span className="health-warn">下一步：{check.nextStep}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+        {checkRows.length > 0 ? (
+          <FilterableList rows={checkRows} label="按检查项与状态筛选" />
         ) : (
           <p className="operations-health">
             还没有保活检查结果；运营循环跑完一轮后出现在这里。
@@ -359,6 +482,108 @@ export function MediaEpisodesSection({
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
   const { overview, sources, pendingPublish, collections, ops } = data;
   const platforms = targetPlatforms(overview);
+  const episodeRows: FilterableRow[] = overview.episodes.map((episode) => ({
+    id: episode.id,
+    titleText: episode.title,
+    title: episode.title,
+    text: [
+      episode.topicText,
+      ...episode.copies.map((copy) => `${MEDIA_PLATFORM_LABEL[copy.platform]} ${copy.title}`),
+    ].join(" "),
+    tags: [
+      episodeStatusLabel(episode.status),
+      SOURCE_LABEL[episode.sourceKind],
+      ...episode.copies.map((copy) => MEDIA_PLATFORM_LABEL[copy.platform]),
+    ],
+    group: episodeStatusLabel(episode.status),
+    meta: [
+      { label: "来源", value: SOURCE_LABEL[episode.sourceKind], tone: "source" },
+      { label: "题目", value: episode.topicText, tone: "default" },
+      {
+        label: "排期",
+        value: episode.publishAt
+          ? new Date(episode.publishAt).toLocaleString("zh-CN")
+          : "未排期",
+        tone: "time",
+      },
+      { label: "状态", value: episodeStatusLabel(episode.status), tone: "status" },
+      { label: "文案", value: `${episode.copies.length} 条` },
+    ],
+    detail:
+      episode.copies.length === 0 ? (
+        <p>还没有各平台文案。点「生成文案」。</p>
+      ) : (
+        <div className="admin-table-scroll">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th scope="col">平台</th>
+                <th scope="col">标题</th>
+                <th scope="col">标签</th>
+                <th scope="col">图片 / 合集</th>
+                <th scope="col">状态</th>
+                <th scope="col">链接</th>
+                <th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {episode.copies.map((copy) => (
+                <tr key={copy.id}>
+                  <td>{MEDIA_PLATFORM_LABEL[copy.platform]}</td>
+                  <td>{copy.title}</td>
+                  <td>{copy.tags.length > 0 ? copy.tags.join(" / ") : "—"}</td>
+                  <td>
+                    {copy.images.length > 0
+                      ? `${copy.images.length} 张`
+                      : copy.coverPath
+                        ? "1 张"
+                        : "—"}
+                    {copy.collectionId
+                      ? ` · ${
+                          collections.find((item) => item.id === copy.collectionId)?.name ?? "合集"
+                        }`
+                      : ""}
+                  </td>
+                  <td>
+                    {copyStatusLabel(copy.status)}
+                    {copy.error ? <span className="form-error"> {copy.error}</span> : null}
+                  </td>
+                  <td>
+                    {copy.externalUrl ? (
+                      <a href={copy.externalUrl} target="_blank" rel="noreferrer">
+                        打开
+                      </a>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>
+                    {canWrite ? (
+                      <MediaCopyActions
+                        copy={copy}
+                        collections={collections}
+                        onChanged={onChanged}
+                      />
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ),
+    actions: canWrite ? (
+      <MediaEpisodeActions
+        episodeId={episode.id}
+        copyCount={episode.copies.length}
+        platforms={platforms}
+        copiedPlatforms={episode.copies.map((copy) => copy.platform)}
+        onChanged={onChanged}
+      />
+    ) : undefined,
+  }));
 
   return (
     <section
@@ -435,108 +660,18 @@ export function MediaEpisodesSection({
             </div>
           </div>
         ) : (
-          <div className="media-episodes">
-            {overview.episodes.map((episode) => (
-              <article className="media-episode" key={episode.id}>
-                <header className="media-episode-head">
-                  <div>
-                    <h3>{episode.title}</h3>
-                    <p>
-                      {SOURCE_LABEL[episode.sourceKind]} · {episode.topicText} ·{" "}
-                      {episode.publishAt
-                        ? `计划 ${new Date(episode.publishAt).toLocaleString("zh-CN")}`
-                        : "未排期"}
-                    </p>
-                  </div>
-                  <span className="meta-chip">{episodeStatusLabel(episode.status)}</span>
-                </header>
-
-                {canWrite ? (
-                  <MediaEpisodeActions
-                    episodeId={episode.id}
-                    copyCount={episode.copies.length}
-                    platforms={platforms}
-                    copiedPlatforms={episode.copies.map((copy) => copy.platform)}
-                    onChanged={onChanged}
-                  />
-                ) : null}
-
-                {episode.copies.length === 0 ? (
-                  <p className="form-hint">还没有各平台文案。点「生成文案」。</p>
-                ) : (
-                  <details
-                    className="media-episode-copies"
-                    open={episode.status !== "published"}
-                  >
-                    <summary>平台文案（{episode.copies.length} 条）</summary>
-                    <div className="admin-table-scroll">
-                      <table className="admin-table">
-                        <thead>
-                          <tr>
-                            <th scope="col">平台</th>
-                            <th scope="col">标题</th>
-                            <th scope="col">标签</th>
-                            <th scope="col">图片 / 合集</th>
-                            <th scope="col">状态</th>
-                            <th scope="col">链接</th>
-                            <th scope="col">操作</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {episode.copies.map((copy) => (
-                            <tr key={copy.id}>
-                              <td>{MEDIA_PLATFORM_LABEL[copy.platform]}</td>
-                              <td>{copy.title}</td>
-                              <td>{copy.tags.length > 0 ? copy.tags.join(" / ") : "—"}</td>
-                              <td>
-                                {copy.images.length > 0
-                                  ? `${copy.images.length} 张`
-                                  : copy.coverPath
-                                    ? "1 张"
-                                    : "—"}
-                                {copy.collectionId
-                                  ? ` · ${
-                                      collections.find((item) => item.id === copy.collectionId)
-                                        ?.name ?? "合集"
-                                    }`
-                                  : ""}
-                              </td>
-                              <td>
-                                {copyStatusLabel(copy.status)}
-                                {copy.error ? (
-                                  <span className="form-error"> {copy.error}</span>
-                                ) : null}
-                              </td>
-                              <td>
-                                {copy.externalUrl ? (
-                                  <a href={copy.externalUrl} target="_blank" rel="noreferrer">
-                                    打开
-                                  </a>
-                                ) : (
-                                  "—"
-                                )}
-                              </td>
-                              <td>
-                                {canWrite ? (
-                                  <MediaCopyActions
-                                    copy={copy}
-                                    collections={collections}
-                                    onChanged={onChanged}
-                                  />
-                                ) : (
-                                  "—"
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </details>
-                )}
-              </article>
-            ))}
-          </div>
+          <FilterableList
+            rows={episodeRows}
+            label="按期状态、来源与平台筛选"
+            empty={
+              <div className="empty-state">
+                <div className="empty-copy">
+                  <strong>还没有内容期</strong>
+                  <p>在上面的「起一期」里选一份生成知识包或外库资产，起第一期。</p>
+                </div>
+              </div>
+            }
+          />
         )}
       </section>
     </section>
@@ -548,6 +683,65 @@ export function MediaVideoSection({
   canWrite,
   onChanged,
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
+  const filter = useListFilter([
+    ...data.videoJobs.map((job) => ({
+      id: `job-${job.id}`,
+      title: job.title,
+      text: [
+        VIDEO_PLATFORM_LABEL[job.platform],
+        VIDEO_JOB_STATUS_LABEL[job.status],
+        ...job.structureTemplates.map((template) => template.name),
+      ].join(" "),
+      tags: [
+        VIDEO_PLATFORM_LABEL[job.platform],
+        VIDEO_JOB_STATUS_LABEL[job.status],
+        ...job.structureTemplates.map((template) => template.name),
+      ],
+    })),
+    ...data.recordingMaterials.map((item) => ({
+      id: `recording-${item.id}`,
+      title: item.title,
+      text: [
+        STRUCTURE_PLATFORM_LABEL[item.platform],
+        STRUCTURE_KIND_LABEL[item.kind],
+        STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+      ].join(" "),
+      tags: [
+        STRUCTURE_PLATFORM_LABEL[item.platform],
+        STRUCTURE_KIND_LABEL[item.kind],
+        STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+      ],
+    })),
+  ]);
+  const jobs = filterBySelection(data.videoJobs, filter.selected, (job) => ({
+    id: job.id,
+    title: job.title,
+    text: [
+      VIDEO_PLATFORM_LABEL[job.platform],
+      VIDEO_JOB_STATUS_LABEL[job.status],
+      ...job.structureTemplates.map((template) => template.name),
+    ].join(" "),
+    tags: [
+      VIDEO_PLATFORM_LABEL[job.platform],
+      VIDEO_JOB_STATUS_LABEL[job.status],
+      ...job.structureTemplates.map((template) => template.name),
+    ],
+  }));
+  const recordings = filterBySelection(data.recordingMaterials, filter.selected, (item) => ({
+    id: item.id,
+    title: item.title,
+    text: [
+      STRUCTURE_PLATFORM_LABEL[item.platform],
+      STRUCTURE_KIND_LABEL[item.kind],
+      STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+    ].join(" "),
+    tags: [
+      STRUCTURE_PLATFORM_LABEL[item.platform],
+      STRUCTURE_KIND_LABEL[item.kind],
+      STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+    ],
+  }));
+
   return (
     <section
       className="admin-zone admin-anchor"
@@ -563,10 +757,16 @@ export function MediaVideoSection({
           页面会显示最新播放 / 点赞 / 评论 / 分享 / 收藏；草稿箱只填不发布。
         </p>
       </div>
+      <SectionCloud
+        filter={filter}
+        label="按平台、状态与模板筛选"
+        total={data.videoJobs.length + data.recordingMaterials.length}
+        shown={jobs.length + recordings.length}
+      />
       <VideoWorkstation
-        jobs={data.videoJobs}
+        jobs={jobs}
         sources={data.videoSources}
-        recordings={data.recordingMaterials}
+        recordings={recordings}
         canWrite={canWrite}
         onChanged={onChanged}
       />
@@ -579,6 +779,79 @@ export function MediaStructuresSection({
   canWrite,
   onChanged,
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
+  const filter = useListFilter([
+    ...data.structureSamples.map((item) => ({
+      id: `sample-${item.id}`,
+      title: item.title,
+      text: [
+        STRUCTURE_PLATFORM_LABEL[item.platform],
+        STRUCTURE_KIND_LABEL[item.kind],
+        STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+      ].join(" "),
+      tags: [
+        STRUCTURE_PLATFORM_LABEL[item.platform],
+        STRUCTURE_KIND_LABEL[item.kind],
+        STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+      ],
+    })),
+    ...data.structureTemplates.map((item) => ({
+      id: `template-${item.id}`,
+      title: item.name,
+      text: [
+        STRUCTURE_PLATFORM_LABEL[item.platform],
+        STRUCTURE_KIND_LABEL[item.kind],
+        STRUCTURE_TEMPLATE_STATUS_LABEL[item.status],
+        STRUCTURE_TEMPLATE_ORIGIN_LABEL[item.origin],
+      ].join(" "),
+      tags: [
+        STRUCTURE_PLATFORM_LABEL[item.platform],
+        STRUCTURE_KIND_LABEL[item.kind],
+        STRUCTURE_TEMPLATE_STATUS_LABEL[item.status],
+      ],
+    })),
+    ...data.structureRuns.map((item) => ({
+      id: `run-${item.id}`,
+      title: `采集 ${STRUCTURE_RUN_STATUS_LABEL[item.status] ?? item.status}`,
+      text: [item.reason ?? "", STRUCTURE_RUN_STATUS_LABEL[item.status] ?? item.status].join(" "),
+      tags: [STRUCTURE_RUN_STATUS_LABEL[item.status] ?? item.status],
+    })),
+  ]);
+  const samples = filterBySelection(data.structureSamples, filter.selected, (item) => ({
+    id: item.id,
+    title: item.title,
+    text: [
+      STRUCTURE_PLATFORM_LABEL[item.platform],
+      STRUCTURE_KIND_LABEL[item.kind],
+      STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+    ].join(" "),
+    tags: [
+      STRUCTURE_PLATFORM_LABEL[item.platform],
+      STRUCTURE_KIND_LABEL[item.kind],
+      STRUCTURE_SOURCE_TYPE_LABEL[item.sourceType],
+    ],
+  }));
+  const templates = filterBySelection(data.structureTemplates, filter.selected, (item) => ({
+    id: item.id,
+    title: item.name,
+    text: [
+      STRUCTURE_PLATFORM_LABEL[item.platform],
+      STRUCTURE_KIND_LABEL[item.kind],
+      STRUCTURE_TEMPLATE_STATUS_LABEL[item.status],
+      STRUCTURE_TEMPLATE_ORIGIN_LABEL[item.origin],
+    ].join(" "),
+    tags: [
+      STRUCTURE_PLATFORM_LABEL[item.platform],
+      STRUCTURE_KIND_LABEL[item.kind],
+      STRUCTURE_TEMPLATE_STATUS_LABEL[item.status],
+    ],
+  }));
+  const runs = filterBySelection(data.structureRuns, filter.selected, (item) => ({
+    id: item.id,
+    title: `采集 ${STRUCTURE_RUN_STATUS_LABEL[item.status] ?? item.status}`,
+    text: item.reason ?? "",
+    tags: [STRUCTURE_RUN_STATUS_LABEL[item.status] ?? item.status],
+  }));
+
   return (
     <section
       className="admin-zone admin-anchor"
@@ -593,11 +866,17 @@ export function MediaStructuresSection({
           只学组织方式，不搬正文、不下图、不存作者，也不读微信后台。
         </p>
       </div>
+      <SectionCloud
+        filter={filter}
+        label="按平台、类型与状态筛选"
+        total={data.structureSamples.length + data.structureTemplates.length + data.structureRuns.length}
+        shown={samples.length + templates.length + runs.length}
+      />
       <StructureTemplatePanel
         settings={data.structureSettings}
-        samples={data.structureSamples}
-        templates={data.structureTemplates}
-        runs={data.structureRuns}
+        samples={samples}
+        templates={templates}
+        runs={runs}
         templateStats={data.videoTemplateUsage.byTemplate}
         templateBaseline={data.videoTemplateUsage.baseline}
         sampleBatchCounts={data.sampleBatchCounts}
@@ -614,6 +893,48 @@ export function MediaDataSection({
   onChanged,
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
   const { overview, reminder, metricsWindow, metricCollectRuns } = data;
+  const metricRows: FilterableRow[] = metricsWindow.map((row) => ({
+    id: row.id,
+    titleText: row.copyTitle,
+    title: row.copyTitle,
+    text: [row.episodeTitle, row.note ?? "", MEDIA_PLATFORM_LABEL[row.platform]].join(" "),
+    tags: [MEDIA_PLATFORM_LABEL[row.platform], row.source === "auto" ? "自动采集" : "人工登记"],
+    group: row.collectedAt,
+    meta: [
+      { label: "日期", value: row.collectedAt, tone: "time" },
+      { label: "平台", value: MEDIA_PLATFORM_LABEL[row.platform], tone: "source" },
+      { label: "阅读", value: row.views },
+      { label: "点赞", value: row.likes },
+      { label: "收藏", value: row.collects },
+      { label: "评论", value: row.comments },
+      { label: "分享", value: row.shares },
+      { label: "涨粉", value: row.followersDelta, tone: "status" },
+      { label: "来源", value: row.source === "auto" ? "自动" : "人工", tone: "tag" },
+    ],
+    detail: row.note ? <p>{row.note}</p> : undefined,
+  }));
+  const runRows: FilterableRow[] = metricCollectRuns.map((run) => ({
+    id: run.id,
+    titleText: `${MEDIA_PLATFORM_LABEL[run.platform]} · ${run.title}`,
+    title: `${MEDIA_PLATFORM_LABEL[run.platform]} · ${run.title}`,
+    text: [run.reason ?? "", METRIC_RUN_STATUS_LABEL[run.status] ?? run.status].join(" "),
+    tags: [MEDIA_PLATFORM_LABEL[run.platform], METRIC_RUN_STATUS_LABEL[run.status] ?? run.status],
+    meta: [
+      { label: "时间", value: formatLocalStamp(run.startedAt) ?? run.startedAt, tone: "time" },
+      { label: "平台", value: MEDIA_PLATFORM_LABEL[run.platform], tone: "source" },
+      {
+        label: "结果",
+        value:
+          run.status === "ok"
+            ? `已采：赞 ${run.likes ?? "—"} / 藏 ${run.collects ?? "—"} / 评 ${run.comments ?? "—"}`
+            : run.status === "skipped"
+              ? "跳过"
+              : "失败",
+        tone: "status",
+      },
+    ],
+    detail: run.reason ? <p>{run.reason}</p> : undefined,
+  }));
   const metricTotals = metricsWindow.reduce(
     (total, row) => ({
       views: total.views + row.views,
@@ -671,42 +992,12 @@ export function MediaDataSection({
             </div>
           </div>
         ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">日期</th>
-                  <th scope="col">作品</th>
-                  <th scope="col">平台</th>
-                  <th scope="col">阅读</th>
-                  <th scope="col">点赞</th>
-                  <th scope="col">收藏</th>
-                  <th scope="col">评论</th>
-                  <th scope="col">分享</th>
-                  <th scope="col">涨粉</th>
-                  <th scope="col">来源</th>
-                  <th scope="col">备注</th>
-                </tr>
-              </thead>
-              <tbody>
-                {metricsWindow.map((row) => (
-                  <tr key={row.id}>
-                    <td>{row.collectedAt}</td>
-                    <td>{row.copyTitle}</td>
-                    <td>{MEDIA_PLATFORM_LABEL[row.platform]}</td>
-                    <td>{row.views}</td>
-                    <td>{row.likes}</td>
-                    <td>{row.collects}</td>
-                    <td>{row.comments}</td>
-                    <td>{row.shares}</td>
-                    <td>{row.followersDelta}</td>
-                    <td>{row.source === "auto" ? "自动" : "人工"}</td>
-                    <td>{row.note ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <FilterableList
+            rows={metricRows}
+            label="按作品、平台与日期筛选"
+            empty="近 7 天还没有数据。"
+            filteredEmpty="没有符合条件的作品数据。"
+          />
         )}
       </section>
       <section className="panel admin-table-panel" aria-label="作品数据自动采集记录">
@@ -726,21 +1017,12 @@ export function MediaDataSection({
             小红书 / 抖音作品或创作中心登录失效时不会产生数据。
           </p>
         ) : (
-          <ul className="form-hint">
-            {metricCollectRuns.map((run) => (
-              <li key={run.id}>
-                {formatLocalStamp(run.startedAt) ?? run.startedAt} ·{" "}
-                {MEDIA_PLATFORM_LABEL[run.platform]} · {run.title} ·{" "}
-                {run.status === "ok"
-                  ? `已采：赞 ${run.likes ?? "—"} / 藏 ${run.collects ?? "—"} / 评 ${
-                      run.comments ?? "—"
-                    }`
-                  : run.status === "skipped"
-                    ? `跳过：${run.reason ?? "环境不可用"}`
-                    : `失败：${run.reason ?? "页面没读到"}`}
-              </li>
-            ))}
-          </ul>
+          <FilterableList
+            rows={runRows}
+            label="按平台、结果与原因筛选"
+            empty="还没有自动采集记录。"
+            filteredEmpty="没有符合条件的采集记录。"
+          />
         )}
       </section>
     </section>
@@ -753,6 +1035,35 @@ export function MediaFeedbackSection({
   onChanged,
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
   const { overview, feedbackRun, feedbackInsights } = data;
+  const insightRows: FilterableRow[] = feedbackInsights.map((insight) => {
+    const platformLabel =
+      insight.kind === "video"
+        ? VIDEO_PLATFORM_LABEL[insight.platform as keyof typeof VIDEO_PLATFORM_LABEL] ??
+          insight.platform
+        : FEEDBACK_PLATFORM_LABEL[insight.platform as keyof typeof FEEDBACK_PLATFORM_LABEL] ??
+          insight.platform;
+    const kindLabel = insight.kind === "video" ? "视频" : "图文";
+    return {
+      id: insight.id,
+      titleText: `${kindLabel} · ${platformLabel}`,
+      title: `${kindLabel} · ${platformLabel}`,
+      text: [insight.text, insight.basis.join(" ")].join(" "),
+      tags: [kindLabel, platformLabel, FEEDBACK_CONFIDENCE_LABEL[insight.confidence]],
+      group: `${kindLabel}建议`,
+      meta: [
+        { label: "类型", value: kindLabel, tone: "tag" },
+        { label: "平台", value: platformLabel, tone: "source" },
+        { label: "置信度", value: FEEDBACK_CONFIDENCE_LABEL[insight.confidence], tone: "status" },
+        { label: "依据", value: `${insight.sampleCount} 条` },
+      ],
+      detail: (
+        <>
+          <p>{insight.text}</p>
+          {insight.basis.length > 0 ? <p>依据：{insight.basis.join("、")}</p> : null}
+        </>
+      ),
+    };
+  });
 
   return (
     <section
@@ -839,28 +1150,12 @@ export function MediaFeedbackSection({
                   </p>
                 </div>
               </div>
-              <ul className="form-hint">
-                {feedbackInsights.map((insight) => (
-                  <li key={insight.id}>
-                    <strong>
-                      {insight.kind === "video" ? "视频" : "图文"} ·{" "}
-                      {insight.kind === "video"
-                        ? VIDEO_PLATFORM_LABEL[
-                            insight.platform as keyof typeof VIDEO_PLATFORM_LABEL
-                          ] ?? insight.platform
-                        : FEEDBACK_PLATFORM_LABEL[
-                            insight.platform as keyof typeof FEEDBACK_PLATFORM_LABEL
-                          ] ?? insight.platform}
-                    </strong>{" "}
-                    {insight.text}
-                    <span className="health-sep"> · </span>
-                    置信度 {FEEDBACK_CONFIDENCE_LABEL[insight.confidence]}
-                    <span className="health-sep"> · </span>
-                    依据 {insight.sampleCount} 条
-                    {insight.basis.length > 0 ? `（${insight.basis.join("、")}）` : ""}
-                  </li>
-                ))}
-              </ul>
+              <FilterableList
+                rows={insightRows}
+                label="按类型、平台与置信度筛选建议"
+                empty="暂无建议。"
+                filteredEmpty="没有符合条件的建议。"
+              />
             </section>
           ) : (
             <p className="form-hint">
@@ -1021,6 +1316,19 @@ export function MediaLeadsSection({
   onChanged,
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
   const { overview } = data;
+  const leadRows: FilterableRow[] = overview.leads.map((lead) => ({
+    id: lead.id,
+    titleText: lead.questionText,
+    title: lead.questionText,
+    text: `${MEDIA_LEAD_CHANNEL_LABEL[lead.channel]} 待处理`,
+    tags: [MEDIA_LEAD_CHANNEL_LABEL[lead.channel], "待处理"],
+    meta: [
+      { label: "来自", value: MEDIA_LEAD_CHANNEL_LABEL[lead.channel], tone: "source" },
+      { label: "记录时间", value: new Date(lead.collectedAt).toLocaleString("zh-CN"), tone: "time" },
+      { label: "状态", value: "待处理", tone: "status" },
+    ],
+    actions: canWrite ? <MediaLeadActions leadId={lead.id} onChanged={onChanged} /> : undefined,
+  }));
 
   return (
     <section
@@ -1055,34 +1363,12 @@ export function MediaLeadsSection({
             </div>
           </div>
         ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">来自</th>
-                  <th scope="col">问题</th>
-                  <th scope="col">记录时间</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {overview.leads.map((lead) => (
-                  <tr key={lead.id}>
-                    <td>{MEDIA_LEAD_CHANNEL_LABEL[lead.channel]}</td>
-                    <td>{lead.questionText}</td>
-                    <td>{new Date(lead.collectedAt).toLocaleString("zh-CN")}</td>
-                    <td>
-                      {canWrite ? (
-                        <MediaLeadActions leadId={lead.id} onChanged={onChanged} />
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <FilterableList
+            rows={leadRows}
+            label="按来源与问题筛选线索"
+            empty="没有待处理线索。"
+            filteredEmpty="没有符合条件的线索。"
+          />
         )}
       </section>
     </section>
@@ -1095,6 +1381,19 @@ export function MediaRulesSection({
   onChanged,
 }: Pick<MediaSectionProps, "data" | "canWrite" | "onChanged">) {
   const { overview, commentSync } = data;
+  const assemblyRows: FilterableRow[] = overview.assemblyRuns.map((run) => ({
+    id: run.id,
+    titleText: run.topicText,
+    title: run.topicText,
+    text: [run.status === "done" ? "完成" : "失败", run.reason ?? ""].join(" "),
+    tags: [run.status === "done" ? "完成" : "失败", "自动装配"],
+    meta: [
+      { label: "时间", value: formatLocalStamp(run.runAt) ?? run.runAt, tone: "time" },
+      { label: "结果", value: run.status === "done" ? "完成" : "失败", tone: "status" },
+      { label: "方式", value: "自动装配", tone: "tag" },
+    ],
+    detail: run.reason ? <p>{run.reason}</p> : undefined,
+  }));
 
   return (
     <section
@@ -1137,15 +1436,12 @@ export function MediaRulesSection({
         {overview.assemblyRuns.length === 0 ? (
           <p className="form-hint">还没有自动装配记录。关闭开关时不会产生记录。</p>
         ) : (
-          <ul className="form-hint">
-            {overview.assemblyRuns.map((run) => (
-              <li key={run.id}>
-                {formatLocalStamp(run.runAt) ?? run.runAt} ·{" "}
-                {run.status === "done" ? "完成" : "失败"} · {run.topicText}
-                {run.status === "failed" && run.reason ? `：${run.reason}` : null}
-              </li>
-            ))}
-          </ul>
+          <FilterableList
+            rows={assemblyRows}
+            label="按结果与题目筛选装配记录"
+            empty="还没有自动装配记录。"
+            filteredEmpty="没有符合条件的装配记录。"
+          />
         )}
       </section>
     </section>
@@ -1156,6 +1452,30 @@ export function MediaPlatformsSection({
   data,
 }: Pick<MediaSectionProps, "data">) {
   const { overview } = data;
+  const platformRows: FilterableRow[] = overview.platforms.map((platform) => {
+    const stateLabel = platform.state === "active" ? "在用" : "计划中";
+    const driverLabel =
+      platform.driver === "bridge"
+        ? "本机桥接"
+        : platform.driver === "api"
+          ? "官方接口"
+          : "手动";
+    return {
+      id: platform.id,
+      titleText: platform.name,
+      title: platform.name,
+      text: [MEDIA_CONTENT_KIND_LABEL[platform.contentKind], platform.note].join(" "),
+      tags: [stateLabel, MEDIA_CONTENT_KIND_LABEL[platform.contentKind], driverLabel],
+      meta: [
+        { label: "状态", value: stateLabel, tone: "status" },
+        { label: "内容", value: MEDIA_CONTENT_KIND_LABEL[platform.contentKind], tone: "tag" },
+        { label: "发布方式", value: driverLabel, tone: "source" },
+        { label: "标题上限", value: platform.titleMax },
+        { label: "封面", value: platform.coverRatio },
+      ],
+      detail: platform.note ? <p>{platform.note}</p> : undefined,
+    };
+  });
 
   return (
     <section
@@ -1173,40 +1493,12 @@ export function MediaPlatformsSection({
           </p>
         </div>
       </div>
-      <div className="admin-table-scroll">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th scope="col">平台</th>
-              <th scope="col">内容</th>
-              <th scope="col">状态</th>
-              <th scope="col">发布方式</th>
-              <th scope="col">标题上限</th>
-              <th scope="col">封面</th>
-              <th scope="col">说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            {overview.platforms.map((platform) => (
-              <tr key={platform.id}>
-                <td>{platform.name}</td>
-                <td>{MEDIA_CONTENT_KIND_LABEL[platform.contentKind]}</td>
-                <td>{platform.state === "active" ? "在用" : "计划中"}</td>
-                <td>
-                  {platform.driver === "bridge"
-                    ? "本机桥接"
-                    : platform.driver === "api"
-                      ? "官方接口"
-                      : "手动"}
-                </td>
-                <td>{platform.titleMax}</td>
-                <td>{platform.coverRatio}</td>
-                <td>{platform.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <FilterableList
+        rows={platformRows}
+        label="按状态、内容与发布方式筛选平台"
+        empty="还没有登记平台。"
+        filteredEmpty="没有符合条件的平台。"
+      />
     </section>
   );
 }

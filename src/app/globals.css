@@ -18221,3 +18221,341 @@ a.import-extract-item-name:hover {
     animation: none;
   }
 }
+
+/* ---------- 列表与抽屉的词云筛选（item 68） ---------- */
+
+.filter-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-4);
+  padding: 12px var(--sp-4);
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.filter-cloud-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.filter-cloud-head strong {
+  color: var(--text-1);
+  font-size: 14px;
+}
+
+.filter-cloud-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: var(--sp-1) 0;
+}
+
+.filter-cloud-word {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  border: 0;
+  border-radius: 8px;
+  padding: 2px 5px;
+  background: none;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: var(--fc-size, 14px);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.filter-cloud-word-text {
+  font-weight: 600;
+}
+
+.filter-cloud-word-count {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-3);
+  opacity: 0.72;
+}
+
+.filter-cloud-word.is-heat-1 { color: var(--text-3); }
+.filter-cloud-word.is-heat-2 { color: var(--text-2); }
+.filter-cloud-word.is-heat-3 { color: var(--text-1); }
+.filter-cloud-word.is-heat-4 { color: var(--accent-text); }
+.filter-cloud-word.is-heat-5 { color: var(--accent-strong); }
+
+.filter-cloud-word:hover,
+.filter-cloud-word:focus-visible {
+  background: var(--hover);
+  color: var(--text-1);
+  outline: none;
+}
+
+.filter-cloud-word.is-active,
+.filter-cloud-word.is-active:hover {
+  background: var(--accent-text);
+  color: var(--accent-contrast);
+}
+
+.filter-cloud-word.is-active .filter-cloud-word-count {
+  color: var(--accent-contrast);
+  opacity: 0.8;
+}
+
+.filter-cloud-hint,
+.filter-cloud-empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.filter-cloud-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-cloud-selected-label {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.filter-cloud-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--accent-text);
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.filter-cloud-chip:hover {
+  background: var(--accent-text);
+  color: var(--accent-contrast);
+}
+
+.filter-cloud-clear {
+  font-size: 12px;
+}
+
+.filterable-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.filter-list-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.filter-list-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.filter-list-group-head span {
+  display: inline-flex;
+  min-width: 20px;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0 6px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.filter-list-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.filter-list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: 14px var(--sp-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.filter-list-row:last-child {
+  border-bottom: 0;
+}
+
+.filter-list-row:hover {
+  background: var(--surface-2);
+}
+
+.filter-list-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.filter-list-title {
+  color: var(--text-1);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.filter-list-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.filter-list-title a:hover,
+.filter-list-title a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.filter-list-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fl-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.fl-chip-label {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.fl-chip.is-status {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.fl-chip.is-source {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.fl-chip.is-time {
+  color: var(--text-3);
+}
+
+.fl-chip.is-tag {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.filter-list-expand {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.filter-list-expand:hover {
+  color: var(--text-1);
+}
+
+.filter-list-detail {
+  border-left: 2px solid var(--line);
+  border-radius: 6px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.filter-list-detail .admin-table-scroll {
+  margin-top: var(--sp-2);
+}
+
+.filter-list-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  opacity: 0.72;
+  transition: opacity 120ms ease;
+}
+
+.filter-list-row:hover .filter-list-actions,
+.filter-list-row:focus-within .filter-list-actions {
+  opacity: 1;
+}
+
+.filter-list-empty {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .filter-cloud {
+    padding: 10px var(--sp-3);
+  }
+
+  .filter-cloud-words {
+    gap: 2px 8px;
+  }
+
+  .filter-cloud-word {
+    font-size: calc(var(--fc-size, 14px) * 0.92);
+  }
+
+  .filter-list-row {
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: 12px;
+  }
+
+  .filter-list-actions {
+    justify-content: flex-start;
+    width: 100%;
+    opacity: 1;
+  }
+}
