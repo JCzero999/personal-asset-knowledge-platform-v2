@@ -13,12 +13,15 @@ import {
   OPERATIONS_SYSTEM,
   OPERATIONS_VIEW_STORAGE_KEY,
   OPERATIONS_WORD_LAYOUT,
+  OPERATIONS_WORD_HEAT_TIERS,
   RIVER_INTERACTION_STORAGE_KEY,
   RIVER_ORBIT_PITCH_LIMIT,
   RIVER_ZOOM_MAX,
   RIVER_ZOOM_MIN,
+  SYSTEM_INTERACTION_STORAGE_KEY,
   buildBreadcrumb,
   chordPath,
+  clampOrbitPitch,
   clampRiverZoom,
   cloudWordPoint,
   coreWordFontScale,
@@ -26,16 +29,20 @@ import {
   nodeById,
   nodeOrbitPoint,
   operationsWordPlacements,
+  orbitZoomPercent,
   planetById,
   readOperationsLastHref,
   readOperationsViewPreference,
   readStoredOperationsView,
   readStoredRiverView,
+  readStoredSystemView,
   resolveInitialOperationsView,
   resolveMoonCameraDistance,
   resolveOperationsComposition,
   resolveOperationsLabelAlign,
   resolveOperationsWordCoreCount,
+  resolveOperationsWordHeat,
+  resolveOrbitCameraPose,
   resolveRiverCameraPose,
   resolveRiverRotationDefault,
   resolveSystemCameraDistance,
@@ -47,6 +54,7 @@ import {
   sanitizeOperationsListHref,
   sceneCameraDistance,
   secondaryWordFontScale,
+  stepOrbitZoom,
   stepRiverZoom,
   summaryFor,
   systemOrbitPoint,
@@ -55,6 +63,7 @@ import {
   writeOperationsLastHref,
   writeStoredOperationsView,
   writeStoredRiverView,
+  writeStoredSystemView,
   type GalaxyNode,
 } from "@/lib/operations-galaxy";
 import { MEDIA_GROUPS } from "@/lib/media-groups";
@@ -708,5 +717,109 @@ describe("河系交互：缩放 / 自转偏好 / 机位（ADR-122）", () => {
     const offset = resolveRiverCameraPose({ centerX: 2, centerY: -1, baseDistance: 10 });
     expect(offset.position).toEqual({ x: 2, y: -1, z: 10 });
     expect(offset.look).toEqual({ x: 2, y: -1, z: 0 });
+  });
+});
+
+describe("星系相机复用河系交互（条目 67）", () => {
+  it("共用取景支持三维中心：默认与旧机位重合，缩放 / 拖拽只改相机", () => {
+    const base = resolveOrbitCameraPose({
+      center: { x: 3, y: -2, z: 0.5 },
+      baseDistance: 12,
+    });
+    expect(base.position).toEqual({ x: 3, y: -2, z: 12.5 });
+    expect(base.look).toEqual({ x: 3, y: -2, z: 0.5 });
+
+    const zoomed = resolveOrbitCameraPose({
+      center: { x: 3, y: -2, z: 0.5 },
+      baseDistance: 12,
+      zoom: 2,
+    });
+    expect(zoomed.distance).toBeCloseTo(6, 6);
+    expect(zoomed.position.z).toBeCloseTo(6.5, 6);
+
+    const turned = resolveOrbitCameraPose({
+      center: { x: 0, y: 0, z: 0 },
+      baseDistance: 10,
+      yaw: Math.PI / 2,
+    });
+    expect(turned.position.x).toBeCloseTo(10, 6);
+    expect(turned.position.z).toBeCloseTo(0, 6);
+
+    // 河系旧接口与共用取景在 z = 0 时逐项一致。
+    const river = resolveRiverCameraPose({ centerX: 2, centerY: -1, baseDistance: 10 });
+    const shared = resolveOrbitCameraPose({
+      center: { x: 2, y: -1, z: 0 },
+      baseDistance: 10,
+    });
+    expect(river.position).toEqual(shared.position);
+    expect(river.look).toEqual(shared.look);
+  });
+
+  it("俯仰夹取与缩放百分比两层共用", () => {
+    expect(clampOrbitPitch(9)).toBe(RIVER_ORBIT_PITCH_LIMIT);
+    expect(clampOrbitPitch(-9)).toBe(-RIVER_ORBIT_PITCH_LIMIT);
+    expect(clampOrbitPitch(Number.NaN)).toBe(0);
+    expect(stepOrbitZoom(1, 1)).toBeCloseTo(stepRiverZoom(1, 1), 6);
+    expect(orbitZoomPercent(RIVER_ZOOM_MAX)).toBe(250);
+    expect(orbitZoomPercent(RIVER_ZOOM_MIN)).toBe(60);
+  });
+
+  it("星系缩放 / 自转偏好使用独立存储键，读写互不覆盖", () => {
+    const storage = fakeStorage();
+    writeStoredRiverView(storage, { zoom: 1.8, rotation: false });
+    writeStoredSystemView(storage, { zoom: 0.9, rotation: true });
+
+    expect(SYSTEM_INTERACTION_STORAGE_KEY).not.toBe(RIVER_INTERACTION_STORAGE_KEY);
+    expect(storage.getItem(SYSTEM_INTERACTION_STORAGE_KEY)).toBe(
+      JSON.stringify({ zoom: 0.9, rotation: true }),
+    );
+    expect(readStoredRiverView(storage)).toEqual({ zoom: 1.8, rotation: false });
+    expect(readStoredSystemView(storage)).toEqual({ zoom: 0.9, rotation: true });
+
+    const clamped = fakeStorage({
+      [SYSTEM_INTERACTION_STORAGE_KEY]: JSON.stringify({ zoom: -1, rotation: false }),
+    });
+    expect(readStoredSystemView(clamped)).toEqual({ zoom: RIVER_ZOOM_MIN, rotation: false });
+
+    for (const broken of ["", "nope", "[]", '{"zoom":"1"}', '{"rotation":true}']) {
+      const storageWithBroken = fakeStorage({ [SYSTEM_INTERACTION_STORAGE_KEY]: broken });
+      expect(readStoredSystemView(storageWithBroken)).toBeNull();
+    }
+  });
+});
+
+describe("星环词云热度色阶（条目 67）", () => {
+  it("前三名强制最热，其余按权重逐档变冷", () => {
+    expect(resolveOperationsWordHeat(0.1, 1).tier).toBe(0);
+    expect(resolveOperationsWordHeat(0.1, 3).tier).toBe(0);
+    expect(resolveOperationsWordHeat(0.9, 99).tier).toBe(0);
+    expect(resolveOperationsWordHeat(0.7, 4).tier).toBe(1);
+    expect(resolveOperationsWordHeat(0.5, 20).tier).toBe(2);
+    expect(resolveOperationsWordHeat(0.3, 40).tier).toBe(3);
+    expect(resolveOperationsWordHeat(0.1, 60).tier).toBe(4);
+    // 非法输入回最冷档，不抛错。
+    expect(resolveOperationsWordHeat(Number.NaN, Number.NaN).tier).toBe(4);
+  });
+
+  it("色阶固定且与主题无关：五档颜色各不相同、最低档仍足够亮", () => {
+    expect(OPERATIONS_WORD_HEAT_TIERS).toHaveLength(5);
+    const colors = OPERATIONS_WORD_HEAT_TIERS.map((tier) => tier.color);
+    expect(new Set(colors).size).toBe(5);
+    for (const tier of OPERATIONS_WORD_HEAT_TIERS) {
+      // 全部是固定十六进制色值，不读 CSS 变量。
+      expect(tier.color).toMatch(/^#[0-9A-F]{6}$/i);
+      expect(tier.color.startsWith("var(")).toBe(false);
+      // 深空底色上最低档的对比度也要 ≥ 4.5:1。
+      const luminance = (() => {
+        const value = tier.color.slice(1);
+        const channels = [0, 2, 4].map((offset) => Number.parseInt(value.slice(offset, offset + 2), 16) / 255);
+        const linear = channels.map((channel) =>
+          channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+        );
+        return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
+      })();
+      const contrast = (luminance + 0.05) / (0.01 + 0.05);
+      expect(contrast).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

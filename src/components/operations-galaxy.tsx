@@ -36,30 +36,34 @@ import {
   RIVER_ORBIT_PITCH_SENSITIVITY,
   RIVER_ORBIT_YAW_SENSITIVITY,
   buildBreadcrumb,
-  clampRiverZoom,
+  clampOrbitZoom,
   coreWordFontScale,
   demandRadarWordHref,
   nodeById,
   nodeOrbitPoint,
   operationsWordPlacements,
+  orbitZoomPercent,
   planetById,
   readStoredRiverView,
+  readStoredSystemView,
   resolveOperationsWordCoreCount,
+  resolveOperationsWordHeat,
   resolveRiverRotationDefault,
   ringPoint,
-  riverZoomPercent,
   satelliteById,
   secondaryWordFontScale,
-  stepRiverZoom,
+  stepOrbitZoom,
   summaryFor,
   writeOperationsLastHref,
   writeStoredOperationsView,
   writeStoredRiverView,
+  writeStoredSystemView,
   type GalaxyNode,
   type GalaxyPlanet,
   type GalaxyQuickAction,
   type GalaxySatellite,
   type GalaxySummary,
+  type OperationsCameraLevel,
   type OperationsNodeId,
   type OperationsWordDensity,
 } from "@/lib/operations-galaxy";
@@ -695,14 +699,26 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const [words, setWords] = useState<CloudWord[] | null>(null);
   const [wordsError, setWordsError] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
-  // 河系视图交互（ADR-122）：缩放与自转开关在会话内保持，localStorage 记住。
+  // 河系 / 星系视图交互（ADR-122 / 条目 67）：两层各自记忆缩放与自转开关。
   const [riverZoom, setRiverZoom] = useState<number>(() => {
     if (typeof window === "undefined") return 1;
     return readStoredRiverView(window.localStorage)?.zoom ?? 1;
   });
-  const [rotationOn, setRotationOn] = useState<boolean>(() => {
+  const [riverRotationOn, setRiverRotationOn] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     const stored = readStoredRiverView(window.localStorage);
+    return resolveRiverRotationDefault({
+      stored: stored ? stored.rotation : null,
+      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    });
+  });
+  const [systemZoom, setSystemZoom] = useState<number>(() => {
+    if (typeof window === "undefined") return 1;
+    return readStoredSystemView(window.localStorage)?.zoom ?? 1;
+  });
+  const [systemRotationOn, setSystemRotationOn] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    const stored = readStoredSystemView(window.localStorage);
     return resolveRiverRotationDefault({
       stored: stored ? stored.rotation : null,
       reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -725,7 +741,13 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const hasFrameRef = useRef(false);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<OperationsSceneHandle | null>(null);
-  const zoomRef = useRef(riverZoom);
+  /** 两层各自的缩放；交互回调只读 ref，存档 / 控件再同步到 React。 */
+  const zoomRef = useRef<Record<OperationsCameraLevel, number>>({
+    river: riverZoom,
+    system: systemZoom,
+  });
+  /** 当前可交互层的相机状态；切层时在 effect 里更新，回调不必重建。 */
+  const cameraLevelRef = useRef<OperationsCameraLevel>("river");
   const zoomRafRef = useRef(0);
   /** 当前这次左键 / 单指拖拽；超过阈值才算拖动，否则仍是一次点击。 */
   const dragRef = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
@@ -922,42 +944,64 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [back]);
 
-  /* ---- 河系视图交互（ADR-122）：缩放 / 拖动 / 双击复位 / 键位 ---- */
+  /* ---- 河系 / 星系共用相机交互（ADR-122 / 条目 67） ---- */
+
+  const activeCameraLevel: OperationsCameraLevel = level === "system" ? "system" : "river";
+  const activeZoom = activeCameraLevel === "system" ? systemZoom : riverZoom;
+  const activeRotationOn = activeCameraLevel === "system" ? systemRotationOn : riverRotationOn;
+  /** 地月层不接相机手势，但保留河系 / 星系各自的当前层状态。 */
+  const cameraControlsEnabled = level === "river" || level === "system";
+
+  useEffect(() => {
+    cameraLevelRef.current = activeCameraLevel;
+  }, [activeCameraLevel]);
 
   const applyZoom = useCallback((next: number) => {
-    const value = clampRiverZoom(next);
-    if (Math.abs(value - zoomRef.current) < 0.001) return;
-    zoomRef.current = value;
-    sceneRef.current?.setZoom(value);
+    const target = cameraLevelRef.current;
+    const value = clampOrbitZoom(next);
+    if (Math.abs(value - zoomRef.current[target]) < 0.001) return;
+    zoomRef.current[target] = value;
+    sceneRef.current?.setZoom(target, value);
     if (!zoomRafRef.current) {
       zoomRafRef.current = window.requestAnimationFrame(() => {
         zoomRafRef.current = 0;
-        setRiverZoom(zoomRef.current);
+        setRiverZoom(zoomRef.current.river);
+        setSystemZoom(zoomRef.current.system);
       });
     }
   }, []);
 
-  const zoomBy = useCallback(
-    (direction: 1 | -1) => applyZoom(stepRiverZoom(zoomRef.current, direction)),
-    [applyZoom],
-  );
+  const zoomBy = useCallback((direction: 1 | -1) => {
+    const target = cameraLevelRef.current;
+    applyZoom(stepOrbitZoom(zoomRef.current[target], direction));
+  }, [applyZoom]);
 
-  const resetRiverView = useCallback(() => {
-    sceneRef.current?.resetView();
+  const resetActiveView = useCallback(() => {
+    const target = cameraLevelRef.current;
+    sceneRef.current?.resetView(target);
     applyZoom(1);
   }, [applyZoom]);
 
   const toggleRotation = useCallback(() => {
-    setRotationOn((value) => !value);
+    if (cameraLevelRef.current === "system") setSystemRotationOn((value) => !value);
+    else setRiverRotationOn((value) => !value);
   }, []);
 
   useEffect(() => {
-    zoomRef.current = riverZoom;
+    zoomRef.current.river = riverZoom;
   }, [riverZoom]);
 
   useEffect(() => {
-    writeStoredRiverView(window.localStorage, { zoom: riverZoom, rotation: rotationOn });
-  }, [riverZoom, rotationOn]);
+    zoomRef.current.system = systemZoom;
+  }, [systemZoom]);
+
+  useEffect(() => {
+    writeStoredRiverView(window.localStorage, { zoom: riverZoom, rotation: riverRotationOn });
+  }, [riverZoom, riverRotationOn]);
+
+  useEffect(() => {
+    writeStoredSystemView(window.localStorage, { zoom: systemZoom, rotation: systemRotationOn });
+  }, [systemZoom, systemRotationOn]);
 
   useEffect(() => () => {
     if (zoomRafRef.current) window.cancelAnimationFrame(zoomRafRef.current);
@@ -966,14 +1010,14 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   // 滚轮缩放：React 的 wheel 监听是 passive 的，阻止页面滚动只能自己挂原生监听。
   useEffect(() => {
     const element = canvasRef.current;
-    if (!element || level !== "river") return;
+    if (!element || (level !== "river" && level !== "system")) return;
     const onWheel = (event: WheelEvent) => {
       const target = event.target as Element | null;
-      if (target?.closest(".og-river-controls, .og-float-switch")) return;
+      if (target?.closest(".og-river-controls, .og-float-switch, .og-radar")) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
       const factor = Math.exp(-event.deltaY * unit * 0.0015);
-      applyZoom(zoomRef.current * factor);
+      applyZoom(zoomRef.current[cameraLevelRef.current] * factor);
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
@@ -981,7 +1025,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   // 键盘沿用图谱页：+ / − 缩放，0 复位，空格暂停自转；输入区与按钮不抢键。
   useEffect(() => {
-    if (level !== "river") return;
+    if (level !== "river" && level !== "system") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -1001,7 +1045,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
           return;
         case "0":
           event.preventDefault();
-          resetRiverView();
+          resetActiveView();
           return;
         case " ":
           if (interactive) return;
@@ -1013,7 +1057,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drawerSatelliteId, level, resetRiverView, toggleRotation, zoomBy]);
+  }, [drawerSatelliteId, level, resetActiveView, toggleRotation, zoomBy]);
 
   /** 控制条 / 雷达自己的点击不进入拖拽手势。 */
   function ignoresGesture(event: ReactPointerEvent<HTMLDivElement>): boolean {
@@ -1023,7 +1067,9 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   const onCanvasPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (level !== "river" || event.button !== 0 || ignoresGesture(event)) return;
+      if ((level !== "river" && level !== "system")
+        || event.button !== 0
+        || ignoresGesture(event)) return;
       // 空白处按下就把焦点交给画布：空格暂停自转才对键盘 / 鼠标用户都可用。
       // 按在节点或词上时保留元素自身的键盘焦点，点击照常跳转。
       const target = event.target as Element | null;
@@ -1043,7 +1089,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
         const [a, b] = [...pointersRef.current.values()];
         pinchRef.current = {
           distance: Math.hypot(a.x - b.x, a.y - b.y),
-          zoom: zoomRef.current,
+          zoom: zoomRef.current[cameraLevelRef.current],
         };
       }
     },
@@ -1061,7 +1107,10 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
         const distance = Math.hypot(a.x - b.x, a.y - b.y);
         const pinch = pinchRef.current;
         if (!pinch) {
-          pinchRef.current = { distance, zoom: zoomRef.current };
+          pinchRef.current = {
+            distance,
+            zoom: zoomRef.current[cameraLevelRef.current],
+          };
           return;
         }
         if (pinch.distance > 0 && distance > 0) {
@@ -1085,6 +1134,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       drag.x = event.clientX;
       drag.y = event.clientY;
       sceneRef.current?.orbitBy(
+        cameraLevelRef.current,
         -dx * RIVER_ORBIT_YAW_SENSITIVITY,
         dy * RIVER_ORBIT_PITCH_SENSITIVITY,
       );
@@ -1123,13 +1173,13 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   const onCanvasDoubleClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (level !== "river") return;
+      if (level !== "river" && level !== "system") return;
       if (performance.now() - dragEndAtRef.current < RIVER_DRAG_CLICK_GUARD_MS) return;
       const target = event.target as Element | null;
       if (target?.closest("button, a, input, textarea, select")) return;
-      resetRiverView();
+      resetActiveView();
     },
-    [level, resetRiverView],
+    [level, resetActiveView],
   );
 
   const breadcrumb = buildBreadcrumb({ level, node, planet });
@@ -1200,12 +1250,14 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
         className={`og-canvas is-${level}${dragging ? " is-dragging" : ""}`}
         data-scene={hasFrame ? "webgl" : "static"}
         ref={canvasRef}
-        tabIndex={level === "river" ? 0 : -1}
-        role={level === "river" ? "group" : undefined}
+        tabIndex={cameraControlsEnabled ? 0 : -1}
+        role={cameraControlsEnabled ? "group" : undefined}
         aria-label={
           level === "river"
             ? "河系画布。拖动旋转，滚轮或 + − 缩放，双击或 0 复位取景，空格暂停自转。"
-            : undefined
+            : level === "system"
+              ? "星系画布。拖动旋转，滚轮或 + − 缩放，双击或 0 复位取景，空格暂停公转。"
+              : undefined
         }
         onPointerDown={onCanvasPointerDown}
         onPointerMove={onCanvasPointerMove}
@@ -1223,7 +1275,9 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
           view={sceneView}
           hoverIndex={hoverBody}
           zoom={riverZoom}
-          rotationOn={rotationOn}
+          rotationOn={riverRotationOn}
+          systemZoom={systemZoom}
+          systemRotationOn={systemRotationOn}
           onFrame={handleFrame}
         />
 
@@ -1254,9 +1308,10 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                   : secondaryWordFontScale(word.weight, placementDensity);
                 const href = demandRadarWordHref(word.word);
                 const category = keywordCloudCategoryLabel(word.category);
+                const heat = resolveOperationsWordHeat(word.weight, word.rank);
                 const ariaMeta = word.isExample
-                  ? "示例词"
-                  : `权重 ${Math.round(Math.min(1, Math.max(0, word.weight)) * 100)}，出现 ${word.sourceCount} 条来源`;
+                  ? `示例词，${heat.label}`
+                  : `权重 ${Math.round(Math.min(1, Math.max(0, word.weight)) * 100)}，出现 ${word.sourceCount} 条来源，${heat.label}`;
                 return (
                   <a
                     key={`${word.word}-${index}`}
@@ -1267,13 +1322,17 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                     data-tier={isCore ? "core" : "secondary"}
                     data-core-rank={isCore ? index + 1 : undefined}
                     data-category={word.category}
+                    data-heat={heat.tier}
                     href={href}
                     style={{
                       left: `${point.left}%`,
                       top: `${point.top}%`,
                       fontSize: `calc(var(--fs-12) * ${fontScale.toFixed(2)})`,
                       zIndex: isCore ? 3 : 2,
-                    }}
+                      "--og-word-color": heat.color,
+                      "--og-word-glow": heat.glow,
+                      "--og-word-glow-soft": heat.glowSoft,
+                    } as CSSProperties}
                     aria-label={`${word.word}，${category}，${ariaMeta}；点击去选题雷达并带上这个词`}
                     onPointerEnter={() => {
                       hoverWordRef.current = index;
@@ -1323,8 +1382,8 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                   : usingExample
                     ? wordsError
                       ? "词云暂不可用 · 示例占位"
-                      : "示例词 · 还没有词云快照"
-                    : `领域关键词 · 来自选题雷达 · 近 7 天 · ${wordCount} 词`}
+                      : "示例词 · 字号与颜色 = 热度（示例权重）"
+                    : `字号与颜色 = 热度（近 7 天出现次数）· ${wordCount} 词`}
               </span>
               <a
                 className="og-wordcloud-caption-link"
@@ -1387,34 +1446,57 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
             <p className="og-river-hint">
               顺时针闭环 · 点节点进入星系 · 拖动旋转 · 滚轮 / +− 缩放 · 双击或 0 复位 · 空格暂停自转
             </p>
+          </>
+        ) : null}
 
-            <div className="og-river-controls" role="group" aria-label="河系视图控制">
+        {cameraControlsEnabled ? (
+          <div className="og-river-controls" role="group" aria-label={`${LEVEL_LABEL[level]}控制`}>
+            <button
+              type="button"
+              className={`og-control-button${activeRotationOn ? " is-on" : ""}`}
+              aria-pressed={activeRotationOn}
+              onClick={toggleRotation}
+              title={
+                activeCameraLevel === "system"
+                  ? activeRotationOn ? "暂停行星公转" : "继续行星公转"
+                  : activeRotationOn ? "暂停银河盘自转" : "继续银河盘自转"
+              }
+            >
+              <Icon name="refresh" size={14} />
+              <span>自转 {activeRotationOn ? "开" : "关"}</span>
+            </button>
+            <div className="og-zoom-controls" role="group" aria-label="缩放与复位">
               <button
                 type="button"
-                className={`og-control-button${rotationOn ? " is-on" : ""}`}
-                aria-pressed={rotationOn}
-                onClick={toggleRotation}
-                title={rotationOn ? "暂停银河盘自转" : "继续银河盘自转"}
+                onClick={() => zoomBy(1)}
+                aria-label={`放大${LEVEL_LABEL[level]}`}
               >
-                <Icon name="refresh" size={14} />
-                <span>自转 {rotationOn ? "开" : "关"}</span>
+                ＋
               </button>
-              <div className="og-zoom-controls" role="group" aria-label="缩放与复位">
-                <button type="button" onClick={() => zoomBy(1)} aria-label="放大河系">
-                  ＋
-                </button>
-                <span className="og-zoom-value" aria-live="polite" aria-label={`当前缩放 ${riverZoomPercent(riverZoom)}%`}>
-                  {riverZoomPercent(riverZoom)}%
-                </span>
-                <button type="button" onClick={() => zoomBy(-1)} aria-label="缩小河系">
-                  －
-                </button>
-                <button type="button" className="og-zoom-reset" onClick={resetRiverView} aria-label="复位取景与缩放">
-                  复位
-                </button>
-              </div>
+              <span
+                className="og-zoom-value"
+                aria-live="polite"
+                aria-label={`当前缩放 ${orbitZoomPercent(activeZoom)}%`}
+              >
+                {orbitZoomPercent(activeZoom)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => zoomBy(-1)}
+                aria-label={`缩小${LEVEL_LABEL[level]}`}
+              >
+                －
+              </button>
+              <button
+                type="button"
+                className="og-zoom-reset"
+                onClick={resetActiveView}
+                aria-label="复位取景与缩放"
+              >
+                复位
+              </button>
             </div>
-          </>
+          </div>
         ) : null}
 
         {level !== "river" ? <div className="og-focus-scrim" aria-hidden="true" /> : null}
@@ -1563,8 +1645,10 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
               </div>
             </div>
 
-            <p className="og-stage-hint">
-              {level === "system" ? "点行星进入地月" : "点卫星打开摘要 · ESC 返回"}
+            <p className={`og-stage-hint${level === "system" ? " is-system" : ""}`}>
+              {level === "system"
+                ? "点行星进入地月 · 拖动旋转 · 滚轮缩放 · 双击复位"
+                : "点卫星打开摘要 · ESC 返回"}
             </p>
           </>
         ) : null}

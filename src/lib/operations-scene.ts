@@ -18,20 +18,21 @@ import {
   OPERATIONS_ORBIT,
   OPERATIONS_SYSTEM,
   OPERATIONS_WORD_LAYOUT,
-  RIVER_ORBIT_PITCH_LIMIT,
-  clampRiverZoom,
+  clampOrbitPitch,
+  clampOrbitZoom,
   nodeOrbitPoint,
   operationsWordPlacements,
   resolveMoonCameraDistance,
   resolveOperationsComposition,
   resolveOperationsLabelAlign,
   resolveOperationsWordCoreCount,
-  resolveRiverCameraPose,
+  resolveOrbitCameraPose,
   resolveSystemCameraDistance,
   satelliteOrbitPoint,
   satellitePlacement,
   systemOrbitPoint,
   systemPlanetPlacement,
+  type OperationsCameraLevel,
   type OperationsWordPlacement,
   type OperationsWordDensity,
   type OperationsNodeId,
@@ -257,14 +258,14 @@ export interface OperationsScene {
   setView(view: OperationsSceneView): void;
   /** 悬停高亮当前层的第 index 个天体；null 取消。 */
   setHover(index: number | null): void;
-  /** 河系缩放（0.6–2.5）；超出范围由场景夹取。 */
-  setZoom(zoom: number): void;
-  /** 拖拽旋转：增量方位角 / 俯仰角（弧度）。 */
-  orbitBy(deltaYaw: number, deltaPitch: number): void;
-  /** 回到默认取景与缩放（不动自转开关）。 */
-  resetView(): void;
-  /** 暂停 / 继续银河盘与吸积盘自转。 */
-  setRotationPaused(paused: boolean): void;
+  /** 缩放指定层（0.6–2.5）；超出范围由场景夹取。 */
+  setZoom(level: OperationsCameraLevel, zoom: number): void;
+  /** 拖拽旋转指定层：增量方位角 / 俯仰角（弧度）。 */
+  orbitBy(level: OperationsCameraLevel, deltaYaw: number, deltaPitch: number): void;
+  /** 回到指定层的默认取景与缩放（不动自转开关）。 */
+  resetView(level: OperationsCameraLevel): void;
+  /** 暂停 / 继续指定层的自转（河系盘与黑洞吸积盘 / 星系公转与恒星自转）。 */
+  setRotationPaused(paused: boolean, level?: OperationsCameraLevel): void;
   dispose(): void;
 }
 
@@ -1459,16 +1460,27 @@ export function createOperationsScene(options: {
     targetLook: new THREE.Vector3(0, 0, 0),
   };
   /**
-   * 河系取景的交互状态（ADR-122）：缩放、拖拽方位 / 俯仰、自转开关。
-   * 只作用于河系层；星系 / 地月的机位仍由节点位置决定。
+   * 河系 / 星系共用的相机交互状态（ADR-122 / 条目 67）：缩放、拖拽方位与
+   * 俯仰。两层各一份，切层互不覆盖；地月层的机位仍由行星位置决定。
    */
-  let riverZoom = 1;
-  let riverYaw = 0;
-  let riverPitch = 0;
-  let spinPaused = false;
+  interface OrbitRig {
+    zoom: number;
+    yaw: number;
+    pitch: number;
+  }
+  const riverRig: OrbitRig = { zoom: 1, yaw: 0, pitch: 0 };
+  const systemRig: OrbitRig = { zoom: 1, yaw: 0, pitch: 0 };
+  function rigFor(level: OperationsCameraLevel): OrbitRig {
+    return level === "system" ? systemRig : riverRig;
+  }
   /** 自转 / 吸积盘角度按帧累加：暂停后停在此刻，继续时不跳一帧。 */
   let spinAngle = 0;
   let diskAngle = 0;
+  /** 河系盘 / 吸积盘是否暂停。 */
+  let spinPaused = false;
+  /** 星系层公转与恒星自转是否暂停；`systemPausedAt` 是暂停时的毫秒数。 */
+  let systemMotionPaused = false;
+  let systemPausedAt = 0;
   /** 第一帧静态画面是否已经用海报角度播种过累加角。 */
   let spinSeeded = false;
   let view: OperationsSceneView = {
@@ -1759,22 +1771,31 @@ export function createOperationsScene(options: {
     if (!system) return 0;
     if (system.frozenPhase !== null) return system.frozenPhase;
 
-    return Math.max(0, (lastElapsed - system.orbitEpochMs) / 1000);
+    const now = systemMotionPaused ? systemPausedAt : lastElapsed;
+    return Math.max(0, (now - system.orbitEpochMs) / 1000);
   }
 
   /** 相机目标：河系看原点，星系看恒星，地月看当前行星。 */
   function updateCameraTarget(instant: boolean): void {
     if (view.level === "system" && system) {
       system.root.getWorldPosition(starWorld);
-      cameraState.targetLook.copy(starWorld);
-      cameraState.targetPosition.set(
-        starWorld.x,
-        starWorld.y,
-        starWorld.z + resolveSystemCameraDistance(
+      // 星系层复用河系的相机交互：绕恒星拖拽 / 缩放，默认姿态与旧机位重合。
+      const pose = resolveOrbitCameraPose({
+        center: { x: starWorld.x, y: starWorld.y, z: starWorld.z },
+        baseDistance: resolveSystemCameraDistance(
           viewWidth / Math.max(1, viewHeight),
           compositionScale,
           quality.mobile ? 0.78 : undefined,
         ),
+        zoom: systemRig.zoom,
+        yaw: systemRig.yaw,
+        pitch: systemRig.pitch,
+      });
+      cameraState.targetLook.set(pose.look.x, pose.look.y, pose.look.z);
+      cameraState.targetPosition.set(
+        pose.position.x,
+        pose.position.y,
+        pose.position.z,
       );
     } else if (view.level === "moon" && system && view.planetIndex !== null) {
       const planet = system.planets[view.planetIndex];
@@ -1793,13 +1814,12 @@ export function createOperationsScene(options: {
       }
     } else {
       // 河系：观察盘面中心；缩放 / 拖拽只改相机，不挪动场景构图。
-      const pose = resolveRiverCameraPose({
-        centerX: root.position.x,
-        centerY: root.position.y,
+      const pose = resolveOrbitCameraPose({
+        center: { x: root.position.x, y: root.position.y, z: root.position.z },
         baseDistance: GALAXY_CONFIG.camera.distance,
-        zoom: riverZoom,
-        yaw: riverYaw,
-        pitch: riverPitch,
+        zoom: riverRig.zoom,
+        yaw: riverRig.yaw,
+        pitch: riverRig.pitch,
       });
       cameraState.targetLook.set(pose.look.x, pose.look.y, pose.look.z);
       cameraState.targetPosition.set(
@@ -2015,8 +2035,11 @@ export function createOperationsScene(options: {
 
     if (system) {
       const phase = orbitPhase();
+      // 星系层暂停时冻结行星公转与恒星自转；呼吸 / 悬停仍保留，
+      // 与河系暂停只冻结盘面自转的策略一致。
+      const systemTime = systemMotionPaused ? systemPausedAt / 1000 : time;
       applyMoonFocus(animate, deltaMs);
-      updatePlanetPositions(phase, time);
+      updatePlanetPositions(phase, systemTime);
       applyHover(animate, deltaMs);
 
       const pulse = 1 + Math.sin(time * 1.35) * 0.03;
@@ -2024,7 +2047,7 @@ export function createOperationsScene(options: {
       star.corona.scale.setScalar(star.coronaScale * pulse);
       star.haloInner.scale.setScalar(star.innerScale * pulse);
       star.haloOuter.scale.setScalar(star.outerScale * (1 + Math.sin(time * 0.9) * 0.02));
-      star.core.rotation.y = time * 0.06;
+      star.core.rotation.y = systemTime * 0.06;
 
       if (system.ringMaterial) {
         const target = view.level === "moon" ? 0.34 : 0;
@@ -2132,7 +2155,8 @@ export function createOperationsScene(options: {
         }
         if (system) {
           if (system.frozenPhase === null) {
-            system.frozenPhase = Math.max(0, (lastElapsed - system.orbitEpochMs) / 1000);
+            // 暂停时停在暂停时刻，避免进入地月时公转跳一帧。
+            system.frozenPhase = orbitPhase();
           }
           updatePlanetPositions(system.frozenPhase, lastElapsed / 1000);
           if (view.planetIndex !== null) {
@@ -2153,12 +2177,17 @@ export function createOperationsScene(options: {
         if (system && system.frozenPhase !== null) {
           system.orbitEpochMs = Math.max(0, lastElapsed - system.frozenPhase * 1000);
           system.frozenPhase = null;
+          // 暂停状态下冻结时刻随新的轨道起点一起平移。
+          if (systemMotionPaused) systemPausedAt = lastElapsed;
         }
       }
 
       if (system?.satellitesRoot) {
         system.satellitesRoot.visible = view.level === "moon";
       }
+
+      // 暂停状态下重新进入星系：冻结时刻跟到当前帧，恢复公转时不跳帧。
+      if (view.level === "system" && systemMotionPaused) systemPausedAt = lastElapsed;
 
       scene.updateMatrixWorld(true);
       updateCameraTarget(!quality.animate);
@@ -2170,34 +2199,43 @@ export function createOperationsScene(options: {
       hoverIndex = index === null ? null : Math.max(0, Math.floor(index));
       if (!quality.animate) render(lastElapsed, 16, true);
     },
-    setZoom(nextZoom: number) {
-      riverZoom = clampRiverZoom(nextZoom);
+    setZoom(level: OperationsCameraLevel, nextZoom: number) {
+      rigFor(level).zoom = clampOrbitZoom(nextZoom);
       updateCameraTarget(!quality.animate);
       if (!quality.animate) render(lastElapsed, 16, true);
     },
-    orbitBy(deltaYaw: number, deltaPitch: number) {
+    orbitBy(level: OperationsCameraLevel, deltaYaw: number, deltaPitch: number) {
+      const rig = rigFor(level);
       if (Number.isFinite(deltaYaw) && deltaYaw !== 0) {
         // 方位角折到 (-π, π]，长时间拖动不会让数值无限增大。
-        riverYaw = ((riverYaw + deltaYaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
+        rig.yaw = ((rig.yaw + deltaYaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
       }
       if (Number.isFinite(deltaPitch) && deltaPitch !== 0) {
-        riverPitch = Math.min(
-          RIVER_ORBIT_PITCH_LIMIT,
-          Math.max(-RIVER_ORBIT_PITCH_LIMIT, riverPitch + deltaPitch),
-        );
+        rig.pitch = clampOrbitPitch(rig.pitch + deltaPitch);
       }
       updateCameraTarget(!quality.animate);
       if (!quality.animate) render(lastElapsed, 16, true);
     },
-    resetView() {
-      riverZoom = 1;
-      riverYaw = 0;
-      riverPitch = 0;
+    resetView(level: OperationsCameraLevel) {
+      const rig = rigFor(level);
+      rig.zoom = 1;
+      rig.yaw = 0;
+      rig.pitch = 0;
       updateCameraTarget(!quality.animate);
       if (!quality.animate) render(lastElapsed, 16, true);
     },
-    setRotationPaused(paused: boolean) {
-      spinPaused = Boolean(paused);
+    setRotationPaused(paused: boolean, level: OperationsCameraLevel = "river") {
+      if (level === "system") {
+        const next = Boolean(paused);
+        if (next && !systemMotionPaused) systemPausedAt = lastElapsed;
+        if (!next && systemMotionPaused && system) {
+          // 继续时把暂停时长补回轨道起点，相位不跳帧。
+          system.orbitEpochMs += Math.max(0, lastElapsed - systemPausedAt);
+        }
+        systemMotionPaused = next;
+      } else {
+        spinPaused = Boolean(paused);
+      }
       if (!quality.animate) render(lastElapsed, 16, true);
     },
     dispose() {
