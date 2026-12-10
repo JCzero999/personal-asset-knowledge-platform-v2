@@ -53,6 +53,25 @@ export interface OperationsRuntimeStats {
   debug?: { systemActive: boolean; nodePlanets: number };
   /** 河系 ⇄ 星系转场方向（ADR-128）；验收脚本据此确认不是瞬切。 */
   flight?: "in" | "out" | null;
+  /** 当前相机机位（条目 71）：验收脚本对比转场终点与无动画进入。 */
+  camera?: {
+    x: number;
+    y: number;
+    z: number;
+    lookX: number;
+    lookY: number;
+    lookZ: number;
+    distance: number;
+  };
+  /** 系统恒星的屏幕圆心与半径；白点与落点居中检查用。 */
+  systemStar?: {
+    x: number;
+    y: number;
+    radius: number;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+  } | null;
 }
 
 /** 河系 / 星系交互对场景的引用（ADR-122 / 条目 67）；父组件只改相、不改 React 状态。 */
@@ -60,11 +79,14 @@ export interface OperationsSceneHandle {
   setZoom(level: OperationsCameraLevel, zoom: number): void;
   orbitBy(level: OperationsCameraLevel, deltaYaw: number, deltaPitch: number): void;
   resetView(level: OperationsCameraLevel): void;
-  /** 连续空间转场（ADR-128，条目 70）：相机飞入 / 飞出，时长走完由父组件切层。 */
+  /** 动画开始前预热目标星系（ADR-129，条目 71）。 */
+  warmSystem(nodeIndex: number, planetCount: number): void;
+  /** 连续空间转场（ADR-129）：相机飞到终点那一帧才回调，调用方此时切层。 */
   startFlight(
     target: OperationsCameraLevel,
     nodeIndex: number | null,
     durationMs: number,
+    onComplete?: () => void,
   ): void;
 }
 
@@ -152,7 +174,6 @@ export const OperationsSceneCanvas = forwardRef<
   const systemRotationRef = useRef(systemRotationOn);
   const qualityAnimateRef = useRef(true);
   const sceneRef = useRef<OperationsScene | null>(null);
-  const flightTimerRef = useRef<number | null>(null);
   const statsRef = useRef<OperationsRuntimeStats | null>(null);
   const loopRef = useRef<{
     start(): void;
@@ -218,19 +239,21 @@ export const OperationsSceneCanvas = forwardRef<
       resetView(level: OperationsCameraLevel) {
         sceneRef.current?.resetView(level);
       },
-      startFlight(target, nodeIndex, durationMs) {
-        sceneRef.current?.startFlight(target, nodeIndex, durationMs);
+      warmSystem(nodeIndex, planetCount) {
+        sceneRef.current?.warmSystem(nodeIndex, planetCount);
+      },
+      startFlight(target, nodeIndex, durationMs, onComplete) {
         if (statsRef.current) {
           statsRef.current.flight = target === "system" ? "in" : "out";
         }
         // 自转暂停时 rAF 也停了；转场必须自己把循环拉起来，走完再交还给自转开关。
         loopRef.current?.start();
-        if (flightTimerRef.current) window.clearTimeout(flightTimerRef.current);
-        flightTimerRef.current = window.setTimeout(() => {
-          flightTimerRef.current = null;
+        sceneRef.current?.startFlight(target, nodeIndex, durationMs, () => {
           if (statsRef.current) statsRef.current.flight = null;
+          // 减少动态效果的同步回调里 loop 可能还没起来，这里只做一次恢复。
           syncLoopForRotation();
-        }, durationMs + 80);
+          onComplete?.();
+        });
       },
     }),
     [],
@@ -382,6 +405,8 @@ export const OperationsSceneCanvas = forwardRef<
           onFrame: (next) => {
             stats.blackHole = next.blackHole;
             stats.debug = next.debug;
+            stats.camera = next.camera;
+            stats.systemStar = next.systemStar;
             onFrameRef.current(next);
           },
         });
@@ -468,10 +493,6 @@ export const OperationsSceneCanvas = forwardRef<
 
     return () => {
       disposed = true;
-      if (flightTimerRef.current) {
-        window.clearTimeout(flightTimerRef.current);
-        flightTimerRef.current = null;
-      }
       stopLoop();
       loopRef.current = null;
       statsRef.current = null;

@@ -931,6 +931,11 @@ async function main() {
     await sleep(800);
     await page.shot("operations-galaxy-v2-radar-1440");
     await clickByText(page, ".og-tool-button.is-primary", "白洞");
+    // ADR-128 / ADR-129：飞回河系要 780ms，层级在相机到终点时才提交。
+    if (!(await page.waitFor(`document.querySelector(".og-galaxy")?.getAttribute("data-level") === "river"
+      && document.querySelectorAll(".og-node").length === 6`))) {
+      fail("点「白洞」后没有回到河系层");
+    }
 
     // ADR-116：星系 ↔ 河系连续往返 3 次，返回后不得残留星系层（叠影）。
     let roundTripOk = true;

@@ -243,8 +243,32 @@ export interface OperationsFrame {
   targets: OperationsBodyFrame[];
   /** 黑洞中心的屏幕坐标与屏幕半径；验收脚本用它检查是否居中。 */
   blackHole: { x: number; y: number; radius: number };
-  /** 场景自检：返回河系后 system 必须已被拆除，节点星球恒为六颗。 */
-  debug: { systemActive: boolean; nodePlanets: number };
+  /** 当前相机机位；验收脚本用它对比转场终点与无动画进入是否同一姿态。 */
+  camera: {
+    x: number;
+    y: number;
+    z: number;
+    lookX: number;
+    lookY: number;
+    lookZ: number;
+    distance: number;
+  };
+  /** 系统恒星的屏幕圆心与半径；转场 / 白点检查都用它。 */
+  systemStar: {
+    x: number;
+    y: number;
+    radius: number;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+  } | null;
+  /** 场景自检：返回河系后星系层不可见（不叠影），节点星球恒为六颗。 */
+  debug: {
+    systemActive: boolean;
+    nodePlanets: number;
+    /** 目标星系是否已经预热（材质 / 贴图预编译过）。 */
+    systemWarmed: boolean;
+  };
 }
 
 export interface OperationsScene {
@@ -257,14 +281,21 @@ export interface OperationsScene {
   /** 切换河系 / 星系 / 地月；相机在同一场景里过渡。 */
   setView(view: OperationsSceneView): void;
   /**
-   * 河系 ⇄ 星系的连续空间转场（ADR-128，条目 70）：相机从当前机位
-   * 沿目标节点方向平滑飞入 / 飞出，`durationMs` 后停在该层机位；
-   * 调用方在时长走完后才切层。减少动态效果时直接落到目标机位。
+   * 预热目标星系（ADR-129，条目 71）：在动画开始前把恒星、行星、材质与
+   * 贴图建好并预编译，飞行期间只动相机，不在中途建场景。预热后保持隐藏。
+   */
+  warmSystem(nodeIndex: number, planetCount: number): void;
+  /**
+   * 河系 ⇄ 星系的连续空间转场（ADR-129，条目 71）：相机从当前机位按
+   * 缓动插值到目标层的实时机位（每一帧都按场景当前姿态重算，落点与
+   * 「无动画进入」完全一致）。相机到终点的那一帧回调 `onComplete`，
+   * 调用方此时才切 UI 层。减少动态效果时直接落到目标机位并立即回调。
    */
   startFlight(
     target: OperationsCameraLevel,
     nodeIndex: number | null,
     durationMs: number,
+    onComplete?: () => void,
   ): void;
   /** 悬停高亮当前层的第 index 个天体；null 取消。 */
   setHover(index: number | null): void;
@@ -713,6 +744,8 @@ interface SystemVisual {
   ringOpacity: number;
   frozenPhase: number | null;
   orbitEpochMs: number;
+  /** 材质与贴图是否已预编译 / 上传（转场前预热过就不再重复）。 */
+  warmed: boolean;
 }
 
 function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
@@ -1335,6 +1368,7 @@ export function createOperationsScene(options: {
       ringOpacity: 0,
       frozenPhase: null,
       orbitEpochMs: Math.max(0, lastElapsed),
+      warmed: false,
     };
   }
 
@@ -1485,22 +1519,27 @@ export function createOperationsScene(options: {
   }
 
   /**
-   * 河系 ⇄ 星系转场（ADR-128，条目 70）。
+   * 河系 ⇄ 星系转场（ADR-129，条目 71）。
    *
-   * 只动相机：起点是调用瞬间的机位，终点是该层原本就该在的机位
-   * （星系 = 节点恒星，河系 = 盘面中心）。缓动走完后由 React 切层，
-   * 场景再按新层建 / 拆。这样切层时相机已经在终点，不会「闪」。
+   * 只动相机，且终点每一帧都按场景当前姿态重算（河系自转、恒星公转、
+   * 视差都会让目标点移动），所以相机落点与「无动画进入」的机位逐项一致。
+   * 相机走到终点的那一帧回调 `onComplete`；此后继续按实时终点保持机位，
+   * 直到 React 真正把层切过来，中间不会先掉回旧层的相机目标。
    */
   interface LevelFlight {
     target: OperationsCameraLevel;
+    nodeIndex: number | null;
     startedAt: number;
     durationMs: number;
     fromPosition: THREE.Vector3;
     fromLook: THREE.Vector3;
-    toPosition: THREE.Vector3;
-    toLook: THREE.Vector3;
+    done: boolean;
+    onComplete?: () => void;
   }
   let levelFlight: LevelFlight | null = null;
+  const flightToPosition = new THREE.Vector3();
+  const flightToLook = new THREE.Vector3();
+  const flightCenter = new THREE.Vector3();
 
   function easeInOutCubic(value: number): number {
     return value < 0.5
@@ -1514,11 +1553,17 @@ export function createOperationsScene(options: {
     nodeIndex: number | null,
   ): { position: { x: number; y: number; z: number }; look: { x: number; y: number; z: number } } {
     if (target === "system" && nodeIndex !== null) {
-      const orbit = nodeOrbitPoint(nodeIndex, OPERATIONS_NODE_IDS.length);
-      const center = new THREE.Vector3(orbit.x, orbit.y, orbit.z);
-      nodesGroup.localToWorld(center);
+      // 系统建好后直接读恒星的世界坐标：河系盘自转 / 视差都会带着它动，
+      // 静态的 nodeOrbitPoint 只作为还没建场景时的兜底。
+      if (system && system.nodeIndex === nodeIndex) {
+        system.root.getWorldPosition(flightCenter);
+      } else {
+        const orbit = nodeOrbitPoint(nodeIndex, OPERATIONS_NODE_IDS.length);
+        flightCenter.set(orbit.x, orbit.y, orbit.z);
+        nodesGroup.localToWorld(flightCenter);
+      }
       return resolveOrbitCameraPose({
-        center: { x: center.x, y: center.y, z: center.z },
+        center: { x: flightCenter.x, y: flightCenter.y, z: flightCenter.z },
         baseDistance: resolveSystemCameraDistance(
           viewWidth / Math.max(1, viewHeight),
           compositionScale,
@@ -1539,26 +1584,37 @@ export function createOperationsScene(options: {
     });
   }
 
+  function writeCameraPose(pose: ReturnType<typeof resolveLevelPose>): void {
+    cameraState.position.set(pose.position.x, pose.position.y, pose.position.z);
+    cameraState.look.set(pose.look.x, pose.look.y, pose.look.z);
+    applyCamera();
+  }
+
   function startLevelFlight(
     target: OperationsCameraLevel,
     nodeIndex: number | null,
     durationMs: number,
+    onComplete?: () => void,
   ): void {
-    // 减少动态效果 / 静态帧：不跑转场，相机直接落到该层机位。
+    // 减少动态效果 / 静态帧：不跑转场，相机直接落到该层机位并立即回调。
     if (!quality.animate) {
       levelFlight = null;
-      updateCameraTarget(true);
+      const pose = resolveLevelPose(target, nodeIndex);
+      cameraState.targetPosition.set(pose.position.x, pose.position.y, pose.position.z);
+      cameraState.targetLook.set(pose.look.x, pose.look.y, pose.look.z);
+      writeCameraPose(pose);
+      onComplete?.();
       return;
     }
-    const pose = resolveLevelPose(target, nodeIndex);
     levelFlight = {
       target,
+      nodeIndex,
       startedAt: performance.now(),
       durationMs: Math.max(120, durationMs),
       fromPosition: cameraState.position.clone(),
       fromLook: cameraState.look.clone(),
-      toPosition: new THREE.Vector3(pose.position.x, pose.position.y, pose.position.z),
-      toLook: new THREE.Vector3(pose.look.x, pose.look.y, pose.look.z),
+      done: false,
+      onComplete,
     };
   }
   /** 自转 / 吸积盘角度按帧累加：暂停后停在此刻，继续时不跳一帧。 */
@@ -1814,6 +1870,20 @@ export function createOperationsScene(options: {
       }
     }
 
+    const systemStarFrame = (() => {
+      if (!system || !system.root.visible) return null;
+      system.root.getWorldPosition(starWorld);
+      const frame = projectWorld(starWorld);
+      return {
+        x: frame.x,
+        y: frame.y,
+        radius: screenRadius(OPERATIONS_SYSTEM.starRadius * compositionScale, frame.depth),
+        worldX: starWorld.x,
+        worldY: starWorld.y,
+        worldZ: starWorld.z,
+      };
+    })();
+
     onFrame({
       width: viewWidth,
       height: viewHeight,
@@ -1825,9 +1895,21 @@ export function createOperationsScene(options: {
         y: blackHoleCenter.y,
         radius: keepOutY,
       },
+      camera: {
+        x: cameraState.position.x,
+        y: cameraState.position.y,
+        z: cameraState.position.z,
+        lookX: cameraState.look.x,
+        lookY: cameraState.look.y,
+        lookZ: cameraState.look.z,
+        distance: cameraState.position.distanceTo(cameraState.look),
+      },
+      systemStar: systemStarFrame,
       debug: {
-        systemActive: system !== null,
+        // 返回河系后星系层只是隐藏；自检看「可见」而不是「存在」。
+        systemActive: system !== null && system.root.visible,
         nodePlanets: nodePlanets.length,
+        systemWarmed: system?.warmed ?? false,
       },
     });
   }
@@ -1929,8 +2011,11 @@ export function createOperationsScene(options: {
   function applyLevelFades(animate: boolean, deltaMs: number): void {
     // 地月层只留中心行星：银河再压一档，父级恒星 / 兄弟行星在
     // `applyMoonFocus` 里收缩，避免上一层还在同一画面抢戏。
-    const galaxyTarget = view.level === "river" ? 1 : view.level === "system" ? 0.26 : 0.05;
-    const riverTarget = view.level === "river" ? 1 : view.level === "system" ? 0.03 : 0;
+    // 转场期间按目标层淡：飞入时河系在飞行里退场，飞出时河系提前回来，
+    // 到终点切 UI 时画布已经在目标层的淡入淡出值上，不会闪一下。
+    const fadedLevel = levelFlight ? levelFlight.target : view.level;
+    const galaxyTarget = fadedLevel === "river" ? 1 : fadedLevel === "system" ? 0.26 : 0.05;
+    const riverTarget = fadedLevel === "river" ? 1 : fadedLevel === "system" ? 0.03 : 0;
     if (animate) {
       galaxyFade = dampValue(galaxyFade, galaxyTarget, deltaMs, 240);
       riverFade = dampValue(riverFade, riverTarget, deltaMs, 240);
@@ -1969,6 +2054,54 @@ export function createOperationsScene(options: {
     for (const entry of system.satelliteOrbitFades) {
       entry.material.opacity = entry.base * (0.85 + moonFocus * 0.55);
     }
+  }
+
+  /** 星系层是否应该出现在画面里：已在该层，或正飞向它。 */
+  function systemShouldBeVisible(): boolean {
+    if (!system) return false;
+    if (view.level === "system" || view.level === "moon") return true;
+    return Boolean(
+      levelFlight
+      && levelFlight.target === "system"
+      && levelFlight.nodeIndex === system.nodeIndex,
+    );
+  }
+
+  /** 与系统恒星同心的那颗河系节点；它留在画面上就会变成恒星中心的白点。 */
+  function hiddenNodeIndex(): number | null {
+    if (!system) return null;
+    if (view.level === "system" || view.level === "moon") return system.nodeIndex;
+    if (levelFlight && levelFlight.target === "system") return levelFlight.nodeIndex;
+    return null;
+  }
+
+  /**
+   * 预热目标星系（ADR-129，条目 71）。
+   *
+   * 建场景、铺行星、编译着色器并上传贴图都放在动画开始前；`renderer.compile`
+   * 只遍历可见对象，所以预编译这一下先亮出来，完了马上藏回去。飞行期间
+   * 只改相机，不会在终点附近临时建几何体造成掉帧。
+   */
+  function warmSystem(nodeIndex: number, planetCount: number): void {
+    if (!Number.isFinite(nodeIndex) || nodeIndex < 0) return;
+    const index = Math.floor(nodeIndex);
+    const count = Math.max(1, Math.floor(planetCount));
+    if (!system || system.nodeIndex !== index || system.planets.length !== count) {
+      buildSystem(index, count);
+    }
+    if (!system) return;
+    scene.updateMatrixWorld(true);
+    updatePlanetPositions(orbitPhase(), lastElapsed / 1000);
+    if (system.warmed) return;
+    system.root.visible = true;
+    scene.updateMatrixWorld(true);
+    // 必须编译整个场景：恒星的 PointLight 一旦可见，会改变场景灯光数量，
+    // 河系节点与行星的 PBR 材质都要换一套 program。只编译 system.root 的话，
+    // 系统第一次出现的那一帧仍会重编所有材质（实测 100ms+ 的停顿）。
+    renderer.compile(scene, camera);
+    for (const texture of ownedTextures) renderer.initTexture(texture);
+    system.warmed = true;
+    system.root.visible = systemShouldBeVisible();
   }
 
   function applyHover(animate: boolean, deltaMs: number): void {
@@ -2023,9 +2156,16 @@ export function createOperationsScene(options: {
   function applyNodePlanets(animate: boolean, deltaMs: number, time: number): void {
     const active = view.level === "river";
     const levelScale = Math.max(0.001, riverFade);
+    const hiddenIndex = hiddenNodeIndex();
 
     for (let index = 0; index < nodePlanets.length; index += 1) {
       const node = nodePlanets[index];
+      // 与系统恒星同心的那颗节点星球必须完全隐藏：即使缩到 0.03，
+      // 它的光晕仍会在恒星正中心叠出一个白点（条目 71 实拍确认）。
+      if (index === hiddenIndex) {
+        node.root.visible = false;
+        continue;
+      }
       const target = active && hoverIndex === index ? 1 : 0;
       node.hover = animate
         ? dampValue(node.hover, target, deltaMs, 120)
@@ -2146,23 +2286,37 @@ export function createOperationsScene(options: {
       }
     }
 
+    // 星系层在转场开始前就已建好：这里只决定它此刻可不可见。
+    if (system) system.root.visible = systemShouldBeVisible();
+
     // 河系也要每帧跟目标：缩放 / 拖拽只改目标机位，由这里的阻尼平滑过渡。
     updateCameraTarget(false);
     if (levelFlight) {
-      // 转场期间直接按缓动插值相机，不跟层机位走阻尼；走完清掉。
+      // 转场期间按缓动插值相机；终点每帧按场景当前姿态重算，
+      // 所以相机落到的那一帧就是目标层无动画进入的机位。
       const progress = Math.min(
         1,
         Math.max(0, (performance.now() - levelFlight.startedAt) / levelFlight.durationMs),
       );
       const eased = easeInOutCubic(progress);
+      const pose = resolveLevelPose(levelFlight.target, levelFlight.nodeIndex);
+      flightToPosition.set(pose.position.x, pose.position.y, pose.position.z);
+      flightToLook.set(pose.look.x, pose.look.y, pose.look.z);
       cameraState.position.lerpVectors(
         levelFlight.fromPosition,
-        levelFlight.toPosition,
+        flightToPosition,
         eased,
       );
-      cameraState.look.lerpVectors(levelFlight.fromLook, levelFlight.toLook, eased);
+      cameraState.look.lerpVectors(levelFlight.fromLook, flightToLook, eased);
       applyCamera();
-      if (progress >= 1) levelFlight = null;
+      if (progress >= 1) {
+        if (!levelFlight.done) {
+          levelFlight.done = true;
+          levelFlight.onComplete?.();
+        }
+        // 终点保持到 React 真正切层（setView）为止；中间几帧不会先掉回旧目标。
+        if (view.level === levelFlight.target) levelFlight = null;
+      }
     } else if (animate) {
       const halfLife = 240;
       cameraState.position.x = dampValue(
@@ -2250,6 +2404,8 @@ export function createOperationsScene(options: {
         planetCount: Math.max(0, Math.floor(nextView.planetCount)),
         satelliteCount: Math.max(0, Math.floor(nextView.satelliteCount)),
       };
+      // 转场目标层已经真正切过来：松开机位保持，交回常规阻尼。
+      if (levelFlight && levelFlight.target === view.level) levelFlight = null;
 
       if (view.level === "moon" && view.nodeIndex !== null) {
         if (!system || system.nodeIndex !== view.nodeIndex
@@ -2267,9 +2423,9 @@ export function createOperationsScene(options: {
           }
         }
       } else {
-        // ADR-116：返回河系必须拆掉星系层。否则恒星球/日冕会留在节点
-        // 星球背后，反复进出后叠成两层贴图（主人实测的「叠影」）。
-        if (view.level === "river") disposeSystem();
+        // ADR-116 / ADR-129：返回河系不再拆星系层，只隐藏。拆掉的释放
+        // 与下次重建都会在落点那一帧卡一下；隐藏同样不会留下叠影，
+        // 同一节点再次进入时还能直接复用。
         if (view.level === "system" && view.nodeIndex !== null) {
           if (!system || system.nodeIndex !== view.nodeIndex
             || system.planets.length !== view.planetCount) {
@@ -2285,6 +2441,7 @@ export function createOperationsScene(options: {
         }
       }
 
+      if (system) system.root.visible = systemShouldBeVisible();
       if (system?.satellitesRoot) {
         system.satellitesRoot.visible = view.level === "moon";
       }
@@ -2298,9 +2455,17 @@ export function createOperationsScene(options: {
         render(lastElapsed, 16, true);
       }
     },
-    startFlight(target: OperationsCameraLevel, nodeIndex: number | null, durationMs: number) {
-      startLevelFlight(target, nodeIndex, durationMs);
-      if (levelFlight && !quality.animate) render(lastElapsed, 16, true);
+    warmSystem(nodeIndex: number, planetCount: number) {
+      warmSystem(nodeIndex, planetCount);
+    },
+    startFlight(
+      target: OperationsCameraLevel,
+      nodeIndex: number | null,
+      durationMs: number,
+      onComplete?: () => void,
+    ) {
+      startLevelFlight(target, nodeIndex, durationMs, onComplete);
+      if (!quality.animate) render(lastElapsed, 16, true);
     },
     setHover(index: number | null) {
       hoverIndex = index === null ? null : Math.max(0, Math.floor(index));

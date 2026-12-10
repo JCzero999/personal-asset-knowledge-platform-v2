@@ -767,7 +767,13 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const dragEndAtRef = useRef(0);
   /** 转场中：拦截重复点击与相机手势，走完再交还。 */
   const flightRef = useRef(false);
-  const flightTimerRef = useRef<number | null>(null);
+  /** 悬停预热：指针在节点上停一下就把目标星系建好（条目 71）。 */
+  const warmTimerRef = useRef<number | null>(null);
+  /**
+   * 转场刚结束的那一下，静止指针可能正好压在某个词上；先不弹 tooltip，
+   * 等指针真的动过再恢复悬停，避免返回瞬间莫名多一个浮层（条目 71）。
+   */
+  const hoverArmedRef = useRef(true);
 
   const node = nodeById(nodeId);
   const planet = planetById(node, planetId);
@@ -928,7 +934,41 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   );
 
   useEffect(() => () => {
-    if (flightTimerRef.current) window.clearTimeout(flightTimerRef.current);
+    if (warmTimerRef.current) window.clearTimeout(warmTimerRef.current);
+  }, []);
+
+  /** 指针真的动过之后才恢复词云悬停，转场结束那一下不弹旧 tooltip。 */
+  useEffect(() => {
+    const arm = () => {
+      if (flightRef.current) return;
+      hoverArmedRef.current = true;
+    };
+    window.addEventListener("pointermove", arm, { passive: true });
+    return () => window.removeEventListener("pointermove", arm);
+  }, []);
+
+  const clearHover = useCallback(() => {
+    hoverWordRef.current = null;
+    hoverArmedRef.current = false;
+    setHoverWord(null);
+    setHoverBody(null);
+  }, []);
+
+  /** 指针在节点上停 90ms 就预热目标星系；真正点击时还会再兜底一次。 */
+  const warmSystemSoon = useCallback((index: number, planetCount: number) => {
+    if (flightRef.current) return;
+    if (warmTimerRef.current) window.clearTimeout(warmTimerRef.current);
+    warmTimerRef.current = window.setTimeout(() => {
+      warmTimerRef.current = null;
+      sceneRef.current?.warmSystem(index, planetCount);
+    }, 90);
+  }, []);
+
+  const cancelWarm = useCallback(() => {
+    if (warmTimerRef.current) {
+      window.clearTimeout(warmTimerRef.current);
+      warmTimerRef.current = null;
+    }
   }, []);
 
   const goRiver = useCallback(() => {
@@ -938,16 +978,21 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       commitRiver();
       return;
     }
+    const scene = sceneRef.current;
+    if (!scene) {
+      commitRiver();
+      return;
+    }
+    cancelWarm();
+    clearHover();
     flightRef.current = true;
     setFlight({ dir: "out" });
-    sceneRef.current?.startFlight("river", null, OPERATIONS_LEVEL_FLIGHT_MS);
-    flightTimerRef.current = window.setTimeout(() => {
-      flightTimerRef.current = null;
+    scene.startFlight("river", null, OPERATIONS_LEVEL_FLIGHT_MS, () => {
       flightRef.current = false;
       setFlight(null);
       commitRiver();
-    }, OPERATIONS_LEVEL_FLIGHT_MS);
-  }, [canAnimateLevelChange, commitRiver, level]);
+    });
+  }, [canAnimateLevelChange, cancelWarm, clearHover, commitRiver, level]);
 
   const openNode = useCallback((id: OperationsNodeId) => {
     if (flightRef.current) return;
@@ -956,17 +1001,25 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       commitNode(id);
       return;
     }
+    const targetNode = nodeById(id);
     const nodeIndex = OPERATIONS_NODE_IDS.indexOf(id);
+    const scene = sceneRef.current;
+    if (!scene || nodeIndex < 0 || !targetNode) {
+      commitNode(id);
+      return;
+    }
+    cancelWarm();
+    clearHover();
+    // 预热必须在动画开始前：建场景、编译材质、上传贴图都在这里完成。
+    scene.warmSystem(nodeIndex, targetNode.planets.length);
     flightRef.current = true;
     setFlight({ dir: "in" });
-    sceneRef.current?.startFlight("system", nodeIndex, OPERATIONS_LEVEL_FLIGHT_MS);
-    flightTimerRef.current = window.setTimeout(() => {
-      flightTimerRef.current = null;
+    scene.startFlight("system", nodeIndex, OPERATIONS_LEVEL_FLIGHT_MS, () => {
       flightRef.current = false;
       setFlight(null);
       commitNode(id);
-    }, OPERATIONS_LEVEL_FLIGHT_MS);
-  }, [canAnimateLevelChange, commitNode, level]);
+    });
+  }, [canAnimateLevelChange, cancelWarm, clearHover, commitNode, level]);
 
   const openPlanet = useCallback((id: string) => {
     if (flightRef.current) return;
@@ -1408,6 +1461,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                     } as CSSProperties}
                     aria-label={`${word.word}，${category}，${ariaMeta}；点击去选题雷达并带上这个词`}
                     onPointerEnter={() => {
+                      if (!hoverArmedRef.current) return;
                       hoverWordRef.current = index;
                       setHoverWord(index);
                     }}
@@ -1496,13 +1550,24 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                     "--og-node-glow": colors.accent,
                   } as CSSProperties}
                   aria-label={`${item.label}，${item.planets.length} 个星系`}
-                  onPointerEnter={() => setHoverBody(index)}
+                  onPointerEnter={() => {
+                    // 转场结束时指针可能正好停在节点上，浏览器会补一次
+                    // pointerenter；和词云一样等到真正移动后再弹。
+                    if (!hoverArmedRef.current) return;
+                    setHoverBody(index);
+                    warmSystemSoon(index, item.planets.length);
+                  }}
                   onPointerLeave={() => {
                     setHoverBody((current) => (current === index ? null : current));
+                    cancelWarm();
                   }}
-                  onFocus={() => setHoverBody(index)}
+                  onFocus={() => {
+                    setHoverBody(index);
+                    warmSystemSoon(index, item.planets.length);
+                  }}
                   onBlur={() => {
                     setHoverBody((current) => (current === index ? null : current));
+                    cancelWarm();
                   }}
                   onClick={() => openNode(item.id)}
                 >

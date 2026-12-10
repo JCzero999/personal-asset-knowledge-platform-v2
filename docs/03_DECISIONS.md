@@ -5963,3 +5963,43 @@ ADR-125 的只读审计确认：`renderGeneratedPackMarkdown` 会把 `sourceUrl`
 ### 不做
 
 不改路由、首页入口、发布页与 xianyu / 交付业务规则、费用、平台暂停开关（`src/server/services/platform-pause-service*`、`scripts/ops-*`、`src/modules/delivery/**` 的逻辑）；不改 `docs/INCIDENTS.md` 规则部分；不改列表行、词云、chips、空状态的既有样式；不做 Tab / 看板重构；不新增迁移、不删功能、不开始阶段 6、不 push。
+
+## ADR-129｜河系 ⇄ 星系转场：预热、真实落点、去白点与连续返回
+
+- 状态：已采纳（2026-12-10）
+- 关联：条目 71；ADR-128（连续转场首版）、ADR-116（往返不留叠影）、ADR-122（相机交互）、ADR-111 / ADR-112（河系 / 星系 3D）。相关文件：`src/lib/operations-scene.ts`、`src/components/operations-scene-canvas.tsx`、`src/components/operations-galaxy.tsx`、`scripts/verify-operations-level-flight.mjs`
+
+### 背景
+
+ADR-128 的 780ms 同场景转场在真实录屏里仍有四个问题：进入途中偶发一次明显停顿；落点是 60% 缩放、偏左下、留白多；系统恒星正中心有一个小白点；返回时先缩一点再瞬切回河系，并带出旧 tooltip。负责人要求：用连续相机插值，飞行中不销毁 / 重建场景，落点必须等于无动画进入的姿态，去掉恒星中心白点，返回终点是河系默认视角，且减弱动效仍直接切层。
+
+### 决策
+
+1. **动画前预热，而不是落地时再建。** 悬停节点 90ms 后在空闲帧 `warmSystem(nodeIndex, planetCount)`；点击时再同步兜底一次。预热会建星系、更新世界矩阵、推进一次轨道相位，并把**整个场景**（不是只编译 `system.root`）交给 `renderer.compile(scene, camera)`，再 `initTexture` 上传自有贴图。原因是恒星可见后多一盏 PointLight，会改变场景灯光数量，河系节点与行星的 PBR 材质都要换一套 program；只编译星系根节点会让系统出现的第一帧重编所有材质，实测超过 100ms。`system.warmed` 保证只做一次。
+2. **落点每帧重算，不再用静态快照。** 飞行状态只记目标层、节点下标、起始相机与开始时间；渲染循环每帧用 `system.root.getWorldPosition()`（已建好时）或节点轨道点回退值，结合 `resolveSystemCameraDistance(viewWidth / viewHeight, compositionScale)` 与系统相机 rig 重算终点，再从起点按 `easeInOutCubic` 插值。进度到 1 时相机停在终点并保持，直到 React 通过场景回调提交层级；提交后飞行才清空。河系返回用 `root.position`、`GALAXY_CONFIG.camera.distance` 与河系 rig 算默认机位。
+3. **层级切换由相机完成回调驱动，不再用 React `setTimeout`。** `startFlight(target, nodeIndex, durationMs, onComplete)` 在相机真正到终点的那一帧回调；UI 的面包屑 / 返回按钮 / 层级 DOM 与相机终点同帧切换。DOM 覆层在飞行期间按目标层渐隐 / 渐显（`applyLevelFades` 取 `levelFlight.target`），不再先缩后切。
+4. **返回时保留星系对象但隐藏。** 到河系后不 `dispose` 星系，只设 `root.visible = false`；再次进入同一节点直接复用，避免重建与贴图叠影（ADR-116 的来回切换检查仍通过）。`setView` 清除已到达目标的飞行状态，避免残留。
+5. **白点来自被缩小而不是被隐藏的河系节点。** 进入星系后，河系里同一节点的星球仍停在恒星位置，只被 `riverFade` 缩到约 0.03 倍，其加法光晕在恒星中心形成白点。新增 `hiddenNodeIndex()`：系统可见（系统 / 地月层，或正在飞向该系统）时把对应河系节点 `root.visible = false`；返回河系后再显示。星系的 `systemStar` 屏幕投影同时输出到运行时统计，供像素检查使用。
+6. **hover 在飞行开始时解除，真实指针移动后才恢复。** 词云与节点共用 `hoverArmedRef`；飞行开始 `clearHover()`，`pointermove`（且不在飞行中）才重新允许悬停，避免返回落点弹出旧 tooltip。
+7. **降级不变。** `prefers-reduced-motion` / 静态 / 无 WebGL 仍直接切层；`startFlight` 在 `quality.animate === false` 时写目标机位并立即回调。自转暂停时飞行自行拉起 rAF，结束后交还。
+
+### 备选与取舍
+
+- **在点击后建星系并加 loading**：仍会在飞行中卡一帧，且 loading 会遮住转场；不采用。
+- **只 `renderer.compile(system.root)`**：省一点预热时间，但会漏掉灯光变化导致的全局 program 重编，真实录屏仍会停 100ms+；必须编译整个场景。
+- **落点用点击时的节点世界坐标快照**：星系随盘面自转，780ms 后节点已移动，落点必然偏；必须每帧重算。
+- **返回时销毁星系**：省显存，但会重建、重新编译，且 ADR-116 的叠影问题要靠销毁规避；改为隐藏并复用。
+- **进入后把系统缩放重置为 100%**：能消掉“60% 落点”的观感，但会破坏已记忆的缩放偏好，属于行为变更；本轮保留记忆，落点与无动画进入在同一缩放上完全一致。
+
+### 后果
+
+- 进入与返回的相机都在同一个 Three.js 场景内连续插值；CDP 实测进入 134–139 帧、最大帧间隔 8.7–24.9ms（修复前 116.6ms）、p95 8.4–8.5ms、无 >40ms 间隔；返回 264 帧、最大 8.5ms、无 >40ms 间隔。
+- 落点与无动画进入一致：暂停自转时恒星屏幕位置差 0.09px、相机相对恒星的偏移差 0.00039；记忆缩放为 60% 时姿态差 0.0007、恒星屏幕差 0.1px，且恒星仍居中（偏移 0 / 0.1px）。新配置默认 100% 进入。录屏里的 60% 是已记忆的系统缩放（`pakp.operations-system-view` 下界 0.6），不是飞行计算错误。
+- 白点：进入（动画 / 无动画）与地月视图的恒星中心近白像素均为 0；对照区也为 0；裁切图见 `docs/screenshots/item71-*-center.png`。
+- 返回终点与河系默认机位完全一致：相机差 0、黑洞屏幕位置差 0，`systemActive:false`、`systemStar:null`，无残留 hover。
+- 新增可复跑的 CDP 验收脚本 `scripts/verify-operations-level-flight.mjs`：临时库 + mock 登录 + 自带服务器与 Chrome，检查帧间隔、落点对比、白点像素、返回终点、60% 记忆缩放与减少动态效果；截图 `docs/screenshots/item71-*`。
+- 全量 Vitest 162 文件 / 1771 条通过（5 跳过），typecheck 通过，lint 0 error（147 条既有 warning，均不在本次文件），`NEXT_DIST_DIR=.next-build build` 通过。
+
+### 不做
+
+不改路由、列表、发布 / 闲鱼 / 交付业务规则与相机交互语义（拖动 >6px 仍不算点击、滚轮 / 键盘 / 双击不变）；不重置用户已记忆的缩放偏好；不改阶段 0–5 文档；不新增迁移、不删数据、不开始阶段 6、不 push。
