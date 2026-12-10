@@ -1,7 +1,7 @@
 import { ValidationError } from "@/domain/errors";
 import { getDb } from "@/server/db/client";
 import { fromError, ok } from "@/server/http/respond";
-import { readPlatformPause } from "@/server/services/platform-pause-service";
+import { isScopePaused, readPlatformPause } from "@/server/services/platform-pause-service";
 import {
   fetchListingAssetOverview,
   linkListingToAsset,
@@ -31,8 +31,8 @@ export async function GET() {
     const pause = readPlatformPause(db);
     return ok(
       await fetchListingAssetOverview(db, session!.sub, {
-        skipPlatform: pause.active,
-        skipPlatformReason: "平台自动化已暂停，未读取在售列表",
+        skipPlatform: isScopePaused(pause, "xianyu"),
+        skipPlatformReason: "闲鱼已永久停用，未读取在售列表",
       }),
     );
   } catch (error) {

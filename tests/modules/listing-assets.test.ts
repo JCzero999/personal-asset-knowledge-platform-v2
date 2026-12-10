@@ -13,6 +13,7 @@ import { syncOrders } from "../../src/modules/delivery/logic/order-sync";
 import { addRevenueEntry, listRevenueEntries } from "../../src/modules/studio/logic/revenue-service";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
 import { listingAssetLinks } from "../../src/server/db/schema";
+import { setPlatformPause } from "../../src/server/services/platform-pause-service";
 
 const actor = {
   sub: "owner-1",
@@ -47,6 +48,13 @@ describe("闲鱼商品 ↔ 资产", () => {
 
   beforeEach(() => {
     handle = openDatabase({ file: ":memory:" });
+    // 这里测订单回写与商品关联，单独放开闲鱼范围（ADR-125 默认暂停）。
+    setPlatformPause(handle.db, {
+      active: false,
+      reason: "listing-assets 单测",
+      by: "tester",
+      scope: "xianyu",
+    });
   });
 
   afterEach(() => {

@@ -1,7 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readJsonBody } from "@/server/http/body";
 import { created, fromError } from "@/server/http/respond";
-import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
+import { assertPlatformScopeAllowed } from "@/server/services/platform-pause-service";
 import { startXianyuListing } from "@/modules/studio";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -20,7 +20,7 @@ export async function POST(
 
   try {
     const db = getDb();
-    assertPlatformAutomationAllowed(db);
+    assertPlatformScopeAllowed(db, "xianyu");
     const { id } = await params;
     const body = (await readJsonBody(request)) as { priceFen?: unknown };
     return created(

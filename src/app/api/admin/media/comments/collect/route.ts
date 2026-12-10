@@ -1,7 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readOptionalJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
-import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
+import { assertPlatformScopeAllowed } from "@/server/services/platform-pause-service";
 import { collectOwnComments } from "@/modules/media";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
 
   try {
     const db = getDb();
-    assertPlatformAutomationAllowed(db);
+    assertPlatformScopeAllowed(db, "media");
     const body = (await readOptionalJsonBody(request)) as Record<string, unknown>;
     const force = body.force === true;
     const outcome = await collectOwnComments(db, toActor(session!), { force });

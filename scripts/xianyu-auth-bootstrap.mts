@@ -17,7 +17,10 @@ import {
   loginXianyu,
 } from "../src/modules/delivery/logic/xianyu-auth";
 import { openDatabase } from "../src/server/db/client";
-import { readPlatformPause } from "../src/server/services/platform-pause-service";
+import {
+  isScopePaused,
+  readPlatformPause,
+} from "../src/server/services/platform-pause-service";
 
 try {
   process.loadEnvFile(".env.local");
@@ -25,14 +28,14 @@ try {
   // 没有 .env.local 时按当前进程环境变量走。
 }
 
-/** 平台自动化总暂停（ADR-124）：暂停期间不刷新闲鱼 token、不调登录接口。 */
-function platformPaused(): boolean {
+/** 闲鱼范围暂停（ADR-125）：暂停期间不刷新闲鱼 token、不调登录接口。 */
+function xianyuPaused(): boolean {
   const file = process.env.DATABASE_PATH?.trim() || "data/app.db";
   try {
     if (!existsSync(file)) return true;
     const handle = openDatabase({ file, migrate: false });
     try {
-      return readPlatformPause(handle.db).active;
+      return isScopePaused(readPlatformPause(handle.db), "xianyu");
     } finally {
       handle.close();
     }
@@ -41,9 +44,9 @@ function platformPaused(): boolean {
   }
 }
 
-if (platformPaused()) {
+if (xianyuPaused()) {
   console.error(
-    "平台自动化已暂停（ADR-124）：不会刷新闲鱼 token 或调用登录接口。恢复需要主人明确同意，再运行 npm run ops:pause -- --off --reason \"...\"。",
+    "闲鱼已永久停用（ADR-125）：不会刷新闲鱼 token 或调用登录接口。恢复需要主人明确同意，再运行 npm run ops:pause -- --off --scope xianyu --reason \"...\"。",
   );
   process.exit(1);
 }

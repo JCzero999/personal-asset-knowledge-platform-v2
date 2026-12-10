@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { syncOrders } from "../../src/modules/delivery/logic/order-sync";
 import { listRevenueEntries } from "../../src/modules/studio/logic/revenue-service";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
+import { setPlatformPause } from "../../src/server/services/platform-pause-service";
 
 const actor = {
   sub: "owner-1",
@@ -26,6 +27,13 @@ describe("订单回写", () => {
 
   beforeAll(() => {
     handle = openDatabase({ file: ":memory:" });
+    // 这些用例测订单解析本身，单独放开闲鱼范围（ADR-125 默认暂停）。
+    setPlatformPause(handle.db, {
+      active: false,
+      reason: "order-sync 单测",
+      by: "tester",
+      scope: "xianyu",
+    });
   });
 
   afterAll(() => {

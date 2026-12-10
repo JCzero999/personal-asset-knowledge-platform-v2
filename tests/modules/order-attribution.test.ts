@@ -7,6 +7,7 @@ import {
 } from "../../src/modules/delivery";
 import { addRevenueEntry, listRevenueEntries } from "../../src/modules/studio/logic/revenue-service";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
+import { setPlatformPause } from "../../src/server/services/platform-pause-service";
 import {
   commerceListings,
   demandTopics,
@@ -100,6 +101,13 @@ describe("订单归因回填", () => {
 
   beforeEach(() => {
     handle = openDatabase({ file: ":memory:" });
+    // 这里测订单归因本身，单独放开闲鱼范围（ADR-125 默认暂停）。
+    setPlatformPause(handle.db, {
+      active: false,
+      reason: "order-attribution 单测",
+      by: "tester",
+      scope: "xianyu",
+    });
   });
 
   afterEach(() => {

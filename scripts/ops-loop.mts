@@ -39,7 +39,14 @@ import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
 import { modelCostSummary, runModelCostUsageTick } from "../src/modules/model-cost";
 import { runAutoVideoMetricCollectTick } from "../src/modules/video";
-import { readPlatformPause } from "../src/server/services/platform-pause-service";
+import {
+  PLATFORM_SCOPES,
+  XIANYU_DISABLED_MESSAGE,
+  isScopePaused,
+  readPlatformPause,
+  type PlatformPauseState,
+  type PlatformScope,
+} from "../src/server/services/platform-pause-service";
 
 try {
   process.loadEnvFile(".env.local");
@@ -245,6 +252,38 @@ function writeStatus(db: ReturnType<typeof openDatabase>["db"], extra: Record<st
   );
 }
 
+/** 每个范围暂停时，本轮要跳过的平台动作（只用于 status.json 留痕）。 */
+const SCOPE_SKIPPED_ITEMS: Record<PlatformScope, string[]> = {
+  xianyu: ["xianyu-token-refresh", "order-sync", "rank-snapshot"],
+  media: ["publish", "schedule-dispatch", "login-probe", "comments"],
+  metrics: ["metrics", "video-metrics"],
+  radar: ["radar", "demand-collect", "capture"],
+  news: ["ai-news"],
+  cost: ["model-cost-usage"],
+};
+
+function platformScopeSummary(state: PlatformPauseState): Record<string, unknown> {
+  return Object.fromEntries(
+    PLATFORM_SCOPES.map((scope) => [
+      scope,
+      {
+        active: isScopePaused(state, scope),
+        reason: state.scopes[scope].reason,
+      },
+    ]),
+  );
+}
+
+function skippedItemsForScopes(state: PlatformPauseState): string[] {
+  return PLATFORM_SCOPES.flatMap((scope) =>
+    isScopePaused(state, scope) ? SCOPE_SKIPPED_ITEMS[scope] : [],
+  );
+}
+
+function pausedScopeLabel(state: PlatformPauseState): string {
+  return PLATFORM_SCOPES.filter((scope) => isScopePaused(state, scope)).join(" / ");
+}
+
 let tickRunning = false;
 
 async function tick(): Promise<void> {
@@ -263,8 +302,8 @@ async function tick(): Promise<void> {
 async function tickOnce(): Promise<void> {
   const handle = openDatabase({ file: DB_FILE, migrate: false });
   try {
-    // 平台自动化总暂停（ADR-124）：开关打开时，本轮不调用桥接、闲鱼工具、
-    // 抖音 / X / AIHOT 等任何外部接口，只写本地 status 并留运行记录。
+    // 平台自动化暂停（ADR-124 / ADR-125）：全局总开关打开时整轮停摆；
+    // 否则按范围分别判断，闲鱼默认永久暂停，其余范围默认照常运行。
     const pause = readPlatformPause(handle.db);
     if (pause.active) {
       tickCount += 1;
@@ -272,6 +311,7 @@ async function tickOnce(): Promise<void> {
         ownerSub: ownerActor.sub,
         paused: true,
         platformPause: pause,
+        platformScopes: platformScopeSummary(pause),
         lastTickAt: stamp(),
         run: {
           outcome: "platform paused",
@@ -297,90 +337,132 @@ async function tickOnce(): Promise<void> {
       });
       console.log(
         stamp(),
-        "platform paused — 平台自动化已暂停，本轮跳过所有平台相关动作",
+        "platform paused — 全局总开关打开，本轮跳过所有平台相关动作",
         pause.reason ? `（${pause.reason}）` : "",
       );
       return;
     }
 
+    const xianyuPaused = isScopePaused(pause, "xianyu");
+    const mediaPaused = isScopePaused(pause, "media");
+    const metricsPaused = isScopePaused(pause, "metrics");
+    const radarPaused = isScopePaused(pause, "radar");
+    const newsPaused = isScopePaused(pause, "news");
+    const costPaused = isScopePaused(pause, "cost");
+    const skippedThisTick = skippedItemsForScopes(pause);
+    if (skippedThisTick.length > 0) {
+      console.log(
+        stamp(),
+        "本轮按范围暂停：",
+        pausedScopeLabel(pause),
+        "— 跳过",
+        skippedThisTick.join("、"),
+      );
+    }
+
     // 闲鱼登录态续期（ADR-098）：每轮检查剩余有效期，< 6 小时就换新 token。
     // 失败只记录，不拖垮订单同步与其它运营动作；订单 / 商品请求遇 401 仍会自行刷新一次。
     let xianyuAuth: unknown = null;
-    try {
-      const result = await ensureXianyuTokenFresh();
-      xianyuAuth = result;
-      if (result.refreshed) {
-        console.log(stamp(), "闲鱼登录态已续期，新的 access 到期：", result.expiresAt);
-      } else if (result.reason) {
-        console.log(stamp(), "闲鱼登录态未续期：", result.reason);
+    if (xianyuPaused) {
+      xianyuAuth = { refreshed: false, reason: XIANYU_DISABLED_MESSAGE };
+      console.log(stamp(), "闲鱼已永久停用，跳过 token 续期");
+    } else {
+      try {
+        const result = await ensureXianyuTokenFresh();
+        xianyuAuth = result;
+        if (result.refreshed) {
+          console.log(stamp(), "闲鱼登录态已续期，新的 access 到期：", result.expiresAt);
+        } else if (result.reason) {
+          console.log(stamp(), "闲鱼登录态未续期：", result.reason);
+        }
+      } catch (error) {
+        xianyuAuth = { refreshed: false, reason: String(error).slice(0, 200) };
+        console.log(stamp(), "闲鱼登录态续期失败：", error);
       }
-    } catch (error) {
-      xianyuAuth = { refreshed: false, reason: String(error).slice(0, 200) };
-      console.log(stamp(), "闲鱼登录态续期失败：", error);
     }
 
     let synced: unknown = null;
-    try {
-      const result = await syncOrders(handle.db, ownerActor, {});
-      synced = result;
-      if (result.skipped) {
-        console.log(stamp(), "订单同步跳过：", result.reason);
-      } else if (result.created > 0) {
-        console.log(stamp(), "新订单入账：", result.createdOrders.join(", "));
+    if (xianyuPaused) {
+      synced = { skipped: true, reason: XIANYU_DISABLED_MESSAGE };
+      console.log(stamp(), "闲鱼已永久停用，跳过订单同步");
+    } else {
+      try {
+        const result = await syncOrders(handle.db, ownerActor, {});
+        synced = result;
+        if (result.skipped) {
+          console.log(stamp(), "订单同步跳过：", result.reason);
+        } else if (result.created > 0) {
+          console.log(stamp(), "新订单入账：", result.createdOrders.join(", "));
+        }
+      } catch (error) {
+        console.log(stamp(), "订单同步失败：", error);
       }
-    } catch (error) {
-      console.log(stamp(), "订单同步失败：", error);
     }
 
     let demand: unknown = null;
-    try {
-      demand = await runDemandCollectTick(handle.db);
-      if (demand) console.log(stamp(), "需求采集完成");
-    } catch (error) {
-      console.log(stamp(), "需求采集失败：", error);
+    if (radarPaused) {
+      demand = { status: "skipped", reason: "选题雷达与内容采集范围已暂停" };
+      console.log(stamp(), "雷达范围已暂停，跳过需求采集");
+    } else {
+      try {
+        demand = await runDemandCollectTick(handle.db);
+        if (demand) console.log(stamp(), "需求采集完成");
+      } catch (error) {
+        console.log(stamp(), "需求采集失败：", error);
+      }
     }
 
     let radar: unknown = null;
-    try {
-      const result = await runRadarCollectTick(handle.db, ownerActor);
-      radar = result;
-      if (result) {
-        console.log(
-          stamp(),
-          "选题雷达完成：新增",
-          result.inserted,
-          "，重复",
-          result.duplicates,
-        );
+    if (radarPaused) {
+      radar = { status: "skipped", reason: "选题雷达与内容采集范围已暂停" };
+      console.log(stamp(), "雷达范围已暂停，跳过选题雷达");
+    } else {
+      try {
+        const result = await runRadarCollectTick(handle.db, ownerActor);
+        radar = result;
+        if (result) {
+          console.log(
+            stamp(),
+            "选题雷达完成：新增",
+            result.inserted,
+            "，重复",
+            result.duplicates,
+          );
+        }
+      } catch (error) {
+        console.log(stamp(), "选题雷达失败：", error);
       }
-    } catch (error) {
-      console.log(stamp(), "选题雷达失败：", error);
     }
 
     // AI 热点（ADR-102）：每天本地 07:10 后从 AIHOT 公开 JSON 接口抓一次。
     // 失败只记录，不拖垮雷达、发布与其它 tick。
     let aiNews: unknown = null;
-    try {
-      const result = await runAiNewsCollectTick(handle.db, ownerActor);
-      if (result) {
-        aiNews = {
-          status: result.status,
-          itemsFetched: result.itemsFetched,
-          hotFetched: result.hotFetched,
-          inserted: result.inserted,
-          updated: result.updated,
-          reason: result.reason,
-        };
-        console.log(
-          stamp(),
-          "AI 热点采集：",
-          result.status,
-          `精选 ${result.itemsFetched} / 热榜 ${result.hotFetched}，新增 ${result.inserted}`,
-        );
+    if (newsPaused) {
+      aiNews = { status: "skipped", reason: "AI 热点范围已暂停" };
+      console.log(stamp(), "AI 热点范围已暂停，跳过采集");
+    } else {
+      try {
+        const result = await runAiNewsCollectTick(handle.db, ownerActor);
+        if (result) {
+          aiNews = {
+            status: result.status,
+            itemsFetched: result.itemsFetched,
+            hotFetched: result.hotFetched,
+            inserted: result.inserted,
+            updated: result.updated,
+            reason: result.reason,
+          };
+          console.log(
+            stamp(),
+            "AI 热点采集：",
+            result.status,
+            `精选 ${result.itemsFetched} / 热榜 ${result.hotFetched}，新增 ${result.inserted}`,
+          );
+        }
+      } catch (error) {
+        console.log(stamp(), "AI 热点采集失败：", error);
+        aiNews = { status: "failed", reason: String(error).slice(0, 200) };
       }
-    } catch (error) {
-      console.log(stamp(), "AI 热点采集失败：", error);
-      aiNews = { status: "failed", reason: String(error).slice(0, 200) };
     }
 
     // 关键词词云（ADR-106）：AIHOT 采集后每天生成一次；没有新数据就沿用
@@ -410,80 +492,98 @@ async function tickOnce(): Promise<void> {
     // 内容抓取（ADR-107）：每天本地 08:20 后用雷达关键词抓一轮 B站，
     // 公众号固定记一条 skipped 原因。失败只记录，不拖垮后续 tick。
     let capture: unknown = null;
-    try {
-      const result = await runCaptureCollectTick(handle.db, ownerActor);
-      if (result) {
-        capture = {
-          keyword: result.keyword,
-          bilibili: result.bilibili?.status ?? null,
-          inserted: result.bilibili?.inserted ?? 0,
-          reason: result.reason,
-        };
-        console.log(
-          stamp(),
-          "内容抓取：",
-          result.keyword ?? "无关键词",
-          result.bilibili ? result.bilibili.status : "skipped",
-          "新增",
-          result.bilibili?.inserted ?? 0,
-        );
+    if (radarPaused) {
+      capture = { status: "skipped", reason: "选题雷达与内容采集范围已暂停" };
+      console.log(stamp(), "雷达范围已暂停，跳过内容抓取");
+    } else {
+      try {
+        const result = await runCaptureCollectTick(handle.db, ownerActor);
+        if (result) {
+          capture = {
+            keyword: result.keyword,
+            bilibili: result.bilibili?.status ?? null,
+            inserted: result.bilibili?.inserted ?? 0,
+            reason: result.reason,
+          };
+          console.log(
+            stamp(),
+            "内容抓取：",
+            result.keyword ?? "无关键词",
+            result.bilibili ? result.bilibili.status : "skipped",
+            "新增",
+            result.bilibili?.inserted ?? 0,
+          );
+        }
+      } catch (error) {
+        console.log(stamp(), "内容抓取失败：", error);
+        capture = { status: "failed", reason: String(error).slice(0, 200) };
       }
-    } catch (error) {
-      console.log(stamp(), "内容抓取失败：", error);
-      capture = { status: "failed", reason: String(error).slice(0, 200) };
     }
 
     let media: unknown = null;
-    try {
-      const result = await runMediaTick(handle.db, {
-        actor: ownerActor,
-        // 每日一次只读登录检测并记快照（ADR-109）；当天已有快照就不再开浏览器。
-        loginProbe: createLoginProbe(),
-      });
+    if (mediaPaused) {
       media = {
-        approved: result.autoReview.approved,
-        scheduled: result.scheduling.scheduled.length,
-        dispatched: result.dispatched,
-        login: result.login
-          ? {
-              checked: result.login.checked,
-              missing: result.login.results
-                .filter((item) => item.status === "missing")
-                .map((item) => item.platform),
-              unknown: result.login.results
-                .filter((item) => item.status === "unknown")
-                .map((item) => item.platform),
-            }
-          : null,
-        errors: result.errors,
+        status: "skipped",
+        reason: "自媒体发布与登录检测范围已暂停",
+        approved: 0,
+        scheduled: 0,
+        dispatched: 0,
+        login: null,
+        errors: [],
       };
-      if (result.autoReview.approved > 0) {
-        console.log(stamp(), "自动通过需求：", result.autoReview.approved, "条");
-      }
-      if (result.scheduling.scheduled.length > 0) {
-        console.log(
-          stamp(),
-          "自动排期：",
-          result.scheduling.scheduled
-            .map((item) => `${item.episodeId} → ${item.publishAt}`)
-            .join("，"),
-        );
-      }
-      if (result.dispatched > 0) {
-        console.log(stamp(), "自动发布期数：", result.dispatched);
-      }
-      for (const outcome of result.outcomes) {
-        if (outcome.staleRetried > 0) {
+      console.log(stamp(), "自媒体范围已暂停，跳过自动发布 / 排期 / 登录检测");
+    } else {
+      try {
+        const result = await runMediaTick(handle.db, {
+          actor: ownerActor,
+          // 每日一次只读登录检测并记快照（ADR-109）；当天已有快照就不再开浏览器。
+          loginProbe: createLoginProbe(),
+        });
+        media = {
+          approved: result.autoReview.approved,
+          scheduled: result.scheduling.scheduled.length,
+          dispatched: result.dispatched,
+          login: result.login
+            ? {
+                checked: result.login.checked,
+                missing: result.login.results
+                  .filter((item) => item.status === "missing")
+                  .map((item) => item.platform),
+                unknown: result.login.results
+                  .filter((item) => item.status === "unknown")
+                  .map((item) => item.platform),
+              }
+            : null,
+          errors: result.errors,
+        };
+        if (result.autoReview.approved > 0) {
+          console.log(stamp(), "自动通过需求：", result.autoReview.approved, "条");
+        }
+        if (result.scheduling.scheduled.length > 0) {
           console.log(
             stamp(),
-            "发布超时重试：",
-            outcome.episodeId,
-            `${outcome.staleRetried} 条`,
+            "自动排期：",
+            result.scheduling.scheduled
+              .map((item) => `${item.episodeId} → ${item.publishAt}`)
+              .join("，"),
           );
         }
+        if (result.dispatched > 0) {
+          console.log(stamp(), "自动发布期数：", result.dispatched);
+        }
+        for (const outcome of result.outcomes) {
+          if (outcome.staleRetried > 0) {
+            console.log(
+              stamp(),
+              "发布超时重试：",
+              outcome.episodeId,
+              `${outcome.staleRetried} 条`,
+            );
+          }
+        }
+      } catch (error) {
+        console.log(stamp(), "运营循环失败：", error);
       }
-    } catch (error) {
-      console.log(stamp(), "运营循环失败：", error);
     }
 
     let assembly: unknown = null;
@@ -509,130 +609,150 @@ async function tickOnce(): Promise<void> {
     }
 
     let comments: unknown = null;
-    try {
-      const result = await collectOwnComments(handle.db, ownerActor);
-      comments = {
-        status: result.status,
-        worksScanned: result.worksScanned,
-        commentsFound: result.commentsFound,
-        leadsCreated: result.leadsCreated,
-        duplicates: result.duplicates,
-        reason: result.reason,
-      };
-      if (result.status === "ok" && result.leadsCreated > 0) {
-        console.log(stamp(), "评论入线索：", result.leadsCreated, "条");
+    if (mediaPaused) {
+      comments = { status: "skipped", reason: "自媒体发布与登录检测范围已暂停" };
+      console.log(stamp(), "自媒体范围已暂停，跳过评论收集");
+    } else {
+      try {
+        const result = await collectOwnComments(handle.db, ownerActor);
+        comments = {
+          status: result.status,
+          worksScanned: result.worksScanned,
+          commentsFound: result.commentsFound,
+          leadsCreated: result.leadsCreated,
+          duplicates: result.duplicates,
+          reason: result.reason,
+        };
+        if (result.status === "ok" && result.leadsCreated > 0) {
+          console.log(stamp(), "评论入线索：", result.leadsCreated, "条");
+        }
+      } catch (error) {
+        // collectOwnComments 自己会把桥接失败记成 failed；这里只兜底未预期错误。
+        console.log(stamp(), "评论读取失败：", error);
       }
-    } catch (error) {
-      // collectOwnComments 自己会把桥接失败记成 failed；这里只兜底未预期错误。
-      console.log(stamp(), "评论读取失败：", error);
     }
 
     // 作品数据自动采集（ADR-084）：每天固定窗口跑一轮，最多 5 个作品；
     // 每个作品每天最多一次，已有人工登记的不覆盖。
     let metricsCollect: unknown = null;
-    try {
-      const result = await runAutoMetricCollectTick(handle.db, ownerActor);
-      if (result) {
-        metricsCollect = {
-          status: result.status,
-          attempted: result.attempted,
-          collected: result.collected,
-          skipped: result.skipped,
-          failed: result.failed,
-          reason: result.reason,
-          works: result.works.slice(0, 10),
-        };
-        if (result.collected > 0) {
-          console.log(stamp(), "作品数据自动采集：", result.collected, "条");
-        } else if (result.status === "skipped" && result.reason) {
-          console.log(stamp(), "作品数据自动采集跳过：", result.reason);
+    if (metricsPaused) {
+      metricsCollect = { status: "skipped", reason: "作品数据采集范围已暂停" };
+      console.log(stamp(), "指标范围已暂停，跳过图文作品数据采集");
+    } else {
+      try {
+        const result = await runAutoMetricCollectTick(handle.db, ownerActor);
+        if (result) {
+          metricsCollect = {
+            status: result.status,
+            attempted: result.attempted,
+            collected: result.collected,
+            skipped: result.skipped,
+            failed: result.failed,
+            reason: result.reason,
+            works: result.works.slice(0, 10),
+          };
+          if (result.collected > 0) {
+            console.log(stamp(), "作品数据自动采集：", result.collected, "条");
+          } else if (result.status === "skipped" && result.reason) {
+            console.log(stamp(), "作品数据自动采集跳过：", result.reason);
+          }
         }
+      } catch (error) {
+        // 自动采集失败不能拖垮主 tick；人工登记与其它运营动作照常。
+        console.log(stamp(), "作品数据自动采集失败：", error);
+        metricsCollect = {
+          status: "failed",
+          attempted: 0,
+          collected: 0,
+          skipped: 0,
+          failed: 0,
+          reason: String(error).slice(0, 200),
+          works: [],
+        };
       }
-    } catch (error) {
-      // 自动采集失败不能拖垮主 tick；人工登记与其它运营动作照常。
-      console.log(stamp(), "作品数据自动采集失败：", error);
-      metricsCollect = {
-        status: "failed",
-        attempted: 0,
-        collected: 0,
-        skipped: 0,
-        failed: 0,
-        reason: String(error).slice(0, 200),
-        works: [],
-      };
     }
 
     // 视频指标自动采集（ADR-101）：沿用同一个 05:20 窗口，独立 last_run；
     // 只读已登记发布的视频，视频号 / B站 本期如实 skipped。
     let videoMetricsCollect: unknown = null;
-    try {
-      const result = await runAutoVideoMetricCollectTick(handle.db, ownerActor);
-      if (result) {
-        videoMetricsCollect = {
-          status: result.status,
-          attempted: result.attempted,
-          collected: result.collected,
-          skipped: result.skipped,
-          failed: result.failed,
-          reason: result.reason,
-          works: result.works.slice(0, 10),
-        };
-        if (result.collected > 0) {
-          console.log(stamp(), "视频数据自动采集：", result.collected, "条");
-        } else if (result.status === "skipped" && result.reason) {
-          console.log(stamp(), "视频数据自动采集跳过：", result.reason);
+    if (metricsPaused) {
+      videoMetricsCollect = { status: "skipped", reason: "作品数据采集范围已暂停" };
+      console.log(stamp(), "指标范围已暂停，跳过视频作品数据采集");
+    } else {
+      try {
+        const result = await runAutoVideoMetricCollectTick(handle.db, ownerActor);
+        if (result) {
+          videoMetricsCollect = {
+            status: result.status,
+            attempted: result.attempted,
+            collected: result.collected,
+            skipped: result.skipped,
+            failed: result.failed,
+            reason: result.reason,
+            works: result.works.slice(0, 10),
+          };
+          if (result.collected > 0) {
+            console.log(stamp(), "视频数据自动采集：", result.collected, "条");
+          } else if (result.status === "skipped" && result.reason) {
+            console.log(stamp(), "视频数据自动采集跳过：", result.reason);
+          }
         }
+      } catch (error) {
+        // 视频采集失败不能拖垮图文采集、发布与其它运营动作。
+        console.log(stamp(), "视频数据自动采集失败：", error);
+        videoMetricsCollect = {
+          status: "failed",
+          attempted: 0,
+          collected: 0,
+          skipped: 0,
+          failed: 0,
+          reason: String(error).slice(0, 200),
+          works: [],
+        };
       }
-    } catch (error) {
-      // 视频采集失败不能拖垮图文采集、发布与其它运营动作。
-      console.log(stamp(), "视频数据自动采集失败：", error);
-      videoMetricsCollect = {
-        status: "failed",
-        attempted: 0,
-        collected: 0,
-        skipped: 0,
-        failed: 0,
-        reason: String(error).slice(0, 200),
-        works: [],
-      };
     }
 
     // 费用统一采集（ADR-117）：每 10 分钟通过本机桥接读取 DeepSeek 用量页
     // 背后的三个官方只读接口，写逐日逐模型与汇总快照。失败保留上次数据，
     // 由读取层标 stale 与原因；不写 0 假数，不影响发布 / 装配等其它动作。
     let modelCost: unknown = null;
-    try {
-      const result = await runModelCostUsageTick(handle.db, ownerActor);
-      modelCost = {
-        status: result.status,
-        reason: result.reason,
-        capturedAt: result.capturedAt,
-        balanceFen: result.balanceFen,
-        cumulativeCostFen: result.cumulativeCostFen,
-        periodCostFen: result.periodCostFen,
-        periodRequests: result.periodRequests,
-        periodTokens: result.periodTokens,
-        snapshotCount: result.snapshotCount,
-      };
-      if (result.status === "ok") {
-        console.log(
-          stamp(),
-          "费用采集：",
-          `余额 ${result.balanceFen ?? "—"} 分`,
-          `累计 ${result.cumulativeCostFen ?? "—"} 分`,
-          `近 30 天 ${result.periodCostFen ?? "—"} 分`,
-          `${result.periodRequests ?? "—"} 次请求`,
-        );
-      } else {
-        console.log(stamp(), "费用采集跳过 / 失败：", result.reason);
+    if (costPaused) {
+      modelCost = { status: "skipped", reason: "费用采集范围已暂停" };
+      console.log(stamp(), "费用采集范围已暂停，跳过本轮");
+    } else {
+      try {
+        const result = await runModelCostUsageTick(handle.db, ownerActor);
+        modelCost = {
+          status: result.status,
+          reason: result.reason,
+          capturedAt: result.capturedAt,
+          balanceFen: result.balanceFen,
+          cumulativeCostFen: result.cumulativeCostFen,
+          periodCostFen: result.periodCostFen,
+          periodRequests: result.periodRequests,
+          periodTokens: result.periodTokens,
+          snapshotCount: result.snapshotCount,
+        };
+        if (result.status === "ok") {
+          console.log(
+            stamp(),
+            "费用采集：",
+            `余额 ${result.balanceFen ?? "—"} 分`,
+            `累计 ${result.cumulativeCostFen ?? "—"} 分`,
+            `近 30 天 ${result.periodCostFen ?? "—"} 分`,
+            `${result.periodRequests ?? "—"} 次请求`,
+          );
+        } else {
+          console.log(stamp(), "费用采集跳过 / 失败：", result.reason);
+        }
+      } catch (error) {
+        // 采集失败不能拖垮主 tick；页面会显示运行记录与上次成功数据。
+        console.log(stamp(), "费用采集失败：", error);
+        modelCost = {
+          status: "failed",
+          reason: String(error).slice(0, 200),
+        };
       }
-    } catch (error) {
-      // 采集失败不能拖垮主 tick；页面会显示运行记录与上次成功数据。
-      console.log(stamp(), "费用采集失败：", error);
-      modelCost = {
-        status: "failed",
-        reason: String(error).slice(0, 200),
-      };
     }
 
     // 数据反馈（ADR-096）：每周固定窗口跑一次，默认周一 06:30；同一天只保留一份结果。
@@ -688,10 +808,14 @@ async function tickOnce(): Promise<void> {
       console.log(stamp(), "待发表提醒失败：", error);
     }
 
-    try {
-      await snapshot();
-    } catch (error) {
-      console.log(stamp(), "快照失败：", error);
+    if (xianyuPaused) {
+      console.log(stamp(), "闲鱼已永久停用，跳过排名快照");
+    } else {
+      try {
+        await snapshot();
+      } catch (error) {
+        console.log(stamp(), "快照失败：", error);
+      }
     }
 
     // 保活检查放在主业务之后、写 status 之前：失败只记录，不影响上面的 tick。
@@ -732,6 +856,15 @@ async function tickOnce(): Promise<void> {
     tickCount += 1;
     writeStatus(handle.db, {
       ownerSub: ownerActor.sub,
+      paused: false,
+      platformPause: pause,
+      platformScopes: platformScopeSummary(pause),
+      run: {
+        outcome: skippedThisTick.length > 0 ? "ok with paused scopes" : "ok",
+        at: stamp(),
+        reason: null,
+        skipped: skippedThisTick,
+      },
       publishMode: settings.publishMode,
       autoReviewEnabled: autoReviewSettings.enabled,
       commentsEnabled: settings.commentsEnabled,

@@ -1,7 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readOptionalJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
-import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
+import { assertPlatformScopeAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 import { collectStructureSamples } from "@/modules/structure";
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   try {
     await readOptionalJsonBody(request);
     const db = getDb();
-    assertPlatformAutomationAllowed(db);
+    assertPlatformScopeAllowed(db, "media");
     return ok(await collectStructureSamples(db, toActor(session!)));
   } catch (error) {
     return fromError(error);

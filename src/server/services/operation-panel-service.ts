@@ -45,7 +45,7 @@ import {
 } from "@/modules/delivery";
 import { costDashboard } from "@/modules/model-cost";
 
-import { readPlatformPause } from "./platform-pause-service";
+import { isScopePaused, readPlatformPause } from "./platform-pause-service";
 
 /**
  * 组装河系抽屉需要的节点数据（ADR-120）。
@@ -135,8 +135,8 @@ export async function buildDeliveryPanelData(
     overview: deliveryOverview(db, ownerSub, now),
     attribution: orderAttributionOverview(db, ownerSub),
     listingAssets: await fetchListingAssetOverview(db, ownerSub, {
-      skipPlatform: pause.active,
-      skipPlatformReason: "平台自动化已暂停，未读取在售列表",
+      skipPlatform: isScopePaused(pause, "xianyu"),
+      skipPlatformReason: "闲鱼已永久停用，未读取在售列表",
     }),
     costs: costDashboard(db, ownerSub, now),
   };

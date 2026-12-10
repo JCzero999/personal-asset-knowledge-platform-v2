@@ -17,7 +17,7 @@ import { COST_CATEGORY_LABELS } from "@/lib/delivery";
 import { hasPermission } from "@/server/authz";
 import { getDb } from "@/server/db/client";
 import { requireSession } from "@/server/session";
-import { readPlatformPause } from "@/server/services/platform-pause-service";
+import { isScopePaused, readPlatformPause } from "@/server/services/platform-pause-service";
 import { listVocabulary } from "@/server/services/vocabulary-service";
 
 export const runtime = "nodejs";
@@ -75,8 +75,8 @@ export default async function DeliveryPage() {
   const overview = deliveryOverview(db, session.sub, now);
   const attribution = orderAttributionOverview(db, session.sub);
   const listingAssets = await fetchListingAssetOverview(db, session.sub, {
-    skipPlatform: pause.active,
-    skipPlatformReason: "平台自动化已暂停，未读取在售列表",
+    skipPlatform: isScopePaused(pause, "xianyu"),
+    skipPlatformReason: "闲鱼已永久停用，未读取在售列表",
   });
   const analysis = overview.analysis;
   const costOverview = modelCostSummary(db, session.sub, now);

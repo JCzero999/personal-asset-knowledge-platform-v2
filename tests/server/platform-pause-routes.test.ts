@@ -4,10 +4,11 @@ import { openDatabase, type DatabaseHandle } from "@/server/db/client";
 import { setPlatformPause } from "@/server/services/platform-pause-service";
 
 /**
- * 应用侧平台入口的暂停行为（ADR-124）。
+ * 应用侧平台入口的暂停行为（ADR-124 / ADR-125）。
  *
- * 暂停时发布 / 订单同步 / 雷达 / 登录检测等入口统一 503 + 中文提示；
- * 只读快照与本地页面数据不受影响。关闭开关后入口恢复原有降级行为。
+ * 默认只停闲鱼：订单同步等闲鱼入口 503，雷达 / 媒体入口照常；
+ * 打开对应范围后只有该范围拒绝。全局总开关打开时全部 503。
+ * 只读快照与本地页面数据不受影响。
  */
 
 const state = vi.hoisted(() => ({
@@ -55,6 +56,12 @@ function request(url: string): Request {
   return new Request(url, { method: "POST" });
 }
 
+async function errorCode(response: Response): Promise<{ code: string; message: string }> {
+  expect(response.status).toBe(503);
+  const body = (await response.json()) as { error: { code: string; message: string } };
+  return body.error;
+}
+
 beforeEach(() => {
   handle = openDatabase({ file: ":memory:" });
   state.db = handle.db;
@@ -65,21 +72,14 @@ afterEach(() => {
   handle.close();
 });
 
-describe("应用侧平台入口在暂停时拒绝", () => {
-  it("默认暂停：订单同步 / 雷达 / 登录检测都返回 503 与中文提示", async () => {
-    for (const call of [
-      () => syncOrdersRoute(),
-      () => collectRadarRoute(request("http://localhost/api/admin/radar/collect")),
-      () => refreshLoginStatus(),
-    ]) {
-      const response = await call();
-      expect(response.status).toBe(503);
-      const body = (await response.json()) as {
-        error: { code: string; message: string };
-      };
-      expect(body.error.code).toBe("PLATFORM_PAUSED");
-      expect(body.error.message).toContain("平台自动化已暂停");
-    }
+describe("应用侧平台入口按范围暂停", () => {
+  it("默认只停闲鱼：订单同步 503，雷达入口照常", async () => {
+    const orders = await errorCode(await syncOrdersRoute());
+    expect(orders.code).toBe("PLATFORM_PAUSED");
+    expect(orders.message).toContain("闲鱼已永久停用");
+
+    const radar = await collectRadarRoute(request("http://localhost/api/admin/radar/collect"));
+    expect(radar.status).toBe(200);
   });
 
   it("暂停时只读登录快照仍返回 200，本地数据不受影响", async () => {
@@ -89,11 +89,40 @@ describe("应用侧平台入口在暂停时拒绝", () => {
     expect(Array.isArray(body.items)).toBe(true);
   });
 
-  it("关闭开关后入口恢复：没配闲鱼工具时订单同步按 skipped 降级", async () => {
+  it("媒体范围打开后登录检测 503，雷达仍照常", async () => {
+    setPlatformPause(handle.db, {
+      active: true,
+      reason: "暂停媒体发布",
+      by: "tester",
+      scope: "media",
+    });
+
+    const login = await errorCode(await refreshLoginStatus());
+    expect(login.code).toBe("PLATFORM_PAUSED");
+    expect(login.message).toContain("自媒体发布与登录检测");
+
+    const radar = await collectRadarRoute(request("http://localhost/api/admin/radar/collect"));
+    expect(radar.status).toBe(200);
+  });
+
+  it("全局总开关打开时雷达也 503", async () => {
+    setPlatformPause(handle.db, {
+      active: true,
+      reason: "应急全停",
+      by: "tester",
+    });
+    const radar = await errorCode(
+      await collectRadarRoute(request("http://localhost/api/admin/radar/collect")),
+    );
+    expect(radar.code).toBe("PLATFORM_PAUSED");
+  });
+
+  it("显式恢复闲鱼范围后订单同步恢复：没配闲鱼工具时按 skipped 降级", async () => {
     setPlatformPause(handle.db, {
       active: false,
-      reason: "单测恢复分支",
+      reason: "单测恢复闲鱼分支",
       by: "tester",
+      scope: "xianyu",
     });
 
     const response = await syncOrdersRoute();

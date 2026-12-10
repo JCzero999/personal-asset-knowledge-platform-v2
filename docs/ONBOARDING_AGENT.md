@@ -42,7 +42,7 @@
 | Logto | 3001（控制台 3002） | 身份登录 | `docker compose -f infra/logto/docker-compose.yml up -d` | `AUTH_MODE=logto` 时无法登录；`mock` 模式不受影响 |
 | 运营循环 | 无端口 | 每 10 分钟一轮：订单、需求、发布、采集、成本 | `npm run ops:loop`，或 `scripts/autostart.ps1` | 自动运营停止；页面手用照常 |
 | 保活看门狗 | 无端口 | 每 10 分钟检查运营循环心跳，连续失败提醒 | `npm run ops:watchdog`，或 `scripts/autostart.ps1` | 循环停了没人提醒 |
-| 平台自动化暂停开关 | 无端口 | `settings.ops:platform-pause`；默认暂停，暂停时所有平台侧动作拒绝执行 | `npm run ops:pause -- --status` / `--on` / `--off` | 数据库不可读时按暂停处理；只在主人明确同意后 `--off` |
+| 平台自动化暂停开关 | 无端口 | `settings.ops:platform-pause`；全局总开关 + `xianyu` / `media` / `metrics` / `radar` / `news` / `cost` 六个范围。默认只停闲鱼（永久），其余运行 | `npm run ops:pause -- --status` / `--on [--scope]` / `--off [--scope]` | 数据库不可读 / JSON 损坏时按全部范围暂停；只在主人明确同意后恢复对应范围 |
 | SQLite | 无端口 | 全部业务数据 `data/app.db` | 首次访问自动建库并迁移 | 全站不可用 |
 
 一次拉起本机依赖（不含 9000 闲鱼工具）：
@@ -68,9 +68,11 @@ powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
 | `npm run media:login` | 在 ego lite 的 `media-publish` Space 打开小红书 / 公众号登录页 |
 | `npm run ops:loop` | 前台启动运营循环（看日志用） |
 | `npm run ops:watchdog` | 前台启动看门狗 |
-| `npm run ops:pause -- --status` | 查看平台自动化是否暂停、原因、时间与操作者 |
-| `npm run ops:pause -- --on --reason "..."` | 暂停所有平台侧自动化；默认状态已经是暂停 |
-| `npm run ops:pause -- --off --reason "..."` | 恢复平台自动化；必须主人明确同意后再执行 |
+| `npm run ops:pause -- --status` | 查看全局总开关、各范围是否暂停、原因、时间与操作者 |
+| `npm run ops:pause -- --on --reason "..."` | 打开全局总开关，暂停所有平台侧自动化 |
+| `npm run ops:pause -- --off --reason "..."` | 关闭全局总开关；各范围按自己的开关运行，闲鱼仍永久暂停 |
+| `npm run ops:pause -- --on --scope media --reason "..."` | 只暂停一个范围（`xianyu` / `media` / `metrics` / `radar` / `news` / `cost`） |
+| `npm run ops:pause -- --off --scope media --reason "..."` | 只恢复一个范围；恢复闲鱼必须主人明确同意并知道处罚期风险 |
 | `npm run xianyu:auth` | 用 `.env.local` 的账号密码重新初始化闲鱼 token |
 | `npm run xianyu:page-login` | 把现有闲鱼 token 写进 ego lite 的工具页面 |
 | `npm run admin:grant -- <sub>` | 离线恢复某个 Logto 账号的 owner / admin 角色 |
@@ -590,9 +592,9 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 10. **不把 `skipped` 写成成功。** 缺配置、未登录、页面改版都如实记录原因。
 11. **一次只让一个进程迁移数据库。** 迁移前自动备份，迁移后跑 `npm run doctor`。
 12. **不开始阶段 6。** 阶段 0–5 已结束；后续工作以 `docs/20_FOLLOWUP_BLUEPRINT.md` 与 `plan.md` 为准。
-13. **平台自动化默认关闭。** 任何会代替主人在第三方平台账号上执行动作的功能，默认关闭；上线前必须经主人书面同意，并在文档登记。详见 `docs/INCIDENTS.md` 第一条。
-14. **对外动作默认人工确认。** 发布、评论、登录、抓取默认人工触发或人工确认；自动化只做本地整理、素材准备、人工一键确认后的单次执行。暂停开关打开时，不要用任何脚本绕过它去连平台。
-15. **风控优先于人效。** 频率、间隔、账号健康这类平台风控判断优先于效率；宁可少做、晚做，也不赌账号。恢复自动化只走 `npm run ops:pause -- --off`，并先人工小流量验证。
+13. **平台自动化默认关闭。** 任何会代替主人在第三方平台账号上执行动作的功能，默认关闭；上线前必须经主人书面同意，并在文档登记。详见 `docs/INCIDENTS.md` 第一条与 ADR-125。
+14. **对外动作默认人工确认。** 发布、评论、登录、抓取默认人工触发或人工确认；自动化只做本地整理、素材准备、人工一键确认后的单次执行。对应范围暂停时，不要用任何脚本绕过它去连平台。
+15. **风控优先于人效。** 频率、间隔、账号健康这类平台风控判断优先于效率；宁可少做、晚做，也不赌账号。恢复自动化只走 `npm run ops:pause -- --off --scope <范围>`（恢复闲鱼另需主人明确同意），并先人工小流量验证。
 
 ---
 
@@ -609,7 +611,7 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 8. **迁移到新机器时**先读 §2，备份 `data/` 与 `.env.local`，按 §2.4 顺序启动，再跑 §2.5 逐项验证。
 9. **任务记录写三处**：变更写 `docs/05_CHANGELOG.md`；新决定写 `docs/03_DECISIONS.md` 的 ADR；进度写 `plan.md` 的「后续工作」。反复踩的坑写 `solutions.md`。
 10. **卡住时不要硬改细节。** 同一处改 ≥3 次、两个方案互掐、规则越加越乱，按 `AGENTS.md` 的【卡点】格式输出升维报告。
-11. **动平台前先看事故记录。** 先读 `docs/INCIDENTS.md` 与 `npm run ops:pause -- --status`；开关打开时不要恢复媒体桥 / 运营循环的平台动作，也不要用别的脚本绕过。
+11. **动平台前先看事故记录。** 先读 `docs/INCIDENTS.md` 与 `npm run ops:pause -- --status`；对应范围暂停时不要恢复媒体桥 / 运营循环的平台动作，也不要用别的脚本绕过。闲鱼范围默认永久暂停，恢复必须主人明确同意。
 
 ---
 

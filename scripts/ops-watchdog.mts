@@ -35,7 +35,8 @@ const INTERVAL_MS = 10 * 60 * 1000;
 const NOTIFIERS = createOpsNotifiersFromEnv({ historyFile: ALERT_HISTORY });
 
 /**
- * 开关以数据库为准；数据库打不开时退回上一轮 status.json 的 paused 标记。
+ * 只认全局总开关（ADR-125）：按范围暂停时运营循环仍会跑、心跳照常更新，
+ * 不需要靠暂停来压住告警。数据库打不开时退回上一轮 status.json 的 paused 标记。
  * 两处都读不到时按「未暂停」走原有心跳判断，不掩盖真实故障。
  */
 function platformPaused(): boolean {

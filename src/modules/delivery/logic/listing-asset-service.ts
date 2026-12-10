@@ -10,6 +10,10 @@ import {
   revenueEntries,
 } from "@/server/db/schema";
 import { writeAudit } from "@/server/services/audit-service";
+import {
+  isScopePaused,
+  readPlatformPause,
+} from "@/server/services/platform-pause-service";
 
 import { normalizeListingTitle, orderTitleFromNote } from "./order-mapping";
 import { xianyuFetch, type XianyuAuth } from "./xianyu-auth";
@@ -692,10 +696,14 @@ export async function fetchListingAssetOverview(
     skipPlatformReason?: string;
   } = {},
 ): Promise<ListingAssetOverview> {
-  if (options.skipPlatform) {
+  // 闲鱼范围永久暂停（ADR-125）：调用方没有明确传 skipPlatform 时也直接降级，
+  // 不读本机闲鱼工具，只用订单里出现过的商品与已关联记录。
+  const skipPlatform =
+    options.skipPlatform ?? isScopePaused(readPlatformPause(db), "xianyu");
+  if (skipPlatform) {
     return listListingAssetOverview(db, ownerSub, {
       onSaleItems: [],
-      onSaleReason: options.skipPlatformReason ?? "平台自动化已暂停，未读取在售列表",
+      onSaleReason: options.skipPlatformReason ?? "闲鱼已永久停用，未读取在售列表",
     });
   }
   const onSale = await readOnSaleItems({

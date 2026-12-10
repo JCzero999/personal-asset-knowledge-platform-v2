@@ -1,3 +1,16 @@
+## 2026-12-10（闲鱼永久停用范围化：按平台组暂停 + 其他渠道恢复自动化）
+
+- 问题：主人提供闲鱼官方处罚通知，确认账号被永久限制（商品留言风险信息 + 注册 / 使用环境安全风险；删除个人主页信息，禁止发布 / 购买 / 私聊 / 留言）。ADR-124 的单一全局开关无法既停闲鱼又恢复其他渠道。见 ADR-125 / `docs/INCIDENTS.md` 第一条「进展」。
+- 开关：`settings.ops:platform-pause` 升级为 `{active, reason, since, by, scopes}`，`scopes` 含 `xianyu` / `media` / `metrics` / `radar` / `news` / `cost`。默认全局关、闲鱼永久暂停、其余运行；旧版 `{active:true}` 行读取时收窄为只停闲鱼；行缺失按默认值，JSON 损坏 / 读取失败按全部范围暂停。仍是明文 JSON。
+- 命令：`npm run ops:pause -- --status` 输出全局与各范围生效状态；`--on/--off` 不传 `--scope` 操作全局总开关，`--scope <范围>` 只改该范围；原因必填；恢复闲鱼会打印处罚期风险提示。
+- 运营循环：全局总开关打开时保持整轮停摆；否则按范围跳过——闲鱼 token 续期 / 订单同步 / 排名快照、媒体发布 / 排期 / 登录检测 / 评论、指标 / 视频指标、雷达 / 需求采集 / 内容抓取、AI 热点、费用采集各自独立。`status.json` 新增 `platformPause`、`platformScopes` 与 `run.skipped`，`paused` 只表示全局总开关。
+- 媒体桥：暂停门按工单路径判范围，`/xianyu/page-login` 只受闲鱼范围约束，发布 / 登录检测 / 评论 / 视频草稿 / 结构样本受媒体范围约束，指标 / 雷达 / 内容抓取 / 费用各自独立；`/health` 与 `--check` 返回 `platformScopes`；`--login` 走媒体范围，`--xianyu-page-login` 走闲鱼范围；数据库读不到时全部拒绝。
+- 应用侧：订单同步、闲鱼上架、闲鱼重新登录、在售列表走 `xianyu`；发布 / 重发 / 登录检测 / 评论 / 视频草稿 / 结构样本走 `media`；雷达 / 需求采集 / 内容抓取走 `radar`；AI 热点走 `news`；费用采集走 `cost`。`syncOrders` 与 `fetchListingAssetOverview` 在闲鱼暂停时也直接降级，不调用本机闲鱼工具。
+- 看门狗：只认全局总开关；范围暂停时循环仍跑、心跳照常，不误报。
+- 文案审计（只读，未改）：`src/lib/generated-pack.ts` 把 `- 公开链接：<sourceUrl>` 写进知识包正文，`stripGenerationMeta` 未过滤该行，会随 `media_copies.body` 自动发到小红书 / 抖音 / 公众号；闲鱼商品描述含「下载链接」字样；模型提示与桥接工单没有统一引流词过滤。清单与建议写入 `docs/INCIDENTS.md`，由主人拍板。
+- 文档：新增 ADR-125；ADR-124 标注范围化修订；`docs/INCIDENTS.md` 追加上述进展与审计表；`docs/ONBOARDING_AGENT.md` §1.2 / §5 / §6 与 `plan.md`「后续工作」同步。
+- 验证：`VACUUM INTO` 副本库跑 `ops:pause` 全部范围切换，`--status` 显示闲鱼暂停 / 其余运行；副本上 `syncOrders` 返回 skipped 且未调用底层 fetch，桥接 `/xianyu/page-login` 503、`/publish` / `/radar/collect` / `/model-cost/usage` 放行。未连接任何第三方平台、未打开 ego 页面、未恢复媒体 / 闲鱼进程、未改正式库。单测新增 / 更新 4 个文件，`typecheck`、`lint`（0 error）、全量测试与 `NEXT_DIST_DIR=.next-build build` 通过。不 push。
+
 ## 2026-12-10（平台账号永久禁用事件：全局自动化暂停开关 + 重大失误文档）
 
 - 问题：一个平台账号被永久禁用（平台与通知原文待主人补充）。此前系统在自动发布、自动排期、评论收集、登录态检测、多平台雷达、闲鱼 token 续期与 ego 自动填表发布上都有无人值守动作，功能跑通不能替代账号安全判断。见 ADR-124 / `docs/INCIDENTS.md`。

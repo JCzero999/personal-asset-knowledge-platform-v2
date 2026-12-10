@@ -1,7 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
-import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
+import { assertPlatformScopeAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 import { collectStructureArticle } from "@/modules/structure";
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
 
   try {
     const db = getDb();
-    assertPlatformAutomationAllowed(db);
+    assertPlatformScopeAllowed(db, "media");
     const body = (await readJsonBody(request)) as { url?: unknown };
     return ok(
       await collectStructureArticle(db, toActor(session!), body.url),

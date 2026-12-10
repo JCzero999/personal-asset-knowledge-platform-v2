@@ -5780,7 +5780,7 @@ ADR-116 让词云随盘旋转、远侧降透明并避开黑洞，但词云本身
 
 ## ADR-124｜平台账号处罚事件：全局自动化暂停开关与重大失误文档
 
-- 状态：已采纳（2026-12-10）
+- 状态：已采纳（2026-12-10）；范围化修订见 ADR-125（2026-12-10）
 - 关联：`docs/INCIDENTS.md` 第一条、`docs/ONBOARDING_AGENT.md` §5、ADR-068 / ADR-074 / ADR-083 / ADR-084 / ADR-098 / ADR-102 / ADR-107 / ADR-114 / ADR-117 / ADR-123。相关文件：`src/server/services/platform-pause-service.ts`、`src/modules/media/logic/bridge-pause.ts`、`scripts/ops-pause.mts`、`scripts/ops-loop.mts`、`scripts/ops-watchdog.mts`、`scripts/media-bridge.mts`、`src/server/demand-collect-worker-runtime.ts`、平台侧 API 路由、`package.json`
 
 ### 背景
@@ -5812,3 +5812,42 @@ ADR-116 让词云随盘旋转、远侧降透明并避开黑洞，但词云本身
 ### 不做
 
 不删除或改写历史事故条目；不自动判断平台处罚是否解除；不在暂停期间用任何脚本绕过开关去登录、发布、评论、抓取或刷新 token；不改发布 / 评论 / 雷达 / 费用等业务规则；不新增数据库迁移；不恢复任何媒体 / 闲鱼进程；不 push 远程仓库；不开始阶段 6。
+
+## ADR-125｜平台自动化暂停范围化：闲鱼永久停用，其他渠道恢复
+
+- 状态：已采纳（2026-12-10）
+- 关联：ADR-124、`docs/INCIDENTS.md` 第一条、`docs/ONBOARDING_AGENT.md` §1.2 / §5 / §6、`plan.md`、`docs/05_CHANGELOG.md`。相关文件：`src/server/services/platform-pause-service.ts`、`src/modules/media/logic/bridge-pause.ts`、`scripts/ops-pause.mts`、`scripts/ops-loop.mts`、`scripts/ops-watchdog.mts`、`scripts/media-bridge.mts`、`scripts/xianyu-auth-bootstrap.mts`、`src/server/demand-collect-worker-runtime.ts`、`src/modules/delivery/logic/order-sync.ts`、`src/modules/delivery/logic/listing-asset-service.ts`、平台侧 API 路由。
+
+### 背景
+
+2026-12-10 主人提供闲鱼官方处罚通知原文：商品留言存在站外引流 / 垃圾广告等风险信息；平台判定注册环境与使用环境存在严重安全风险、干扰正常交易秩序；处罚为永久限制闲鱼权限（删除个人主页信息，禁止发布、购买、私聊、留言），闲气值扣到 0，全部商品被删除。主人判断问题出在闲鱼侧（疑似闲鱼管家类自动化工具的环境指纹 / 自动留言文案），其他渠道（抖音 / 小红书 / 公众号）的 ego 发布是模拟真人点击，不做违规内容就不应受影响。主人明确指示：**闲鱼继续禁用；其他渠道的自动化重新打开。**
+
+ADR-124 的单一全局开关只能「全停 / 全放」，无法表达这个决定；继续用全局暂停会让没有违规的渠道陪跑停摆，直接关闭全局开关又会顺带恢复闲鱼。
+
+### 决策
+
+1. **开关升级为「全局总开关 + 六个范围」。** `settings.ops:platform-pause` 的新结构为 `{active, reason, since, by, scopes}`，`scopes` 固定包含 `xianyu` / `media` / `metrics` / `radar` / `news` / `cost`，每项为 `{active, reason, since, by}`。任一生效 = 全局 `active=true` 或该范围 `active=true`。仍是明文 JSON，供没有 `SETTINGS_ENC_KEY` 的进程直接读取。
+2. **默认值与主人决定一致。** 缺行时：全局总开关关；`xianyu` 永久暂停（原因写 2026-12-10 处罚事件）；`media` / `metrics` / `radar` / `news` / `cost` 运行。全局总开关关闭、`xianyu` 范围打开 = 只禁闲鱼。
+3. **旧行按新决定收窄。** 旧版只有 `{active,reason,since,by}` 的行在读取时映射为「全局关、闲鱼暂停、其余运行」，保留旧原因、时间与操作者；不把那次应急全停静默继承为永久全平台暂停。新结构写回后按 `scopes` 逐项判断。
+4. **fail-closed 只针对不确定状态。** 行缺失按第 2 条默认值；读取失败、JSON 损坏、全局或范围字段非法时，按「全部范围暂停」处理，不在数据不可信时继续对平台账号执行动作。
+5. **命令按范围切换。** `npm run ops:pause -- --status` 输出全局与每个范围的生效状态；`--on/--off` 不传 `--scope` 操作全局总开关，传 `--scope <范围>` 只改该范围；原因仍必填。`--off --scope xianyu` 保留但打印处罚期警告。
+6. **运营循环按范围跳过。** 全局总开关打开时保持 ADR-124 的整轮停摆；否则逐项判断：闲鱼范围暂停跳过 token 续期、订单同步、排名快照；媒体范围暂停跳过自动发布 / 排期 / 登录检测 / 评论收集；指标、雷达（含需求采集与内容抓取）、AI 热点、费用各自跳过自己的 tick。`status.json` 新增 `platformPause` 全量状态、`platformScopes` 逐范围生效状态与 `run.skipped` 清单，`paused` 只表示全局总开关。
+7. **媒体桥按工单路径判范围。** `/xianyu/page-login` 只受 `xianyu` 约束；`/publish`、`/login-status`、`/comments/collect`、`/video-draft`、`/structures/*` 受 `media` 约束；`/metrics/collect`、`/radar/collect` 与 `/capture/wechat`、`/model-cost/usage` 分别受 `metrics` / `radar` / `cost` 约束。`GET /health` 保持 200，并返回 `platformPaused` 与 `platformScopes`。`--login` 走媒体范围，`--xianyu-page-login` 走闲鱼范围。
+8. **应用侧入口按范围 503。** 订单同步、闲鱼上架、闲鱼重新登录、闲鱼在售列表走 `xianyu`；发布 / 重发 / 登录检测 / 评论 / 视频草稿 / 结构样本走 `media`；雷达、需求采集、内容抓取走 `radar`；AI 热点走 `news`；费用采集走 `cost`。只读快照、人工登记与本地生成不受影响。
+9. **交付模块自身也兜底。** `syncOrders` 在闲鱼范围暂停时直接返回 `skipped` 与「闲鱼已永久停用」，不调用本机闲鱼工具；`fetchListingAssetOverview` 未显式传 `skipPlatform` 时也按闲鱼范围自动降级，只读订单商品与已关联记录。
+10. **看门狗只认全局总开关。** 范围暂停时运营循环仍会跑、心跳照常更新；看门狗不应因为「闲鱼单独暂停」把心跳当成可忽略。数据库读不到时仍退回 `status.json.paused`。
+
+### 后果
+
+- 默认状态下闲鱼动作全部拒绝，抖音 / 小红书 / 公众号发布、指标、雷达、AI 热点与费用采集恢复运行；主人随时可以用全局总开关一键全停。
+- 恢复闲鱼是显式动作：`npm run ops:pause -- --off --scope xianyu --reason "..."`，且脚本会提示处罚期风险；系统不自动判断处罚是否解除。
+- 单测覆盖默认范围、旧行收窄、范围切换、全局总开关、损坏数据 fail-closed、入口 503 与桥接路径映射；副本库验证闲鱼入口 503、媒体 / 雷达 / 费用放行、`syncOrders` 不触发底层请求。
+- 不新增数据库迁移、不改业务表结构、不改发布 / 评论 / 雷达 / 费用规则；不连接第三方平台、不打开 ego 页面；不 push。
+
+### 文案审计（只读，不擅自改）
+
+审计发现一处会把站外链接带进自动发布正文的来源：`src/lib/generated-pack.ts` 的 `renderGeneratedPackMarkdown` 会把 `source.sourceUrl` 写成 `- 公开链接：https://...`；`src/modules/media/logic/episode-service.ts` 的 `stripGenerationMeta` 会去掉生成标记 / 来源需求 / 生成时间 / 使用模型 / 生成依据，但**没有去掉「公开链接」行**，该行会随知识包 → 一期 → `media_copies.body` 进入小红书 / 抖音 / 公众号自动发布。另有 `src/modules/studio/logic/xianyu-butler.ts` 的商品描述固定写「付款后按闲管家的自动发货设置发送下载链接」，`src/modules/studio/logic/listing-service.ts` 的交付地址由 `APP_URL` 生成。完整清单、风险等级与建议见 `docs/INCIDENTS.md` 同条「进展」。本次不修改任何文案。
+
+### 不做
+
+不自动判断平台处罚是否解除；不恢复闲鱼任何自动动作；不修改自动生成文案的引流策略（由主人拍板）；不删除或改写历史事故记录；不 push；不开始阶段 6。

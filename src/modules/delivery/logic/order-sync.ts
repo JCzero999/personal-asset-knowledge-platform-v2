@@ -1,6 +1,11 @@
 import { ConflictError } from "@/domain/errors";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
+import {
+  XIANYU_DISABLED_MESSAGE,
+  isScopePaused,
+  readPlatformPause,
+} from "@/server/services/platform-pause-service";
 import { addRevenueEntry } from "@/modules/studio";
 
 import { listAttributableListings } from "./order-attribution";
@@ -123,6 +128,11 @@ export async function syncOrders(
     unmatched: 0,
     createdOrders: [],
   };
+
+  // 闲鱼范围永久暂停（ADR-125）：不调用本机闲鱼工具，直接留痕跳过。
+  if (isScopePaused(readPlatformPause(db), "xianyu")) {
+    return { ...empty, reason: XIANYU_DISABLED_MESSAGE };
+  }
 
   let orders: BridgeOrder[];
   try {

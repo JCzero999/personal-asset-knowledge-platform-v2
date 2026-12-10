@@ -37,14 +37,14 @@ import { fileURLToPath } from "node:url";
 
 import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
 import { prepareEgoProxy, type ProxyMode } from "../src/modules/media/logic/ego-proxy";
-import {
-  BRIDGE_PAUSED_MESSAGE,
-  bridgePauseDecision,
-} from "../src/modules/media/logic/bridge-pause";
+import { bridgePauseDecision } from "../src/modules/media/logic/bridge-pause";
 import { openDatabase } from "../src/server/db/client";
 import {
-  DEFAULT_PLATFORM_PAUSE,
+  PLATFORM_SCOPES,
+  failClosedPlatformPause,
+  isScopePaused,
   readPlatformPause,
+  scopePausedMessage,
   type PlatformPauseState,
 } from "../src/server/services/platform-pause-service";
 import {
@@ -111,7 +111,7 @@ function readBridgePause(): PlatformPauseState {
   const file = configured ? resolve(ROOT, configured) : join(ROOT, "data", "app.db");
   try {
     if (!existsSync(file)) {
-      return { ...DEFAULT_PLATFORM_PAUSE, reason: "找不到数据库，按暂停处理" };
+      return failClosedPlatformPause("找不到数据库，按全部范围暂停处理");
     }
     const handle = openDatabase({ file, migrate: false });
     try {
@@ -120,7 +120,7 @@ function readBridgePause(): PlatformPauseState {
       handle.close();
     }
   } catch {
-    return { ...DEFAULT_PLATFORM_PAUSE, reason: "读取暂停开关失败，按暂停处理" };
+    return failClosedPlatformPause("读取暂停开关失败，按全部范围暂停处理");
   }
 }
 
@@ -4466,6 +4466,15 @@ async function main(): Promise<void> {
           platformPaused: pause.active,
           platformPauseReason: pause.reason,
           platformPauseSince: pause.since,
+          platformScopes: Object.fromEntries(
+            PLATFORM_SCOPES.map((scope) => [
+              scope,
+              {
+                active: isScopePaused(pause, scope),
+                reason: pause.scopes[scope].reason,
+              },
+            ]),
+          ),
           token: Boolean(TOKEN),
           ego: EGO,
           space: SPACE,
@@ -4596,8 +4605,8 @@ async function main(): Promise<void> {
 
   if (arg === "--xianyu-page-login") {
     const pause = readBridgePause();
-    if (pause.active) {
-      console.error(BRIDGE_PAUSED_MESSAGE, pause.reason ? `（原因：${pause.reason}）` : "");
+    if (isScopePaused(pause, "xianyu")) {
+      console.error(scopePausedMessage(pause, "xianyu"));
       process.exit(1);
     }
     const result = await syncXianyuToolPage();
@@ -4608,8 +4617,8 @@ async function main(): Promise<void> {
 
   if (arg === "--login") {
     const pause = readBridgePause();
-    if (pause.active) {
-      console.error(BRIDGE_PAUSED_MESSAGE, pause.reason ? `（原因：${pause.reason}）` : "");
+    if (isScopePaused(pause, "media")) {
+      console.error(scopePausedMessage(pause, "media"));
       process.exit(1);
     }
     const script = `
@@ -4659,6 +4668,15 @@ await task.handOff();
           platformPaused: pause.active,
           platformPauseReason: pause.reason,
           platformPauseSince: pause.since,
+          platformScopes: Object.fromEntries(
+            PLATFORM_SCOPES.map((scope) => [
+              scope,
+              {
+                active: isScopePaused(pause, scope),
+                reason: pause.scopes[scope].reason,
+              },
+            ]),
+          ),
           ego: EGO,
           space: SPACE,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),

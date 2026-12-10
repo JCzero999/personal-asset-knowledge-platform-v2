@@ -1,6 +1,6 @@
 import { getDb } from "@/server/db/client";
 import { fromError, ok } from "@/server/http/respond";
-import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
+import { assertPlatformScopeAllowed } from "@/server/services/platform-pause-service";
 import { syncOrders } from "@/modules/delivery";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -19,7 +19,7 @@ export async function POST() {
 
   try {
     const db = getDb();
-    assertPlatformAutomationAllowed(db);
+    assertPlatformScopeAllowed(db, "xianyu");
     return ok(await syncOrders(db, toActor(session!), {}));
   } catch (error) {
     return fromError(error);

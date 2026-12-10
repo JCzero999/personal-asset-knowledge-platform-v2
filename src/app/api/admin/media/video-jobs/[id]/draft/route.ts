@@ -2,7 +2,7 @@ import { ValidationError } from "@/domain/errors";
 import { getDb } from "@/server/db/client";
 import { readOptionalJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
-import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
+import { assertPlatformScopeAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 import { uploadVideoDraft } from "@/modules/video";
@@ -26,7 +26,7 @@ export async function POST(
 
   try {
     const db = getDb();
-    assertPlatformAutomationAllowed(db);
+    assertPlatformScopeAllowed(db, "media");
     const body = (await readOptionalJsonBody(request)) as {
       title?: unknown;
       body?: unknown;
