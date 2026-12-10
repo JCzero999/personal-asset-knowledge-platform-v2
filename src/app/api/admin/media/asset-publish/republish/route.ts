@@ -1,6 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { republishAssetCopies } from "@/modules/media";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -25,7 +26,9 @@ export async function POST(request: Request) {
 
   try {
     const raw = await readJsonBody(request);
-    const result = await republishAssetCopies(getDb(), toActor(session!), raw);
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
+    const result = await republishAssetCopies(db, toActor(session!), raw);
     return ok(result);
   } catch (error) {
     return fromError(error);

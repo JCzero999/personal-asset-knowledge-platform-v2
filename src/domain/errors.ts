@@ -32,6 +32,8 @@ export const errorCodes = [
   // ADR-050：只由 agent-tools 抛出。旧接口不使用这两个码。
   "UNKNOWN_TOOL",
   "NOT_AN_ASSET",
+  // ADR-124：平台账号处罚事件后，所有对外平台自动化默认暂停。
+  "PLATFORM_PAUSED",
 ] as const;
 
 export type ErrorCode = (typeof errorCodes)[number];

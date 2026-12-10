@@ -1,4 +1,5 @@
 import type { AppDatabase } from "@/server/db/client";
+import { readPlatformPause } from "@/server/services/platform-pause-service";
 
 import { runDemandCollectTick } from "@/modules/demand/logic/tick";
 
@@ -32,7 +33,13 @@ function checkOnce(): void {
   void (async () => {
     try {
       const { getDb } = await import("@/server/db/client");
-      await runDemandCollectTick(getDb());
+      const db = getDb();
+      // 平台自动化总暂停（ADR-124）：抖音 / X 都算对外平台访问，暂停时整轮跳过。
+      if (readPlatformPause(db).active) {
+        console.log("[demand-collect] platform paused，跳过本轮");
+        return;
+      }
+      await runDemandCollectTick(db);
     } catch (error) {
       console.error(
         "[demand-collect] 本轮异常",

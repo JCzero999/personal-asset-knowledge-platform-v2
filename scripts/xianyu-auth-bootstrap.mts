@@ -10,15 +10,42 @@
  * ADR-114 之后密码继续留在 `.env.local`，供 refresh token 也失效时自动登录；
  * 这个脚本只在需要手动确认登录态时跑一次，不再是唯一的恢复路径。
  */
+import { existsSync } from "node:fs";
+
 import {
   XIANYU_TOKEN_FILE,
   loginXianyu,
 } from "../src/modules/delivery/logic/xianyu-auth";
+import { openDatabase } from "../src/server/db/client";
+import { readPlatformPause } from "../src/server/services/platform-pause-service";
 
 try {
   process.loadEnvFile(".env.local");
 } catch {
   // 没有 .env.local 时按当前进程环境变量走。
+}
+
+/** 平台自动化总暂停（ADR-124）：暂停期间不刷新闲鱼 token、不调登录接口。 */
+function platformPaused(): boolean {
+  const file = process.env.DATABASE_PATH?.trim() || "data/app.db";
+  try {
+    if (!existsSync(file)) return true;
+    const handle = openDatabase({ file, migrate: false });
+    try {
+      return readPlatformPause(handle.db).active;
+    } finally {
+      handle.close();
+    }
+  } catch {
+    return true;
+  }
+}
+
+if (platformPaused()) {
+  console.error(
+    "平台自动化已暂停（ADR-124）：不会刷新闲鱼 token 或调用登录接口。恢复需要主人明确同意，再运行 npm run ops:pause -- --off --reason \"...\"。",
+  );
+  process.exit(1);
 }
 
 const base = (process.env.XIANYU_BRIDGE_BASE_URL || "").trim().replace(/\/+$/, "");

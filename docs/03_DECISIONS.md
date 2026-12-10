@@ -5777,3 +5777,38 @@ ADR-116 让词云随盘旋转、远侧降透明并避开黑洞，但词云本身
 ### 不做
 
 不新增自动修复（doctor 只报告）；不自动刷新闲鱼 token、不自动登录平台、不改 `.env.local`；不把任何真实密钥、token、账号或 Cookie 写进仓库、文档、测试或日志；不做真实平台登录验证；不改业务逻辑、首页入口、既有 API 契约；不 push 远程仓库；不开始阶段 6。
+
+## ADR-124｜平台账号处罚事件：全局自动化暂停开关与重大失误文档
+
+- 状态：已采纳（2026-12-10）
+- 关联：`docs/INCIDENTS.md` 第一条、`docs/ONBOARDING_AGENT.md` §5、ADR-068 / ADR-074 / ADR-083 / ADR-084 / ADR-098 / ADR-102 / ADR-107 / ADR-114 / ADR-117 / ADR-123。相关文件：`src/server/services/platform-pause-service.ts`、`src/modules/media/logic/bridge-pause.ts`、`scripts/ops-pause.mts`、`scripts/ops-loop.mts`、`scripts/ops-watchdog.mts`、`scripts/media-bridge.mts`、`src/server/demand-collect-worker-runtime.ts`、平台侧 API 路由、`package.json`
+
+### 背景
+
+2026-12-10 凌晨，主人报告一个平台账号被永久禁用（平台与通知原文待主人补充），要求临时停用闲鱼流程与发布，并建立可长期追加的重大失误文档。此前系统已经具备自动发布、自动排期、评论收集、登录态周期检测、多平台雷达抓取、闲鱼 token 自动续期与 ego 自动填表发布；对真人账号的高频、机械化操作是否触发平台风控，不能因为功能“跑通”就忽略。
+
+约束：不删数据、不改既有核心链路、不做数据库迁移、不 push；验证期间不连接任何第三方平台、不打开 ego 平台页面、不恢复任何媒体 / 闲鱼进程；重大失误文档与代码里不出现账号、Cookie、token、通知截图原图。
+
+### 决策
+
+1. **开关存 `settings` 表，明文 JSON，默认暂停。** 新 key `ops:platform-pause`，值为 `{active, reason, since, by}`。该行**故意不加密**：运营循环、媒体桥、看门狗要在没有 `SETTINGS_ENC_KEY` 的进程里直接读，密钥轮换也不能让暂停失效。行缺失、JSON 损坏、读取失败一律按 `active=true`（fail-closed）；只有显式写入 `active=false` 才放行。
+2. **只通过脚本切换。** 新增 `npm run ops:pause -- --status` / `--on --reason "..."` / `--off --reason "..."`；原因必填，`by` 记录操作者（环境变量或本机用户名，不写凭据）。`--off` 只由主人明确同意后执行，脚本不做同意判断，但会打印恢复前先人工小流量验证的提示。验证可传 `--db <副本>` 或 `DATABASE_PATH`，不碰正式库。
+3. **运营循环先读开关。** `ops-loop` 每个 tick 先读 `ops:platform-pause`；暂停时只写本地 `status.json`（`paused: true`、`platformPause`、`run.outcome="platform paused"` 与跳过项清单），不调用桥接、闲鱼工具、抖音 / X、AIHOT 或 DeepSeek 用量接口，也不做排名快照与登录检测。`status.json` 的 `lastTickAt` 照常更新，便于页面判断进程仍在。
+4. **媒体桥物理拒绝。** 桥接每个请求重新读库；暂停时所有 POST 工单（发布、登录检测、闲鱼页面登录、评论 / 指标采集、雷达、结构样本、公众号单篇、费用用量）在入口返回 503 与固定中文文案，不校验工单字段、不调用 ego、不打开任何平台页面。`GET /health` 保持 200，并返回 `platformPaused`、原因与时间；`--login` / `--xianyu-page-login` 同样拒绝。数据库读不到时按暂停处理。
+5. **应用侧入口统一 503。** 发布、按渠道重发、登录检测、闲鱼重新登录、评论采集、视频草稿上传、雷达立即采集、结构样本 / 文章、内容抓取、AI 热点刷新、需求采集、费用采集、闲鱼上架入口调用 `assertPlatformAutomationAllowed`，抛 `PLATFORM_PAUSED`，由统一错误信封映射为 503，前端沿用现有 `callJson` / `apiRequest` 展示服务端中文原因。只读本地快照、人工登记与本地生成不受影响。`GET /listing-assets` 与交付页 / 河系抽屉在暂停时传 `skipPlatform`，只展示订单里出现过的商品与已关联记录，不读在售列表。
+6. **进程内需求采集也要停。** `demand-collect-worker-runtime` 的定时器在调用 `runDemandCollectTick` 前读开关；暂停时只记一条日志，不访问抖音 / X。
+7. **看门狗不误报。** 看门狗以数据库开关为准（读不到时退回 `status.json.paused`）；暂停期间把心跳视为正常，不因主人主动停掉循环而发告警。
+8. **主人 sub 不再写死在代码里。** `ops-loop` 的 `OPS_OWNER_SUB` 缺省时从上一轮 `status.json.ownerSub` 读取；两处都没有就在启动阶段报错。代码里不保留任何账号标识。
+9. **重大失误文档是活的。** 新增 `docs/INCIDENTS.md`：任何账号处罚、数据事故、资金事故、发布事故都追加条目，永不删除历史；更新时追加「进展」并标日期。第一条记录本次事件的事实、此前自动化清单、应急处置、初判根因、恢复条件与三条长期规则；平台与通知原文标注「待主人补充」，不写账号、Cookie、token 或截图。长期规则同步进 `docs/ONBOARDING_AGENT.md` §5。
+
+### 后果
+
+- 默认状态下，任何平台侧自动动作都不会发生：运营循环只写 paused 状态，媒体桥全部 POST 返回 503，应用侧入口返回 503 中文提示；健康检查与本地只读页面不受影响。
+- 恢复是显式动作：先由主人同意，再 `npm run ops:pause -- --off --reason "..."`；恢复后仍需人工小流量验证，账号动作保持人工节奏。
+- 新增单测覆盖默认暂停、关闭持久化、损坏数据 fail-closed、入口 503 映射、路由暂停 / 恢复两分支、桥接 POST 拒绝而 `/health` 放行；运营循环的暂停判断复用同一服务函数，避免脚本与页面各判一套。
+- 不新增迁移、不改业务表结构；开关行的默认值由代码默认值与 `ops:pause -- --on` 共同保证，正式库由 master 应用。
+- 风险：这是一个“宁可停摆也不越界”的保险丝。它不判断平台是否真的解除限制，恢复必须由人决定；暂停期间自动运营与数据回流会停止，页面上的数字会停留在暂停前。
+
+### 不做
+
+不删除或改写历史事故条目；不自动判断平台处罚是否解除；不在暂停期间用任何脚本绕过开关去登录、发布、评论、抓取或刷新 token；不改发布 / 评论 / 雷达 / 费用等业务规则；不新增数据库迁移；不恢复任何媒体 / 闲鱼进程；不 push 远程仓库；不开始阶段 6。

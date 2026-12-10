@@ -1,3 +1,14 @@
+## 2026-12-10（平台账号永久禁用事件：全局自动化暂停开关 + 重大失误文档）
+
+- 问题：一个平台账号被永久禁用（平台与通知原文待主人补充）。此前系统在自动发布、自动排期、评论收集、登录态检测、多平台雷达、闲鱼 token 续期与 ego 自动填表发布上都有无人值守动作，功能跑通不能替代账号安全判断。见 ADR-124 / `docs/INCIDENTS.md`。
+- 开关：新增 `settings.ops:platform-pause`（`{active,reason,since,by}`，明文 JSON，故意不加密）。默认暂停；行缺失 / JSON 损坏 / 读取失败都按暂停处理。新增 `npm run ops:pause -- --status | --on --reason "..." | --off --reason "..."`，原因必填，`--db` / `DATABASE_PATH` 可指向副本；恢复只由主人明确同意后执行。
+- 运营循环：每个 tick 先读开关；暂停时只写本地 `status.json`（`paused: true`、`platformPause`、`run.outcome="platform paused"` 与跳过项），不调桥接 / 闲鱼 / 抖音 / X / AIHOT / DeepSeek 用量，也不做快照与登录检测。`ops-loop` 不再在代码里写死主人 sub：缺 `OPS_OWNER_SUB` 时读上一轮 `status.json.ownerSub`，两处都没有就启动报错。
+- 媒体桥：每个请求重读开关；暂停时所有 POST 工单在入口返回 503 与中文文案，不校验字段、不调 ego、不打开平台页面；`GET /health` 保持 200 并返回 `platformPaused` / 原因 / 时间；`--login`、`--xianyu-page-login` 同样拒绝；数据库读不到按暂停处理。
+- 应用侧：发布、按渠道重发、登录检测、闲鱼重新登录、评论采集、视频草稿上传、雷达立即采集、结构样本 / 文章、内容抓取、AI 热点刷新、需求采集、费用采集、闲鱼上架入口抛 `PLATFORM_PAUSED`，统一映射 503 中文提示；`GET /listing-assets`、交付页与河系抽屉在暂停时跳过在售列表读取，只用订单商品与已关联记录降级展示。进程内需求采集 worker 同受开关约束。
+- 看门狗：暂停时以数据库开关为准（读不到退回 `status.json.paused`），把心跳视为正常，不因主人主动停循环而误报。
+- 文档：新增 `docs/INCIDENTS.md`（顶部写用法，第一条记录本次事件的事实、此前自动化清单、应急处置、初判根因、恢复条件与三条长期规则）；`docs/ONBOARDING_AGENT.md` §1.2 / §1.3 / §5.13–15 / §6.11 同步；`plan.md`「后续工作」记录进度。
+- 验证：用 `VACUUM INTO` 生成数据库副本（不改正式库），`ops:pause` 默认暂停、`--off` / `--on` 写读正常；暂停状态下 `ops-loop` 只输出 `platform paused` 并写 `status.json`；媒体桥对 `/publish`、`/login-status` 返回 503，`/health` 200 且 `platformPaused: true`。全程未连接任何第三方平台、未恢复媒体 / 闲鱼进程。全量 160 文件 / 1737 条通过，3 文件 / 5 条跳过；`lint` 0 error（24 条既有 warning）、`tsc --noEmit`、`NEXT_DIST_DIR=.next-build npm run build` 通过。不 push。
+
 ## 2026-12-10（doctor：cua-driver 支持已知安装路径与 MCP 注册检查）
 
 - 问题：cua-driver 已安装在 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`，未加入 PATH；doctor 只查 PATH，所以显示「跳过：未发现」，但 Claude Code 的 `claude mcp list` 已显示 `cua-driver Connected`。

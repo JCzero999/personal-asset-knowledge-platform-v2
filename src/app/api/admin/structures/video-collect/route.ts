@@ -1,6 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 import type { StructurePlatformId } from "@/lib/structures";
@@ -21,12 +22,14 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   try {
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const body = (await readJsonBody(request)) as {
       platform?: unknown;
       keyword?: unknown;
     };
     return ok(
-      await collectVideoStructureSamples(getDb(), toActor(session!), {
+      await collectVideoStructureSamples(db, toActor(session!), {
         platform: body.platform as StructurePlatformId,
         keyword: typeof body.keyword === "string" ? body.keyword : undefined,
       }),

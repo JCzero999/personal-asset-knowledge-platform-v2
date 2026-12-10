@@ -1,6 +1,7 @@
 import { ValidationError } from "@/domain/errors";
 import { getDb } from "@/server/db/client";
 import { fromError, ok } from "@/server/http/respond";
+import { readPlatformPause } from "@/server/services/platform-pause-service";
 import {
   fetchListingAssetOverview,
   linkListingToAsset,
@@ -26,7 +27,14 @@ export async function GET() {
   if (denied) return denied;
 
   try {
-    return ok(await fetchListingAssetOverview(getDb(), session!.sub));
+    const db = getDb();
+    const pause = readPlatformPause(db);
+    return ok(
+      await fetchListingAssetOverview(db, session!.sub, {
+        skipPlatform: pause.active,
+        skipPlatformReason: "平台自动化已暂停，未读取在售列表",
+      }),
+    );
   } catch (error) {
     return fromError(error);
   }

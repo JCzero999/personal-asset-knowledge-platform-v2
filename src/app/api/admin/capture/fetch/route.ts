@@ -4,6 +4,7 @@ import { fetchContent } from "@/modules/capture";
 import { readJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
 import { getDb } from "@/server/db/client";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 
@@ -26,6 +27,8 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   try {
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const body = await readJsonBody(request);
     if (!isRecord(body)) throw new ValidationError("请求体不是对象");
 
@@ -44,7 +47,7 @@ export async function POST(request: Request) {
 
     return ok(
       await fetchContent(
-        getDb(),
+        db,
         toActor(session!),
         {
           platform: body.platform,

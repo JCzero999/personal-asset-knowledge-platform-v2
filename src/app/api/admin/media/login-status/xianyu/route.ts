@@ -1,5 +1,6 @@
 import { getDb } from "@/server/db/client";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import {
   latestLoginStatuses,
   recordLoginSnapshots,
@@ -26,6 +27,7 @@ export async function POST() {
 
   try {
     const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const outcome = await reloginXianyu();
     const checkedAt = new Date().toISOString();
     recordLoginSnapshots(

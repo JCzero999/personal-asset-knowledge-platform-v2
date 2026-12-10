@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openDatabase, type DatabaseHandle } from "@/server/db/client";
+import { setPlatformPause } from "@/server/services/platform-pause-service";
 
 /**
  * 内容抓取接口鉴权与降级（ADR-107）。
@@ -68,6 +69,8 @@ beforeEach(() => {
   handle = openDatabase({ file: ":memory:" });
   state.db = handle.db;
   state.session = null;
+  // 本文件只测抓取降级；平台自动化总暂停默认开启（ADR-124），先显式关闭。
+  setPlatformPause(handle.db, { active: false, reason: "capture-api 单测", by: "test" });
 });
 
 afterEach(() => {

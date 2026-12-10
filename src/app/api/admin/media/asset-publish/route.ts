@@ -1,6 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import {
   listPublishableAssets,
   publishAssetsFromSelection,
@@ -50,7 +51,9 @@ export async function POST(request: Request) {
 
   try {
     const raw = await readJsonBody(request);
-    const result = await publishAssetsFromSelection(getDb(), toActor(session!), raw);
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
+    const result = await publishAssetsFromSelection(db, toActor(session!), raw);
     return ok(result);
   } catch (error) {
     return fromError(error);

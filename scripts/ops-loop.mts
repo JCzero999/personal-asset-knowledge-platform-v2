@@ -39,6 +39,7 @@ import type { ActorContext } from "../src/server/authz";
 import { openDatabase } from "../src/server/db/client";
 import { modelCostSummary, runModelCostUsageTick } from "../src/modules/model-cost";
 import { runAutoVideoMetricCollectTick } from "../src/modules/video";
+import { readPlatformPause } from "../src/server/services/platform-pause-service";
 
 try {
   process.loadEnvFile(".env.local");
@@ -46,8 +47,8 @@ try {
   // 没有 .env.local 时按系统环境变量走；两者都没有就整轮跳过。
 }
 
-const OWNER = process.env.OPS_OWNER_SUB || "gdv8t04dw4ca";
-const OPS_DIR = "data/ops";
+const DB_FILE = process.env.DATABASE_PATH?.trim() || "data/app.db";
+const OPS_DIR = process.env.OPS_DIR?.trim() || "data/ops";
 const SNAPSHOTS = `${OPS_DIR}/snapshots.jsonl`;
 const STATUS = `${OPS_DIR}/status.json`;
 const ALERTS = `${OPS_DIR}/alerts.json`;
@@ -62,6 +63,28 @@ const LOCAL_TOAST = new LocalToastNotifier();
 const NOTIFIERS = createOpsNotifiersFromEnv({ historyFile: ALERT_HISTORY, toast: LOCAL_TOAST });
 const startedAt = stamp();
 let tickCount = 0;
+
+/**
+ * 主人 sub 只从环境变量或上一轮 status.json 读取，不在代码里写死任何账号。
+ * 两处都没有时在启动阶段停下，避免用假身份空跑。
+ */
+function resolveOwnerSub(): string {
+  const fromEnv = process.env.OPS_OWNER_SUB?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const body = JSON.parse(readFileSync(STATUS, "utf8")) as { ownerSub?: unknown };
+    if (typeof body.ownerSub === "string" && body.ownerSub.trim()) {
+      return body.ownerSub.trim();
+    }
+  } catch {
+    // 没有 status.json 或读不到时落到下面的明确报错。
+  }
+  throw new Error(
+    "没有配置 OPS_OWNER_SUB，status.json 里也没有 ownerSub；请把主人的 sub 写进 .env.local 的 OPS_OWNER_SUB",
+  );
+}
+
+const OWNER = resolveOwnerSub();
 
 /** 自己在售的商品；这份清单只用于排名快照，不影响记账。 */
 const ITEMS: Record<string, string> = {
@@ -81,7 +104,7 @@ const KEYWORDS = ["虚拟资料 变现", "小红书 起号", "知识包", "简�
  * sub 不在 users 表或已停用时直接抛错，不把假身份写进审计，也不空跑。
  */
 function loadOwnerActor(): ActorContext {
-  const handle = openDatabase({ file: "data/app.db", migrate: false });
+  const handle = openDatabase({ file: DB_FILE, migrate: false });
   try {
     return resolveOwnerActor(handle.db, OWNER);
   } finally {
@@ -238,8 +261,48 @@ async function tick(): Promise<void> {
 }
 
 async function tickOnce(): Promise<void> {
-  const handle = openDatabase({ file: "data/app.db", migrate: false });
+  const handle = openDatabase({ file: DB_FILE, migrate: false });
   try {
+    // 平台自动化总暂停（ADR-124）：开关打开时，本轮不调用桥接、闲鱼工具、
+    // 抖音 / X / AIHOT 等任何外部接口，只写本地 status 并留运行记录。
+    const pause = readPlatformPause(handle.db);
+    if (pause.active) {
+      tickCount += 1;
+      writeStatus(handle.db, {
+        ownerSub: ownerActor.sub,
+        paused: true,
+        platformPause: pause,
+        lastTickAt: stamp(),
+        run: {
+          outcome: "platform paused",
+          at: stamp(),
+          reason: pause.reason,
+          skipped: [
+            "publish",
+            "schedule-dispatch",
+            "login-probe",
+            "comments",
+            "metrics",
+            "radar",
+            "demand-collect",
+            "ai-news",
+            "capture",
+            "xianyu-token-refresh",
+            "order-sync",
+            "model-cost-usage",
+            "feedback",
+            "rank-snapshot",
+          ],
+        },
+      });
+      console.log(
+        stamp(),
+        "platform paused — 平台自动化已暂停，本轮跳过所有平台相关动作",
+        pause.reason ? `（${pause.reason}）` : "",
+      );
+      return;
+    }
+
     // 闲鱼登录态续期（ADR-098）：每轮检查剩余有效期，< 6 小时就换新 token。
     // 失败只记录，不拖垮订单同步与其它运营动作；订单 / 商品请求遇 401 仍会自行刷新一次。
     let xianyuAuth: unknown = null;

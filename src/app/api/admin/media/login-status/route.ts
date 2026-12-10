@@ -1,5 +1,6 @@
 import { getDb } from "@/server/db/client";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { latestLoginStatuses, refreshLoginStatuses } from "@/modules/media";
 import { requirePermission } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -32,6 +33,7 @@ export async function POST() {
 
   try {
     const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const refreshed = await refreshLoginStatuses(db, session!.sub);
     return ok({
       items: latestLoginStatuses(db, session!.sub),

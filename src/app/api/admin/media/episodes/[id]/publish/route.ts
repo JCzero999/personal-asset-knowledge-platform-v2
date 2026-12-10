@@ -1,6 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readOptionalJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { parsePublishMode, publishEpisode } from "@/modules/media";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -22,12 +23,14 @@ export async function POST(
   if (denied) return denied;
 
   try {
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const body = (await readOptionalJsonBody(request)) as Record<string, unknown>;
     const mode =
       body.publishMode === undefined ? undefined : parsePublishMode(body.publishMode);
     const { id } = await params;
     return ok(
-      await publishEpisode(getDb(), toActor(session!), id, {
+      await publishEpisode(db, toActor(session!), id, {
         mode,
       }),
     );

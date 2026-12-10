@@ -38,6 +38,16 @@ import { fileURLToPath } from "node:url";
 import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
 import { prepareEgoProxy, type ProxyMode } from "../src/modules/media/logic/ego-proxy";
 import {
+  BRIDGE_PAUSED_MESSAGE,
+  bridgePauseDecision,
+} from "../src/modules/media/logic/bridge-pause";
+import { openDatabase } from "../src/server/db/client";
+import {
+  DEFAULT_PLATFORM_PAUSE,
+  readPlatformPause,
+  type PlatformPauseState,
+} from "../src/server/services/platform-pause-service";
+import {
   DOUYIN_MANAGE_URL,
   matchDouyinWorks,
   parseDouyinManageRows,
@@ -88,6 +98,31 @@ const PAGE_REGISTRY = join(ROOT, "data", "ops", "media-pages.json");
 const XHS_PUBLISH_URL = "https://creator.xiaohongshu.com/publish/publish?source=official";
 const XHS_MANAGE_URL = "https://creator.xiaohongshu.com/new/note-manager";
 const XHS_MANAGE_PATTERN = "\\/new\\/note-manager|\\/publish\\/success";
+
+/**
+ * 读取平台自动化总暂停开关（ADR-124）。
+ *
+ * 每次请求都重新读库，确保 `npm run ops:pause -- --off` 后下一条工单立即生效。
+ * 数据库不存在、表不存在、JSON 损坏或读失败一律按暂停处理，桥接宁可不干活，
+ * 也不在开关状态不确定时打开平台页面。
+ */
+function readBridgePause(): PlatformPauseState {
+  const configured = process.env.DATABASE_PATH?.trim();
+  const file = configured ? resolve(ROOT, configured) : join(ROOT, "data", "app.db");
+  try {
+    if (!existsSync(file)) {
+      return { ...DEFAULT_PLATFORM_PAUSE, reason: "找不到数据库，按暂停处理" };
+    }
+    const handle = openDatabase({ file, migrate: false });
+    try {
+      return readPlatformPause(handle.db);
+    } finally {
+      handle.close();
+    }
+  } catch {
+    return { ...DEFAULT_PLATFORM_PAUSE, reason: "读取暂停开关失败，按暂停处理" };
+  }
+}
 
 interface PublishJob {
   jobId: string;
@@ -4423,10 +4458,14 @@ async function handlePublish(job: PublishJob): Promise<PublishResult> {
 async function main(): Promise<void> {
   const arg = process.argv[2];
   if (arg === "--check") {
+    const pause = readBridgePause();
     console.log(
       JSON.stringify(
         {
           ok: true,
+          platformPaused: pause.active,
+          platformPauseReason: pause.reason,
+          platformPauseSince: pause.since,
           token: Boolean(TOKEN),
           ego: EGO,
           space: SPACE,
@@ -4556,6 +4595,11 @@ async function main(): Promise<void> {
   }
 
   if (arg === "--xianyu-page-login") {
+    const pause = readBridgePause();
+    if (pause.active) {
+      console.error(BRIDGE_PAUSED_MESSAGE, pause.reason ? `（原因：${pause.reason}）` : "");
+      process.exit(1);
+    }
     const result = await syncXianyuToolPage();
     console.log(result.message ?? (result.ok ? "工具页面已带登录态" : "工具页面同步失败"));
     if (result.url) console.log("页面：", result.url);
@@ -4563,6 +4607,11 @@ async function main(): Promise<void> {
   }
 
   if (arg === "--login") {
+    const pause = readBridgePause();
+    if (pause.active) {
+      console.error(BRIDGE_PAUSED_MESSAGE, pause.reason ? `（原因：${pause.reason}）` : "");
+      process.exit(1);
+    }
     const script = `
 const spaces = await listTaskSpaces();
 const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
@@ -4601,10 +4650,15 @@ await task.handOff();
 
   const server = createServer(async (req, res) => {
     try {
+      const pause = readBridgePause();
+
       if (req.method === "GET" && req.url === "/health") {
         if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
         return sendJson(res, 200, {
           ok: true,
+          platformPaused: pause.active,
+          platformPauseReason: pause.reason,
+          platformPauseSince: pause.since,
           ego: EGO,
           space: SPACE,
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
@@ -4636,6 +4690,18 @@ await task.handOff();
           structuresReadOnly: true,
           videoStructuresReadOnly: true,
           structureSources: ["xiaohongshu", "douyin", "wechat_mp", "bilibili"],
+        });
+      }
+
+      // 平台自动化总暂停（ADR-124）：暂停时所有 POST 工单在入口拒绝，
+      // 不校验工单字段、不调用 ego、不打开任何平台页面；/health 不受影响。
+      const pauseDecision = bridgePauseDecision(req.method, req.url, pause);
+      if (pauseDecision) {
+        log("拒绝工单", req.url ?? "", "平台自动化已暂停", pause.reason ?? "");
+        return sendJson(res, pauseDecision.status, {
+          ...pauseDecision.body,
+          since: pause.since,
+          by: pause.by,
         });
       }
 

@@ -2,6 +2,7 @@ import { ValidationError } from "@/domain/errors";
 import { getDb } from "@/server/db/client";
 import { readOptionalJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 import { uploadVideoDraft } from "@/modules/video";
@@ -24,6 +25,8 @@ export async function POST(
   if (denied) return denied;
 
   try {
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const body = (await readOptionalJsonBody(request)) as {
       title?: unknown;
       body?: unknown;
@@ -43,7 +46,7 @@ export async function POST(
       : undefined;
 
     const { id } = await params;
-    const result = await uploadVideoDraft(getDb(), toActor(session!), id, {
+    const result = await uploadVideoDraft(db, toActor(session!), id, {
       title: body.title,
       body: body.body,
       tags,

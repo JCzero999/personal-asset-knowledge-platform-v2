@@ -1,5 +1,6 @@
 import { getDb } from "@/server/db/client";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { syncModelCostUsage } from "@/modules/model-cost";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -17,7 +18,9 @@ export async function POST() {
   if (denied) return denied;
 
   try {
-    const outcome = await syncModelCostUsage(getDb(), toActor(session!));
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
+    const outcome = await syncModelCostUsage(db, toActor(session!));
     return ok(outcome);
   } catch (error) {
     return fromError(error);

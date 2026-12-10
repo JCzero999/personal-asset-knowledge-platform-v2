@@ -30,6 +30,8 @@ const statusByCode: Record<ErrorCode, number> = {
   CONFLICT: 409,
   CONSTRAINT_VIOLATION: 422,
   NO_CONTENT: 422,
+  // ADR-124：平台自动化总暂停；前端直接展示服务端中文原因。
+  PLATFORM_PAUSED: 503,
   AUDIT_FAILED: 500,
   INTERNAL: 500,
   TAG_NOT_FOUND: 400,

@@ -684,8 +684,20 @@ export async function fetchListingAssetOverview(
     env?: Record<string, string | undefined>;
     auth?: XianyuAuth;
     tokenFile?: string | null;
+    /**
+     * 平台自动化暂停时由调用方传 true（ADR-124）：不读本机闲鱼工具，
+     * 只用订单里出现过的商品与已关联记录降级展示。
+     */
+    skipPlatform?: boolean;
+    skipPlatformReason?: string;
   } = {},
 ): Promise<ListingAssetOverview> {
+  if (options.skipPlatform) {
+    return listListingAssetOverview(db, ownerSub, {
+      onSaleItems: [],
+      onSaleReason: options.skipPlatformReason ?? "平台自动化已暂停，未读取在售列表",
+    });
+  }
   const onSale = await readOnSaleItems({
     fetchImpl: options.fetchImpl,
     env: options.env,

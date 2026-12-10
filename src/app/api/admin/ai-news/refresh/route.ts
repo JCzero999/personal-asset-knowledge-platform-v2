@@ -2,6 +2,7 @@ import { collectAiNews } from "@/modules/ai-news";
 import { readOptionalJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
 import { getDb } from "@/server/db/client";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 
@@ -19,8 +20,10 @@ export async function POST(request: Request) {
 
   try {
     await readOptionalJsonBody(request);
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
     return ok(
-      await collectAiNews(getDb(), toActor(session!), { trigger: "manual" }),
+      await collectAiNews(db, toActor(session!), { trigger: "manual" }),
     );
   } catch (error) {
     return fromError(error);

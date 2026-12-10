@@ -147,6 +147,8 @@
 
 - [x] 2026-12-10 迁移与 AI 快速上手包（ADR-118，条目 59）：新增 `docs/ONBOARDING_AGENT.md`，固定七部分——业务闭环与服务清单、30 分钟从零启动（依赖 / `.env.local` 键名与获取方式 / 迁移 / 启动顺序 / 逐项验证）、登录态清单（Logto owner sub、闲鱼工具、ego 平台、DeepSeek）、故障手册（dev 编译 worker 崩溃、迁移落后、localhost 与 127.0.0.1 的 Cookie、闲鱼 token、公众号 robots、端口占用、原生模块、可选工具、循环停摆）、铁律、给下一个 AI 的 10 条最短指令、doctor 对照表。新增 `scripts/doctor.mts` 与 `npm run doctor`：五类只读检查、中文表格、通过 / 警告 / 失败 / 跳过四级，失败退出码非 0；修复建议逐条指向手册章节。`package.json` 另加 `ops:loop`，`.env.example` 补 `OPS_OWNER_SUB` 与闲鱼自动登录两个键名。本机实跑 28 项全通过、退出码 0；真实缺口（`data/`、`.env.local`、Docker 命名卷、平台登录态）写入手册。不改业务逻辑、不新增迁移、不 push。补：cua-driver 未加入 PATH 时按已知安装路径探测并输出完整路径与版本，另只读检查 `claude mcp list` 的注册状态；手册 §4.8 / §7 同步。
 
+- [x] 2026-12-10 平台账号永久禁用事件应急处置（ADR-124）：新增 `settings.ops:platform-pause` 全局暂停开关（默认暂停、fail-closed），`npm run ops:pause -- --on/--off/--status` 切换且原因必填；运营循环暂停时只写 `status.json` 的 `platform paused` 运行记录，媒体桥所有 POST 工单返回 503 且 `/health` 保持可用，应用侧发布 / 重发 / 登录检测 / 评论 / 指标 / 雷达 / 结构样本 / 内容抓取 / AI 热点 / 需求采集 / 费用采集 / 闲鱼上架入口返回 503 中文提示；看门狗暂停时不误报，需求采集 worker 同受开关约束。新增 `docs/INCIDENTS.md` 首条事故记录与三条长期规则并同步 `docs/ONBOARDING_AGENT.md` §5；`ops-loop` 不再在代码里写死主人 sub。不新增迁移、不改业务规则、不恢复任何平台进程、不 push。
+
 ### 人怎么用
 
 1. 用管理员账号登录。
@@ -202,6 +204,7 @@
 
 ## 变更记录
 
+- 2026-12-10：平台账号永久禁用事件应急处置，落地全局暂停开关与 `docs/INCIDENTS.md`（ADR-124）。
 - 2026-12-04：初始盘整完成。
 - 2026-12-04（校准）：按用户核心诉求（自主运转 + 收支平衡优先 + 在现有项目上增强）调整阶段顺序与 goal，明确「不推倒重来」保护条款。
 - 2026-12-04（阶段 0 落地）：用户已确认。写入哲学 Skill、`goal.md`、本文件、`AGENTS.md`、ADR-048、`docs/REGRESSION_CHECKLIST.md`。阶段 1 仍未开始。质量门实跑结果回填到回归清单「阶段 0 记录」，不改 `src/`。

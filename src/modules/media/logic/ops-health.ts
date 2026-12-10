@@ -927,6 +927,11 @@ export interface HeartbeatWatchdogOptions {
   notifiers?: OpsNotifier[];
   threshold?: number;
   staleMs?: number;
+  /**
+   * 平台自动化总暂停（ADR-124）。暂停期间不因心跳偏旧发告警：
+   * 主人可能主动停掉循环，此时的「没心跳」不是故障。
+   */
+  paused?: boolean;
 }
 
 /**
@@ -937,13 +942,21 @@ export async function runHeartbeatWatchdog(
   options: HeartbeatWatchdogOptions,
 ): Promise<OpsHealthRunResult> {
   const now = options.now ?? new Date();
-  let check = evaluateHeartbeat(
-    readText(options.statusFile),
-    now,
-    options.staleMs,
-  );
+  let check = options.paused
+    ? makeCheck(
+        "heartbeat",
+        "ok",
+        "平台自动化已暂停，跳过心跳告警",
+        null,
+        now,
+      )
+    : evaluateHeartbeat(
+        readText(options.statusFile),
+        now,
+        options.staleMs,
+      );
 
-  if (check.state === "fail" && options.pidFile) {
+  if (!options.paused && check.state === "fail" && options.pidFile) {
     const pid = readPid(options.pidFile);
     const detail = !pid
       ? "loop.pid 缺失或读不到"

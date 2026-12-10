@@ -1,6 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
 import { collectStructureArticle } from "@/modules/structure";
@@ -18,9 +19,11 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   try {
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const body = (await readJsonBody(request)) as { url?: unknown };
     return ok(
-      await collectStructureArticle(getDb(), toActor(session!), body.url),
+      await collectStructureArticle(db, toActor(session!), body.url),
     );
   } catch (error) {
     return fromError(error);

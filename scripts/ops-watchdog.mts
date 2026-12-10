@@ -10,12 +10,14 @@
  *
  * 跑法：node node_modules/tsx/dist/cli.mjs scripts/ops-watchdog.mts
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import {
   createOpsNotifiersFromEnv,
   safeRunHeartbeatWatchdog,
 } from "../src/modules/media";
+import { openDatabase } from "../src/server/db/client";
+import { readPlatformPause } from "../src/server/services/platform-pause-service";
 
 try {
   process.loadEnvFile(".env.local");
@@ -23,7 +25,7 @@ try {
   // 没有 .env.local 时按系统环境变量走。
 }
 
-const OPS_DIR = "data/ops";
+const OPS_DIR = process.env.OPS_DIR?.trim() || "data/ops";
 const STATUS = `${OPS_DIR}/status.json`;
 const ALERTS = `${OPS_DIR}/watchdog-alerts.json`;
 const ALERT_HISTORY = `${OPS_DIR}/alerts.jsonl`;
@@ -31,6 +33,32 @@ const LOOP_PID_FILE = `${OPS_DIR}/loop.pid`;
 const WATCHDOG_PID_FILE = `${OPS_DIR}/watchdog.pid`;
 const INTERVAL_MS = 10 * 60 * 1000;
 const NOTIFIERS = createOpsNotifiersFromEnv({ historyFile: ALERT_HISTORY });
+
+/**
+ * 开关以数据库为准；数据库打不开时退回上一轮 status.json 的 paused 标记。
+ * 两处都读不到时按「未暂停」走原有心跳判断，不掩盖真实故障。
+ */
+function platformPaused(): boolean {
+  const file = process.env.DATABASE_PATH?.trim() || "data/app.db";
+  try {
+    if (existsSync(file)) {
+      const handle = openDatabase({ file, migrate: false });
+      try {
+        return readPlatformPause(handle.db).active;
+      } finally {
+        handle.close();
+      }
+    }
+  } catch {
+    // 落到 status.json 兜底。
+  }
+  try {
+    const body = JSON.parse(readFileSync(STATUS, "utf8")) as { paused?: unknown };
+    return body.paused === true;
+  } catch {
+    return false;
+  }
+}
 
 function stamp(): string {
   return new Date().toISOString().replace("T", " ").slice(0, 19);
@@ -44,6 +72,7 @@ async function run(): Promise<void> {
     historyFile: ALERT_HISTORY,
     pidFile: LOOP_PID_FILE,
     notifiers: NOTIFIERS,
+    paused: platformPaused(),
   });
   if (!outcome.ok) {
     console.log(stamp(), "看门狗检查失败：", outcome.error);

@@ -1,6 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { readOptionalJsonBody } from "@/server/http/body";
 import { fromError, ok } from "@/server/http/respond";
+import { assertPlatformAutomationAllowed } from "@/server/services/platform-pause-service";
 import { collectOwnComments } from "@/modules/media";
 import { requirePermission, toActor } from "@/server/authz";
 import { getSession } from "@/server/session";
@@ -20,9 +21,11 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   try {
+    const db = getDb();
+    assertPlatformAutomationAllowed(db);
     const body = (await readOptionalJsonBody(request)) as Record<string, unknown>;
     const force = body.force === true;
-    const outcome = await collectOwnComments(getDb(), toActor(session!), { force });
+    const outcome = await collectOwnComments(db, toActor(session!), { force });
     return ok(outcome);
   } catch (error) {
     return fromError(error);
