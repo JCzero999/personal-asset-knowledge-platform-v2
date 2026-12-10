@@ -40,6 +40,10 @@ const TOC: readonly AdminTocItem[] = [
   { id: "media-feedback", label: "数据反馈", group: "数据" },
 ];
 
+const SECTION_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
+  TOC.map((item) => [item.id, item.label]),
+);
+
 export default async function MediaPage() {
   const session = await requireSession();
   if (!hasPermission(session, "system:read")) {
@@ -81,16 +85,21 @@ export default async function MediaPage() {
         tags: vocabulary.tags.length,
       }}
       toc={TOC}
+      layoutClassName="media-dashboard"
     >
       <p className="media-quickline" aria-label="运营概况">
         <a href="#media-data">
-          待办<strong>{quickline.todo}</strong>
+          <span className="media-kpi-label">待办</span>
+          <strong>{quickline.todo}</strong>
+          <span className="media-kpi-hint">作品数据</span>
         </a>
         <span className="media-quickline-sep" aria-hidden="true">
           ·
         </span>
         <a href="#media-episodes">
-          待发<strong>{quickline.toPublish}</strong>
+          <span className="media-kpi-label">待发</span>
+          <strong>{quickline.toPublish}</strong>
+          <span className="media-kpi-hint">内容与发布</span>
         </a>
         <span className="media-quickline-sep" aria-hidden="true">
           ·
@@ -99,23 +108,25 @@ export default async function MediaPage() {
           href={missingLogins > 0 ? "#media-login-status" : "#media-health"}
           className={quickline.alerts > 0 ? "media-quickline-alert" : undefined}
         >
-          异常<strong>{quickline.alerts}</strong>
+          <span className="media-kpi-label">异常</span>
+          <strong>{quickline.alerts}</strong>
+          <span className="media-kpi-hint">{missingLogins > 0 ? "登录状态" : "运行状态"}</span>
         </a>
       </p>
 
-      <MediaTabs groups={MEDIA_GROUPS}>
-        <MediaOverviewSection data={data} />
+      <MediaTabs groups={MEDIA_GROUPS} labels={SECTION_LABELS}>
+        <MediaStructuresSection data={data} canWrite={canWrite} />
+        <MediaVideoSection data={data} canWrite={canWrite} />
+        <MediaEpisodesSection data={data} canWrite={canWrite} />
+        <MediaLeadsSection data={data} canWrite={canWrite} />
         <MediaLoginStatusSection data={data} canWrite={canWrite} />
         <MediaAssetPublishSection data={data} canWrite={canWrite} />
         <MediaHealthSection data={data} />
-        <MediaEpisodesSection data={data} canWrite={canWrite} />
-        <MediaVideoSection data={data} canWrite={canWrite} />
-        <MediaStructuresSection data={data} canWrite={canWrite} />
-        <MediaDataSection data={data} canWrite={canWrite} />
-        <MediaFeedbackSection data={data} canWrite={canWrite} />
-        <MediaLeadsSection data={data} canWrite={canWrite} />
         <MediaRulesSection data={data} canWrite={canWrite} />
         <MediaPlatformsSection data={data} />
+        <MediaOverviewSection data={data} />
+        <MediaDataSection data={data} canWrite={canWrite} />
+        <MediaFeedbackSection data={data} canWrite={canWrite} />
       </MediaTabs>
     </AdminPageShell>
   );

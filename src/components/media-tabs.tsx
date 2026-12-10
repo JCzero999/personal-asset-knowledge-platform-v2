@@ -18,21 +18,27 @@ import {
 } from "@/lib/media-groups";
 
 /**
- * 运营页三段 Tab（ADR-109）。
+ * 运营页三段 Tab（ADR-109）+ 当前组的区块卡。
  *
  * 三个分组在服务端就已经渲染好，客户端只加一组隐藏 radio + Tab 按钮：
  * CSS 用 `radio:checked ~ 面板[data-media-group]` 决定显示哪组，所以首屏
- * 不闪、不丢内容，锚点 id 和表单状态也都保留。点击目录里的跨组锚点时
- * 先切组再滚动，旧深链（#media-structures 等）不失效。
+ * 不闪、不丢内容，锚点 id 和表单状态也都保留。点击目录或区块卡里的跨组
+ * 锚点时先切组再滚动，旧深链（#media-structures 等）不失效。
+ *
+ * 区块卡只是当前组锚点的另一份入口，不新增区块、不隐藏表单。
  */
 export function MediaTabs({
   groups,
+  labels,
   children,
 }: {
   groups: readonly MediaGroupDef[];
+  /** 锚点 id → 与页内目录相同的标题。 */
+  labels: Readonly<Record<string, string>>;
   children: ReactNode;
 }) {
   const [active, setActive] = useState<MediaGroupId>(DEFAULT_MEDIA_GROUP);
+  const [anchor, setAnchor] = useState(firstAnchorOf(DEFAULT_MEDIA_GROUP));
   const tabbarRef = useRef<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -47,6 +53,7 @@ export function MediaTabs({
       const group = groupForAnchor(id);
       if (!group) return;
       setActive(group);
+      setAnchor(id);
       // 初次进入要等另一组解除 display:none 再滚动，否则元素没有布局框。
       window.setTimeout(() => scrollToAnchor(id), initial ? 80 : 0);
     }
@@ -65,6 +72,7 @@ export function MediaTabs({
       const group = groupForAnchor(id);
       if (!group) return;
       setActive(group);
+      setAnchor(id);
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => scrollToAnchor(id));
       });
@@ -79,8 +87,9 @@ export function MediaTabs({
 
   function select(group: MediaGroupDef) {
     setActive(group.id);
-    const anchor = firstAnchorOf(group.id);
-    if (anchor) window.history.replaceState(null, "", `#${anchor}`);
+    const nextAnchor = firstAnchorOf(group.id);
+    setAnchor(nextAnchor);
+    if (nextAnchor) window.history.replaceState(null, "", `#${nextAnchor}`);
     tabbarRef.current?.scrollIntoView({ block: "start" });
   }
 
@@ -92,6 +101,8 @@ export function MediaTabs({
     select(next);
     buttonRefs.current[next.id]?.focus();
   }
+
+  const current = groups.find((group) => group.id === active) ?? groups[0];
 
   return (
     <div className="media-tabs">
@@ -129,10 +140,32 @@ export function MediaTabs({
             >
               <strong>{group.label}</strong>
               <span>{group.summary}</span>
+              <span className="media-tab-count">{group.anchors.length} 个区块</span>
             </button>
           );
         })}
       </div>
+
+      {current ? (
+        <nav className="media-board" aria-label={`${current.label}区块`}>
+          {current.anchors.map((id, index) => {
+            const currentCard = id === anchor;
+            return (
+              <a
+                key={id}
+                href={`#${id}`}
+                className={`media-board-card${currentCard ? " is-current" : ""}`}
+                aria-current={currentCard ? "location" : undefined}
+              >
+                <span className="media-board-index">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <strong>{labels[id] ?? id}</strong>
+              </a>
+            );
+          })}
+        </nav>
+      ) : null}
 
       <div className="media-tab-panels">{children}</div>
     </div>

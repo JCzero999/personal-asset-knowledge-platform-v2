@@ -9325,6 +9325,253 @@ a.object-main:hover small {
   color: var(--danger-fg);
 }
 
+/* 自媒体运营看板：只作用于 `/admin/media` 的 `.media-dashboard`。
+   河系抽屉复用同一批区块，不套这层卡片，避免抽屉里再套一圈外框。 */
+.media-dashboard .admin-page-main {
+  gap: var(--sp-8);
+}
+
+.media-dashboard .media-quickline {
+  display: grid;
+  gap: var(--sp-3);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+}
+
+.media-dashboard .media-quickline-sep {
+  display: none;
+}
+
+.media-dashboard .media-quickline a {
+  align-items: flex-start;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  color: var(--text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 104px;
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-5);
+  white-space: normal;
+}
+
+.media-dashboard .media-quickline a:nth-of-type(2) {
+  border-left-color: var(--info-fg);
+}
+
+.media-dashboard .media-quickline a:nth-of-type(3) {
+  border-left-color: var(--ok-fg);
+}
+
+.media-dashboard .media-quickline a:hover {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+
+.media-dashboard .media-quickline a.media-quickline-alert,
+.media-dashboard .media-quickline a.media-quickline-alert:hover {
+  border-color: var(--danger-fg);
+  border-left-color: var(--danger-fg);
+  color: var(--text-1);
+}
+
+.media-dashboard .media-quickline a.media-quickline-alert strong {
+  color: var(--danger-fg);
+}
+
+.media-dashboard .media-quickline a:focus-visible,
+.media-dashboard .media-board-card:focus-visible,
+.media-dashboard .media-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.media-dashboard .media-kpi-label,
+.media-dashboard .media-kpi-hint {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-ui);
+}
+
+.media-dashboard .media-quickline strong {
+  color: var(--text-1);
+  font-size: var(--fs-26);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+  line-height: 1.1;
+  margin-left: 0;
+}
+
+.media-dashboard .media-tabs {
+  gap: var(--sp-6);
+}
+
+.media-dashboard .media-tab {
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  border-radius: var(--r-lg);
+  gap: var(--sp-1);
+  justify-content: flex-start;
+  min-height: 104px;
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.media-dashboard .media-tab.is-active {
+  background: var(--accent-050);
+  border-color: var(--accent);
+  box-shadow: inset 0 3px 0 var(--accent), var(--shadow-card);
+}
+
+.media-dashboard .media-tab-count {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.06em;
+  margin-top: auto;
+}
+
+.media-board {
+  display: grid;
+  gap: var(--sp-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+}
+
+@media (min-width: 1100px) {
+  .media-board {
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  }
+}
+
+.media-board-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  color: var(--text-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  justify-content: space-between;
+  min-height: 88px;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  text-decoration: none;
+}
+
+.media-board-card:hover {
+  background: var(--accent-050);
+  border-color: var(--accent);
+}
+
+.media-board-card.is-current {
+  background: var(--accent-050);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-card);
+}
+
+.media-board-index {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
+
+.media-board-card strong {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+}
+
+.media-dashboard .media-tab-panels {
+  gap: var(--sp-8);
+}
+
+.media-dashboard .media-tab-panels > [data-media-group] {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.media-dashboard .media-tab-panels > [data-media-group="produce"] {
+  border-top: 3px solid var(--accent);
+}
+
+.media-dashboard .media-tab-panels > [data-media-group="publish"] {
+  border-top: 3px solid var(--info-fg);
+}
+
+.media-dashboard .media-tab-panels > [data-media-group="data"] {
+  border-top: 3px solid var(--ok-fg);
+}
+
+.media-dashboard .media-tab-panels > .admin-zone {
+  gap: var(--sp-5);
+  padding: var(--sp-5) var(--sp-5) var(--sp-6);
+}
+
+.media-dashboard .media-tab-panels > .admin-zone > .admin-zone-head {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--sp-4);
+}
+
+.media-dashboard .media-tab-panels > .admin-zone > .admin-zone-head h2,
+.media-dashboard .media-tab-panels > .panel > .panel-heading h2 {
+  font-size: var(--fs-20);
+}
+
+.media-dashboard .media-tab-panels > .admin-zone > .panel {
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.media-dashboard .admin-anchor {
+  scroll-margin-top: 128px;
+}
+
+@media (min-width: 1400px) {
+  .media-dashboard.admin-page-layout {
+    grid-template-columns: minmax(0, 1fr) 212px;
+  }
+
+  .media-dashboard .admin-anchor {
+    scroll-margin-top: var(--sp-8);
+  }
+
+  .media-dashboard .admin-toc {
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-card);
+    padding: var(--sp-4) var(--sp-3) var(--sp-5);
+  }
+
+  .media-dashboard .admin-toc-title {
+    color: var(--text-2);
+    padding-left: var(--sp-3);
+  }
+
+  .media-dashboard .admin-toc-group {
+    color: var(--text-2);
+    font-weight: var(--fw-semibold);
+    letter-spacing: 0.04em;
+    margin-top: var(--sp-3);
+  }
+
+  .media-dashboard .admin-toc-link.is-active {
+    background: var(--accent-050);
+  }
+}
+
+@media (max-width: 720px) {
+  .media-dashboard .media-quickline {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ============================================================
    发布页（ADR-119）：登录状态 → 最近发布记录 → 选资产发布。
    表格给平台 / 状态 / 操作最小列宽，长错误可展开；窄屏横向滚动。

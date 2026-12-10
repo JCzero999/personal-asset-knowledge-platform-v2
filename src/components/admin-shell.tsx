@@ -30,6 +30,7 @@ export function AdminPageShell({
   actions,
   taxonomyCounts,
   toc,
+  layoutClassName,
   children,
 }: {
   session: Session;
@@ -42,6 +43,8 @@ export function AdminPageShell({
   taxonomyCounts?: TaxonomyCounts;
   /** 页内目录：传了才渲染，没传的页面版式不变。 */
   toc?: readonly AdminTocItem[];
+  /** 附加在页内目录布局上的类。只影响传了 `toc` 的页面。 */
+  layoutClassName?: string;
   children: ReactNode;
 }) {
   return (
@@ -76,7 +79,11 @@ export function AdminPageShell({
               ) : null}
             </header>
             {toc && toc.length > 0 ? (
-              <div className="admin-page-layout">
+              <div
+                className={
+                  layoutClassName ? `admin-page-layout ${layoutClassName}` : "admin-page-layout"
+                }
+              >
                 <AdminToc items={toc} />
                 <div className="admin-page-main">{children}</div>
               </div>
