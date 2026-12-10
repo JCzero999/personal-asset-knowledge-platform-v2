@@ -1,3 +1,14 @@
+## 2026-12-10（自动发布内容剥离公开链接 + 统一引流词过滤）
+
+- 问题：ADR-125 审计发现知识包正文的「- 公开链接：<sourceUrl>」会随一期进入 `media_copies.body` 自动发到小红书 / 抖音 / 公众号；闲鱼商品描述含「下载链接」；模型提示与桥接工单没有统一引流词过滤。主人拍板「立即过滤（推荐）」。见 ADR-126 / `docs/INCIDENTS.md` 第一条「进展」。
+- 源头：`renderGeneratedPackMarkdown` 不再渲染公开链接行，`sourceUrl` 只留在 `generated_packs.source_url` 与生成入参；其它「链接 / 网址 / 来源」行检查后未发现新的外泄点。
+- 统一过滤：新增 `src/lib/outbound-sanitizer.ts`，集中定义链接整行标签、裸域名后缀、微信号 / 加 V / vx / VX / QQ / 二维码 / 公众号后台回复 / 私聊引导词表，可覆盖标签与追加规则。生成文案（标题 / 正文 / 标签）、发布前最后一关、`stripGenerationMeta`、闲鱼商品描述共用同一 sanitizer；过滤后清理空段与连续空行，正文删空时转人工不硬发。
+- 审计：`media.copies.sanitized`（生成时）、`media.publish.sanitized`（发布前）、`commerce.listing.sanitized`（闲鱼上架）记录 copy id、移除字符数与类别；不静默删内容。
+- 提示词：知识包、小红书、抖音、公众号四套系统提示与轻度润色规则追加「不写站外联系方式 / 链接、不引导站外或私聊」，既有风格与事实要求不变。
+- 误伤防护：不删单独的「公众号」「私信」「链接」，保留「程序」「链接数据」「公众号运营」与 Markdown 本地图片 / `{{flow}}` 占位。
+- 只读统计（正式库副本）：`media_copies` 13 条中 4 条命中（3 条同一知识包的 B 站公开链接行，1 条「公众号后台回复」）；`generated_packs` 10 条中 1 条正文带公开链接行。抽样过滤前后见 ADR-126；未改正式库文案。
+- 验证：新增 sanitizer / 忠实模式 / 发布前过滤 / 知识包渲染 / 闲鱼描述单测；全量测试、lint、typecheck、`NEXT_DIST_DIR=.next-build build` 通过。未连接平台、未打开 ego、未发布内容。不 push。
+
 ## 2026-12-10（闲鱼永久停用范围化：按平台组暂停 + 其他渠道恢复自动化）
 
 - 问题：主人提供闲鱼官方处罚通知，确认账号被永久限制（商品留言风险信息 + 注册 / 使用环境安全风险；删除个人主页信息，禁止发布 / 购买 / 私聊 / 留言）。ADR-124 的单一全局开关无法既停闲鱼又恢复其他渠道。见 ADR-125 / `docs/INCIDENTS.md` 第一条「进展」。
@@ -21,6 +32,13 @@
 - 看门狗：暂停时以数据库开关为准（读不到退回 `status.json.paused`），把心跳视为正常，不因主人主动停循环而误报。
 - 文档：新增 `docs/INCIDENTS.md`（顶部写用法，第一条记录本次事件的事实、此前自动化清单、应急处置、初判根因、恢复条件与三条长期规则）；`docs/ONBOARDING_AGENT.md` §1.2 / §1.3 / §5.13–15 / §6.11 同步；`plan.md`「后续工作」记录进度。
 - 验证：用 `VACUUM INTO` 生成数据库副本（不改正式库），`ops:pause` 默认暂停、`--off` / `--on` 写读正常；暂停状态下 `ops-loop` 只输出 `platform paused` 并写 `status.json`；媒体桥对 `/publish`、`/login-status` 返回 503，`/health` 200 且 `platformPaused: true`。全程未连接任何第三方平台、未恢复媒体 / 闲鱼进程。全量 160 文件 / 1737 条通过，3 文件 / 5 条跳过；`lint` 0 error（24 条既有 warning）、`tsc --noEmit`、`NEXT_DIST_DIR=.next-build npm run build` 通过。不 push。
+## 2026-12-10（列表与抽屉：词云筛选 + 标题优先减负）
+
+- 问题：运营列表全是文字表格，没有按兴趣筛选的入口；负责人要求词云筛选、标题优先、功能不减。见 ADR-127。
+- 词云：从当前列表真实数据抽词（显式标签权重 2、标题 / 摘要词权重 1，同义词合并，数字过滤），最多 20 词，字号随频次；多选固定 OR（任一命中），选中高亮 / 计数 / 清空；数据不足显示空状态。精确状态下拉保留为「更多筛选」。
+- 列表：粗体标题 + 时间 / 状态 / 来源 chips + 可展开详情 + 右侧操作；按状态分组带计数；移动 390 下 chips 换行、操作落到行尾。拒绝需求、忽略雷达候选、忽略线索改为行内二次确认。
+- 覆盖：需求队列（待审核 / 记录 / 全部）、AI 热点、内容抓取、生成知识包、交付与经营列表；五类运营抽屉与自媒体 12 颗卫星中所有带列表的分区。新增 `src/lib/list-filter.ts`、`src/components/filter-cloud.tsx`、`src/components/list-views.tsx`，写操作与业务规则未动。
+- 验证：`docs/screenshots/item68-*` 含桌面 1440、移动 390、列表筛选前后与 5 个抽屉；typecheck、lint、主题、对比度、生产构建通过；全量 Vitest 1730 条通过（`--testTimeout=20000`；默认 5 秒下 `media-bridge-scripts` 并发冷启动会超时，单独重跑通过，与本改动无关）。不新增迁移、不 push。
 
 ## 2026-12-10（doctor：cua-driver 支持已知安装路径与 MCP 注册检查）
 

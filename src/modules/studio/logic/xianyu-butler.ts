@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { sanitizeOutboundText } from "@/lib/outbound-sanitizer";
+
 /**
  * 闲管家开放平台的官方接口客户端（ADR-056）。
  *
@@ -238,13 +240,18 @@ export function buildXianyuProductBody(
   config: XianyuConfig,
   input: XianyuProductInput,
 ): Record<string, unknown> {
-  const title = sanitizeXianyuTitle(input.title) || "生成知识包";
-  const content = [
-    input.summary,
-    "",
-    `本商品为系统生成内容（标记：${input.generatedMarker}），不是使用者实践过的原始知识。`,
-    "付款后按闲管家的自动发货设置发送下载链接。",
-  ].join("\n");
+  const title =
+    sanitizeXianyuTitle(sanitizeOutboundText(input.title).text) || "生成知识包";
+  // 商品描述也走统一出站过滤：模型生成的摘要若带链接 / 联系方式会被移除。
+  // 固定句不再写「下载链接」，避免平台把商品描述判成站外引流（ADR-126）。
+  const content = sanitizeOutboundText(
+    [
+      input.summary,
+      "",
+      `本商品为系统生成内容（标记：${input.generatedMarker}），不是使用者实践过的原始知识。`,
+      "付款后按闲管家的自动发货设置发送交付文件。",
+    ].join("\n"),
+  ).text;
 
   return {
     item_biz_type: config.itemBizType,

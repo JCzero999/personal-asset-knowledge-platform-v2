@@ -5851,3 +5851,80 @@ ADR-124 的单一全局开关只能「全停 / 全放」，无法表达这个决
 ### 不做
 
 不自动判断平台处罚是否解除；不恢复闲鱼任何自动动作；不修改自动生成文案的引流策略（由主人拍板）；不删除或改写历史事故记录；不 push；不开始阶段 6。
+
+## ADR-126｜自动发布内容剥离公开链接 + 统一引流词过滤
+
+- 状态：已采纳（2026-12-10）
+- 关联：ADR-125、`docs/INCIDENTS.md` 第一条「进展」、`plan.md`、`docs/05_CHANGELOG.md`。相关文件：`src/lib/generated-pack.ts`、`src/lib/outbound-sanitizer.ts`、`src/modules/media/logic/episode-service.ts`、`src/modules/media/logic/copy-service.ts`、`src/modules/media/logic/publish-service.ts`、`src/modules/media/logic/xiaohongshu-copy.ts`、`src/modules/media/logic/douyin-copy.ts`、`src/modules/media/logic/wechat-article.ts`、`src/modules/media/logic/divergence.ts`、`src/modules/studio/logic/generation.ts`、`src/modules/studio/logic/xianyu-butler.ts`、`src/modules/studio/logic/listing-service.ts`。
+
+### 背景
+
+ADR-125 的只读审计确认：`renderGeneratedPackMarkdown` 会把 `sourceUrl` 写成「- 公开链接：https://…」进知识包正文，`stripGenerationMeta` 未过滤该行，链接会随 `media_copies.body` 自动发到小红书 / 抖音 / 公众号；闲鱼商品描述含「下载链接」；模型提示与桥接工单没有统一引流词过滤。闲鱼处罚通知点名的正是「商品留言 / 信息含站外引流、垃圾广告」类内容；闲鱼本身已永久停用，但其他渠道同样不得留引流信息。主人拍板选择「立即过滤（推荐）」：自动发到平台的标题 / 正文 / 描述不再出现公开链接等站外引流内容，并加统一违禁引流词过滤。
+
+### 决策
+
+1. **源头修复。** `renderGeneratedPackMarkdown` 不再渲染「- 公开链接：<sourceUrl>」行；`sourceUrl` 只留在 `generated_packs.source_url` 与生成入参里，不进入正文或任何对外文案字段。知识包其它「链接 / 网址 / 来源」行一并检查：`来源需求` 行仍由 `stripGenerationMeta` 过滤，未发现其它链接行。
+2. **统一出站 sanitizer。** 新增 `src/lib/outbound-sanitizer.ts`，纯函数、可配置。词表集中在 `DEFAULT_OUTBOUND_SANITIZER_CONFIG`：
+   - `linkLineLabels`：公开链接、原文链接、来源链接、下载链接、购买链接、网盘链接、站外链接、网址、URL、来源需求等整行删除；
+   - `bareDomainTlds`：识别裸域名，避免把 `app.db`、`Node.js` 当网址；
+   - `contactPatternSources`：微信号、加 V / 加微信、vx / VX / wx、QQ 号 / 群、二维码 / 扫码、公众号后台回复、私聊 / 私信引导、邮箱；
+   - 调用方可覆盖标签表、域名后缀，并追加自定义联系方式正则。
+3. **各出口接入。**
+   - 生成文案时：`buildCopy` 对标题、正文、标签先过滤再截断，避免 URL 被截成半截；命中的文案写审计 `media.copies.sanitized`。
+   - 发布前最后一关：`publishEpisode` 对读库得到的标题 / 正文 / 标签再过滤一次，覆盖旧库已存文案和人工编辑文案；命中的 copy 写审计 `media.publish.sanitized`，记录平台、copy id、移除字符数与类别。过滤后正文为空时停在「等你点发布」，不把空正文交给桥接。
+   - `stripGenerationMeta` 复用同一 sanitizer，历史知识包里的「公开链接」行与联系方式一并清掉，避免两套规则漂移。
+   - 闲鱼商品描述：`buildXianyuProductBody` 过滤标题与描述，固定句改为「付款后按闲管家的自动发货设置发送交付文件」；`startXianyuListing` 命中时写审计 `commerce.listing.sanitized`。闲鱼仍永久停用。
+4. **提示词。** 生成知识包、小红书、抖音、公众号四套系统提示各追加一条：不写站外联系方式（微信 / QQ / 二维码等）和网址链接，不引导读者去站外或私聊；轻度润色共用规则追加「不新增站外联系方式 / 链接」。既有风格、事实与长度要求不变。
+5. **误伤防护。** 不删单独的「公众号」「私信」「链接」等词，只删引流用法；「程序」「链接数据」「公众号运营」「不要私信陌生人」保持不变。Markdown 本地图片路径与 `{{flow}}` 等正文占位原样保留。过滤后清理行尾空格、合并连续空行、去掉只剩标点的空行，不产生空段。
+6. **只读统计。** 用正式库副本（`VACUUM` 前文件复制，只读打开）统计：`media_copies` 共 13 条，4 条会命中——3 条来自同一份知识包正文的「公开链接：https://www.bilibili.com/video/BV1MiP6zREcr/」，1 条公众号文案含「公众号后台回复「先锋队」」；`generated_packs` 共 10 条，1 条正文带公开链接行。抽样过滤前后：
+   - 小红书排队文案：`· 公开链接：https://www.bilibili.com/video/BV1MiP6zREcr/` → 整行消失，正文从「用富兰克林法拆解目标岗位简历」开始。
+   - 公众号排队文案：`- 公开链接：https://…` → 整行消失，正文从「## 一句话结论」开始。
+   - 公众号暂停文案：「提交入口在公众号后台回复「先锋队」。」→ 引流短语移除，本地图片占位与其它段落保留。
+   未修改正式库任何文案或已排队内容；下次生成 / 发布时自动生效。
+
+### 后果
+
+- 新生成的文案与旧库待发文案在发布前都过同一套规则；站外链接、联系方式与公开链接行不再进入平台正文。
+- 过滤不阻断生成；只有正文被删空时才拦截发布并转人工。审计保留移除字符数与类别，便于排查误伤。
+- 不删数据、不改核心链路、不新增迁移、不触碰平台；验证只用副本库与单测，未打开 ego、未发布任何内容。不 push。
+
+### 不做
+
+不改 `src/lib/operations-*`、`src/lib/galaxy-*`、`src/components/operations-*`、`src/components/media-sections.tsx`；不改视频脚本生成链路（视频脚本不自动发布为平台图文）；不删除历史文案；不自动发布验证；不 push。
+## ADR-127｜列表与抽屉的词云筛选、标题优先视觉减负
+
+- 状态：已采纳（2026-12-10）
+- 关联：条目 68；ADR-048（AI-Native 增量增强）、ADR-106（领域关键词词云）、ADR-115 / ADR-120（运营列表与卫星抽屉）。相关文件：`src/lib/list-filter.ts`、`src/components/filter-cloud.tsx`、`src/components/list-views.tsx`、`src/components/media-sections.tsx`、`src/components/operation-panels/*`、`src/app/admin/**`、`src/app/globals.css`、`tests/lib/list-filter.test.ts`
+
+### 背景
+
+运营列表和抽屉里的表格以单元格堆信息，条目一多就只剩文字墙，也没有「我想看这一类」的入口。负责人要求：列表顶部用词云当筛选，词来自当天真实数据，点词看相关条目；列表本身改成标题优先、次要信息收成小标签，功能一个不能少。约束是不改业务规则、不改既有 API 契约、不覆盖阶段 0–5 文档。
+
+### 决策
+
+1. **词只来自当前列表的真实数据，不写死词表。** 每条数据贡献两类词：显式标签（来源 / 频道 / 平台 / 分类 / 状态 / 资产标签）和标题、摘要抽出的领域词。显式标签每次计 2 分，正文词计 1 分；同义词合并（`人工智能` / `AI` 同一键），数字与中文数词不进词云。词序与字号随当前数据的频次变化，因此换一天或换一批数据，词云自然不同。
+2. **词云最多 20 个词；重复词足够时丢掉只出现一次的词。** 当前列表里出现至少 4 个重复词时，只保留重复词，避免小列表被一次性噪声词占满；重复词不足 4 个时保留全部，词云为空则显示「当前没有足够的词可以筛选」和该区的空状态说明。
+3. **多选固定为 OR（任一命中）。** 选中多个词时，条目命中任意一个词就显示；再点同一个词取消。所有列表与抽屉共用 `matchesFilterKeys`，页面固定写「多选按『任一命中』(OR)」，不提供第二种语义。选中词有高亮、计数与「清空筛选」，头部实时显示「已选 N 个词 · 显示 X / Y 条」。
+4. **筛选之外保留精确入口。** 原来的状态下拉等精确筛选不删，改名为「更多筛选 · 状态」，与词云可以同时使用；词云负责发现，下拉负责精确。
+5. **列表改为标题优先，不减少功能。** 每行第一行是粗体标题；时间 / 状态 / 来源 / 分类收成紧凑 chips；长文本与低频信息默认收起，点「展开详情」再显示；操作固定在行右侧，桌面悬停提亮、移动端落到行尾。危险操作（拒绝需求、忽略雷达候选、忽略线索）改为行内二次确认（第一次点「拒绝 / 忽略」，第二次点「确认拒绝 / 确认忽略」，可取消），不弹 `window.confirm`，也不直接执行。
+6. **覆盖范围。** 运营列表：需求队列（待审核 / 审核记录 / 全部）、AI 热点、内容抓取（素材与运行记录）、生成知识包（已通过题目 / 生成物 / 入库状态）、交付与经营（渠道 / 交付方式 / 订单 / 每日 / 按资产）。抽屉：上述五类节点的全部卫星面板；自媒体运营 12 颗卫星中所有带列表的分区（登录状态、选资产发布、运行状态、内容与发布、视频工位、结构模板、作品数据、数据反馈建议、线索、运营规则、平台等）。没有列表的「今日概览」不加词云；数据为空的分区显示原有空状态，不伪造词。
+7. **共享实现在三个新文件，业务仍留在原模块。** `src/lib/list-filter.ts` 只放抽词、计数、OR 匹配与字号纯函数；`src/components/filter-cloud.tsx` 放 `useListFilter`、`FilterCloud`、`FilterableList`；`src/components/list-views.tsx` 把各业务列表映射成标题优先的行。运营面板与页面只替换呈现层，写操作、权限、校验与服务层调用不动。
+
+### 备选与取舍
+
+- **卡片墙**：视觉更松，但同屏条数明显下降，运营审核需要快速扫几十条，不采用。
+- **手风琴 / 折叠分组**：能压低高度，但展开后仍是文字堆，且多一层点击；改用「标题 + 展开详情」保留折叠的好处。
+- **下拉多选**：精确但要求用户先知道有哪些词，违背「看到感兴趣的再点」；保留下拉只作次级精确筛选。
+- **AND 多选**：更容易筛空，且与「随便点几个感兴趣的词」直觉不符，统一用 OR。
+
+### 后果
+
+- 词云从当前列表实时生成，不访问外部服务、不新增采集、不改数据库；数据为空或词不足时给空状态，不显示假词。
+- 长列表首屏信息密度下降，标题与操作更靠前；移动端 390 宽下 chips 自动换行、操作落到行尾，已验证可用。
+- 新增共享文件与 `globals.css` 样式；颜色只用现有主题 token，`check-theme` / `check-contrast` 通过，不新增颜色字面量。
+- 新增 `tests/lib/list-filter.test.ts` 锁定同义词合并、OR 语义、数字过滤与字号边界。
+- 验证：桌面 1440 与移动 390 截图见 `docs/screenshots/item68-*`；需求队列、AI 热点、内容抓取、生成知识包、交付与经营列表均可点词筛选；待审核、审核记录、领域词云、关键词设置、选资产发布五个抽屉已实拍。typecheck、lint、主题、对比度、生产构建通过；全量 Vitest 1730 条通过（`--testTimeout=20000`；默认 5 秒下 `media-bridge-scripts` 在并发冷启动时会超时，单独重跑通过，与本改动无关）。
+
+### 不做
+
+不改评分、实践结算、知识包与 agent-tools 契约；不改 `src/lib/operations-*`、`src/lib/galaxy-*`、`src/components/operations-*`、`src/components/galaxy-*`、发布页、费用、闲鱼 / 交付业务逻辑与 `scripts/ops-*`；不新增迁移、不删数据、不加新业务规则；不开始阶段 6；不 push。

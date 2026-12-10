@@ -1,13 +1,13 @@
 import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
-import { CaptureConvertButton, CaptureFetchForm, CaptureWechatForm } from "@/components/capture-controls";
+import { CaptureFetchForm, CaptureWechatForm } from "@/components/capture-controls";
 import { Icon } from "@/components/icon";
+import { CaptureItemsFilterList, CaptureRunsFilterList } from "@/components/list-views";
 import { formatDateTime } from "@/lib/content-format";
 import {
   CAPTURE_PLATFORM_POLICY,
   CAPTURE_PLATFORMS,
-  contentItemExcerpt,
 } from "@/lib/content-capture";
 import {
   captureCollectTriggerLabel,
@@ -141,58 +141,7 @@ export default async function CapturePage() {
             </div>
           </div>
         ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">平台</th>
-                  <th scope="col">标题</th>
-                  <th scope="col">来源</th>
-                  <th scope="col">时间</th>
-                  <th scope="col">状态</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.platformLabel}</td>
-                    <td>
-                      <a href={item.url} target="_blank" rel="noreferrer">
-                        {item.title}
-                      </a>
-                      <span className="field-note">
-                        {item.author ? `${item.author} · ` : ""}
-                        {item.via === "ego" ? "via ego · " : ""}
-                        {contentItemExcerpt(item) || "（没有摘要）"}
-                      </span>
-                    </td>
-                    <td>{item.sourceLabel}</td>                    <td>
-                      <time dateTime={item.fetchedAt}>
-                        {formatDateTime(item.fetchedAt)}
-                      </time>
-                    </td>
-                    <td>
-                      {item.statusLabel}
-                      {item.failReason ? (
-                        <span className="field-note">{item.failReason}</span>
-                      ) : null}
-                    </td>
-                    <td>
-                      {canWrite ? (
-                        <CaptureConvertButton
-                          id={item.id}
-                          disabled={item.status === "draft"}
-                        />
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <CaptureItemsFilterList items={items} canWrite={canWrite} />
         )}
       </section>
 
@@ -216,38 +165,7 @@ export default async function CapturePage() {
             </div>
           </div>
         ) : (
-          <div className="admin-table-scroll">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th scope="col">时间</th>
-                  <th scope="col">平台</th>
-                  <th scope="col">方式</th>
-                  <th scope="col">结果</th>
-                  <th scope="col">条数</th>
-                  <th scope="col">原因</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <tr key={run.id}>
-                    <td>
-                      <time dateTime={run.startedAt}>
-                        {formatDateTime(run.startedAt)}
-                      </time>
-                    </td>
-                    <td>{run.platformLabel}</td>
-                    <td>{run.mode === "keyword" ? run.keyword ?? "关键词" : "链接"}</td>
-                    <td>{run.statusLabel}</td>
-                    <td>
-                      抓 {run.fetched} / 新增 {run.inserted} / 重复 {run.duplicates}
-                    </td>
-                    <td>{run.reason ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <CaptureRunsFilterList runs={runs} />
         )}
       </section>
 

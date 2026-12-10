@@ -2,10 +2,7 @@ import Link from "next/link";
 
 import { AdminForbidden, AdminPageShell } from "@/components/admin-shell";
 import type { AdminTocItem } from "@/components/admin-toc";
-import { GeneratePackButton } from "@/components/generated-pack-actions";
-import { formatFen } from "@/lib/commerce";
-import { formatDateTime } from "@/lib/content-format";
-import { DEMAND_CHANNEL_LABEL, DEMAND_STATUS_LABEL } from "@/lib/demand-topic";
+import { PacksApprovedFilterList, PacksListFilterList } from "@/components/list-views";
 import { listDemandTopics } from "@/modules/demand";
 import { listGeneratedPacks, salesFeedbackForPacks } from "@/modules/studio";
 import { hasPermission } from "@/server/authz";
@@ -32,9 +29,7 @@ export default async function GeneratedPacksPage() {
   const approved = listDemandTopics(db, "approved");
   const canWrite = hasPermission(session, "settings:write");
   const packs = listGeneratedPacks(db, session.sub);
-  const feedback = new Map(
-    salesFeedbackForPacks(db, session.sub).map((item) => [item.packId, item]),
-  );
+  const feedback = salesFeedbackForPacks(db, session.sub);
   const vocabulary = listVocabulary(db);
 
   return (
@@ -73,40 +68,10 @@ export default async function GeneratedPacksPage() {
               </div>
             </div>
           ) : (
-            <div className="admin-table-scroll">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th scope="col">题目</th>
-                    <th scope="col">来源</th>
-                    <th scope="col">收集时间</th>
-                    <th scope="col">状态</th>
-                    {canWrite ? <th scope="col">操作</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {approved.items.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        {item.topicText}
-                        {item.sourceUrl ? (
-                          <>
-                            {" "}
-                            <a href={item.sourceUrl} rel="noreferrer">公开链接</a>
-                          </>
-                        ) : null}
-                      </td>
-                      <td>{DEMAND_CHANNEL_LABEL[item.channel]}</td>
-                      <td><time dateTime={item.collectedAt}>{formatDateTime(item.collectedAt)}</time></td>
-                      <td>{DEMAND_STATUS_LABEL[item.status]}</td>
-                      {canWrite ? (
-                        <td><GeneratePackButton demandTopicId={item.id} /></td>
-                      ) : null}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <PacksApprovedFilterList
+              items={approved.items}
+              canWrite={canWrite}
+            />
           )}
         </section>
 
@@ -138,57 +103,7 @@ export default async function GeneratedPacksPage() {
               </div>
             </div>
           ) : (
-            <div className="admin-table-scroll">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th scope="col">标题</th>
-                    <th scope="col">来源需求</th>
-                    <th scope="col">模型</th>
-                    <th scope="col">生成时间</th>
-                    <th scope="col">依据</th>
-                    <th scope="col">销售反馈</th>
-                    <th scope="col">查看</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {packs.map((pack) => (
-                    <tr key={pack.id}>
-                      <td>
-                        <span className="meta-chip">生成内容</span>{" "}
-                        <Link className="text-button" href={`/admin/generated-packs/${pack.id}`}>
-                          {pack.title}
-                        </Link>
-                      </td>
-                      <td>{pack.topicText}</td>
-                      <td><code className="admin-sub">{pack.model}</code></td>
-                      <td>
-                        <time dateTime={pack.generatedAt}>{formatDateTime(pack.generatedAt)}</time>
-                      </td>
-                      <td>{pack.evidence.length} 项内库资产</td>
-                      <td>
-                        {(() => {
-                          const item = feedback.get(pack.id);
-                          if (!item) return "—";
-                          return (
-                            <span title={item.feedback.note}>
-                              {item.feedback.label}
-                              {item.feedback.score !== null ? `（${item.feedback.score}/5）` : ""}
-                              {item.soldCount > 0 ? ` · ${formatFen(item.revenueFen)}` : ""}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td>
-                        <Link className="text-button" href={`/admin/generated-packs/${pack.id}`}>
-                          打开
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <PacksListFilterList packs={packs} feedback={feedback} />
           )}
         </section>
       </div>

@@ -10,6 +10,7 @@ import {
   listCopies,
   markCopyPublished,
   prepareCopies,
+  stripGenerationMeta,
   updateCopy,
 } from "../../src/modules/media";
 import { openDatabase, type DatabaseHandle } from "../../src/server/db/client";
@@ -87,6 +88,50 @@ describe("自媒体运营：期与平台文案", () => {
     expect(episode.bodyMarkdown).toContain("先说结论");
     expect(episode.bodyMarkdown).not.toContain("生成内容");
     expect(episode.bodyMarkdown).not.toContain("使用模型");
+  });
+
+  it("stripGenerationMeta 复用出站过滤，历史公开链接与联系方式也被去掉", () => {
+    const clean = stripGenerationMeta(
+      [
+        "# 标题",
+        "",
+        "正文保留。",
+        "",
+        "- 公开链接：https://www.bilibili.com/video/BV1xx",
+        "微信号：abc12345",
+      ].join("\n"),
+    );
+    expect(clean).toContain("正文保留。");
+    expect(clean).not.toContain("公开链接");
+    expect(clean).not.toContain("bilibili");
+    expect(clean).not.toContain("微信号");
+  });
+
+  it("忠实整理只移除引流内容，正文要点不变", async () => {
+    const episode = await createEpisode(handle.db, actor, {
+      sourceKind: "free",
+      title: "忠实整理测试",
+      topicText: "引用链接",
+      bodyMarkdown: [
+        "# 忠实整理测试",
+        "",
+        "这段程序会读取链接数据，按步骤执行。",
+        "",
+        "公开链接：https://www.bilibili.com/video/BV1xx",
+        "微信号：abc12345",
+      ].join("\n"),
+    });
+
+    const result = await prepareCopies(handle.db, actor, episode.id, {
+      divergence: "faithful",
+      deps,
+    });
+    for (const copy of result.copies) {
+      expect(copy.body).toContain("这段程序会读取链接数据，按步骤执行。");
+      expect(copy.body).not.toContain("bilibili");
+      expect(copy.body).not.toContain("公开链接");
+      expect(copy.body).not.toContain("微信号");
+    }
   });
 
   it("按平台生成文案：小红书截断标题、去 Markdown 记号", async () => {

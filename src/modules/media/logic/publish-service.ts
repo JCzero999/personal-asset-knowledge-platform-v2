@@ -3,6 +3,11 @@ import { and, eq, inArray, lte, or, isNull } from "drizzle-orm";
 import { ValidationError } from "@/domain/errors";
 import { localDateKey } from "@/lib/commerce";
 import type { MediaPlatformId, MediaPublishMode } from "@/lib/media";
+import {
+  sanitizeOutboundList,
+  sanitizeOutboundText,
+  type OutboundRemovalCategory,
+} from "@/lib/outbound-sanitizer";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
 import { mediaCopies, mediaEpisodes } from "@/server/db/schema";
@@ -430,6 +435,58 @@ export async function publishEpisode(
       }
     }
 
+    // 最后一次出站过滤：旧库里已经存下的文案、人工编辑过的文案也走同一套
+    // 规则，避免只在生成时过滤、发布时漏掉。命中写审计，不静默删内容。
+    const outboundTitle = sanitizeOutboundText(copy.title);
+    const outboundBody = sanitizeOutboundText(copy.body);
+    const outboundTags = sanitizeOutboundList(copy.tags);
+    const outboundRemoved =
+      outboundTitle.removedChars + outboundBody.removedChars + outboundTags.removedChars;
+    if (outboundRemoved > 0) {
+      const categories = [
+        ...new Set<OutboundRemovalCategory>([
+          ...outboundTitle.categories,
+          ...outboundBody.categories,
+          ...outboundTags.categories,
+        ]),
+      ];
+      writeAudit(db, {
+        actor,
+        action: "media.publish.sanitized",
+        targetType: "media_copy",
+        targetId: copy.id,
+        detail: {
+          platform: copy.platform,
+          removedChars: outboundRemoved,
+          categories,
+          fields: {
+            title: outboundTitle.removedChars,
+            body: outboundBody.removedChars,
+            tags: outboundTags.removedChars,
+          },
+        },
+        createdAt: nowIso,
+      });
+    }
+    const publishBody = fitCopyBody(
+      outboundBody.text,
+      outboundTags.items,
+      platform.bodyMax,
+    );
+    if (!publishBody.trim()) {
+      // 正文只剩站外链接或联系方式时，过滤后会变空；宁可不发，也不把
+      // 空正文交给桥接，停在「等你点发布」由人补正文。
+      setCopyStatus(db, copy.id, {
+        status: "manual",
+        error: "移除站外引流内容后正文为空，未发布，请人工补充正文",
+        updatedAt: nowIso,
+      });
+      manual += 1;
+      reason = reason ?? "移除站外引流内容后正文为空，停在等你点发布";
+      continue;
+    }
+    const publishTitle = outboundTitle.text.trim() || "未命名内容";
+
     // 上一次停在「结果未知」的记录，重发前先让桥接查平台上是否已有同标题内容。
     const precheckExisting = isPublishUnknownNote(copy.error);
 
@@ -454,9 +511,9 @@ export async function publishEpisode(
       const result = await bridge.publish({
         jobId: copy.id,
         platform: copy.platform,
-        title: copy.title,
-        body: fitCopyBody(copy.body, copy.tags, platform.bodyMax),
-        tags: copy.tags,
+        title: publishTitle,
+        body: publishBody,
+        tags: outboundTags.items,
         images,
         coverPath: copy.coverPath ?? images[0] ?? null,
         mediaPath: copy.mediaPath,

@@ -1,21 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 
 import { callJson } from "@/lib/api-fetch";
 import { formatDateTime } from "@/lib/content-format";
-import {
-  DEMAND_CHANNEL_LABEL,
-  DEMAND_STATUS_LABEL,
-} from "@/lib/demand-topic";
 import { KEYWORD_CLOUD_REFRESH_COOLDOWN_MS } from "@/lib/keyword-cloud";
 import type { DemandPanelData } from "@/lib/operation-panel-data";
-import { RADAR_PLATFORM_LABEL } from "@/lib/radar";
 
-import { DemandCollectButton, DemandReviewButtons, DemandTopicForm } from "../demand-topic-controls";
+import { DemandCollectButton, DemandTopicForm } from "../demand-topic-controls";
 import { KeywordCloud } from "../keyword-cloud";
-import { RadarCandidateActions, RadarSettingsControls } from "../radar-controls";
+import { DemandTopicsFilterList, RadarCandidatesFilterList } from "../list-views";
+import { RadarSettingsControls } from "../radar-controls";
 
 interface RuleProps {
   data: DemandPanelData;
@@ -52,46 +47,12 @@ export function DemandPendingSection({ data, canWrite, onChanged }: RuleProps) {
           hint="自己补一条，或等每天的收集任务；新题目都会先出现在这里。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">题目</th>
-                <th scope="col">来源</th>
-                <th scope="col">收集时间</th>
-                <th scope="col">状态</th>
-                {canWrite ? <th scope="col">操作</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    {item.topicText}
-                    {item.sourceUrl ? (
-                      <>
-                        {" "}
-                        <a href={item.sourceUrl} target="_blank" rel="noreferrer">
-                          公开链接
-                        </a>
-                      </>
-                    ) : null}
-                  </td>
-                  <td>{DEMAND_CHANNEL_LABEL[item.channel]}</td>
-                  <td>
-                    <time dateTime={item.collectedAt}>{formatDateTime(item.collectedAt)}</time>
-                  </td>
-                  <td>{DEMAND_STATUS_LABEL[item.status]}</td>
-                  {canWrite ? (
-                    <td>
-                      <DemandReviewButtons id={item.id} onChanged={onChanged} />
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DemandTopicsFilterList
+          items={rows}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          filterLabel="按来源与题目筛选"
+        />
       )}
       {!canWrite ? (
         <p className="og-drawer-empty">
@@ -146,50 +107,12 @@ export function DemandHistorySection({ data, canWrite, onChanged }: RuleProps) {
       ) : rows.length === 0 ? (
         <Empty title="当前筛选下没有记录" hint="切换上面的筛选项查看其它状态。" />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">题目</th>
-                <th scope="col">来源</th>
-                <th scope="col">结果</th>
-                <th scope="col">审核时间</th>
-                <th scope="col">审核人</th>
-                <th scope="col">去向</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.topicText}</td>
-                  <td>{DEMAND_CHANNEL_LABEL[item.channel]}</td>
-                  <td>{DEMAND_STATUS_LABEL[item.status]}</td>
-                  <td>
-                    {item.reviewedAt ? (
-                      <time dateTime={item.reviewedAt}>{formatDateTime(item.reviewedAt)}</time>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>{item.reviewedBy ?? "—"}</td>
-                  <td>
-                    {item.status === "approved" ? (
-                      canWrite ? (
-                        <Link className="text-button" href="/admin/generated-packs#pack-approved">
-                          去生成知识包
-                        </Link>
-                      ) : (
-                        "已通过"
-                      )
-                    ) : (
-                      "已拒绝"
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DemandTopicsFilterList
+          items={rows}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          filterLabel="按结果、来源与题目筛选"
+        />
       )}
       <button type="button" className="og-panel-refresh" onClick={onChanged}>
         刷新记录
@@ -213,48 +136,7 @@ export function RadarCandidatesSection({ data, canWrite, onChanged }: RuleProps)
           hint="打开雷达后等每日采集，或在「关键词设置」里调整关键词后立即采集。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">候选</th>
-                <th scope="col">来源</th>
-                <th scope="col">列表信号</th>
-                <th scope="col">首见时间</th>
-                {canWrite ? <th scope="col">操作</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((item) => {
-                const signalText = Object.entries(item.signals)
-                  .map(([key, value]) => `${key} ${value}`)
-                  .join(" · ");
-                return (
-                  <tr key={item.id}>
-                    <td>
-                      <a href={item.url} target="_blank" rel="noreferrer">
-                        {item.title}
-                      </a>
-                      {item.summary && item.summary !== item.title ? (
-                        <p className="admin-action-note">{item.summary}</p>
-                      ) : null}
-                    </td>
-                    <td>{RADAR_PLATFORM_LABEL[item.platform]}</td>
-                    <td>{signalText || "—"}</td>
-                    <td>
-                      <time dateTime={item.firstSeenAt}>{formatDateTime(item.firstSeenAt)}</time>
-                    </td>
-                    {canWrite ? (
-                      <td>
-                        <RadarCandidateActions id={item.id} onChanged={onChanged} />
-                      </td>
-                    ) : null}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <RadarCandidatesFilterList items={rows} canWrite={canWrite} onChanged={onChanged} />
       )}
     </div>
   );

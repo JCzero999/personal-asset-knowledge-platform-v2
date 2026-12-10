@@ -16851,6 +16851,20 @@ a.import-extract-item-name:hover {
   cursor: grabbing;
 }
 
+/* 星系层与河系同一套拖拽 / 缩放（条目 67）。 */
+.og-canvas.is-system {
+  cursor: grab;
+  touch-action: none;
+}
+
+.og-canvas.is-system.is-dragging {
+  cursor: grabbing;
+}
+
+.og-canvas.is-system.is-dragging * {
+  cursor: grabbing;
+}
+
 /* 画布内浮动控件：款式对齐图谱页的玻璃条，不再占一条顶部栏。 */
 .og-float-switch {
   align-items: center;
@@ -17083,7 +17097,9 @@ a.import-extract-item-name:hover {
   to { transform: rotate(348deg) scaleY(0.42); }
 }
 
-/* ---- 星环词云（ADR-121）：核心词一圈、次级词环带，统一主题色 ---- */
+/* ---- 星环词云（ADR-121）：核心词一圈、次级词环带 ----
+   颜色由热度色阶内联到 `--og-word-color`（条目 67）：不读主题色，
+   切主题时词的颜色不变；字号与颜色共同编码近 7 天热度。 */
 .og-wordcloud {
   inset: 0;
   pointer-events: none;
@@ -17092,7 +17108,7 @@ a.import-extract-item-name:hover {
 }
 
 .og-word {
-  color: var(--cosmic-accent);
+  color: var(--og-word-color, var(--cosmic-accent));
   font-weight: 600;
   line-height: 1.12;
   max-width: 24ch;
@@ -17107,30 +17123,22 @@ a.import-extract-item-name:hover {
   will-change: transform, opacity;
 }
 
-/* 核心词：高亮 + 主题色光晕；前两个用更亮的品牌浅色，仍属同一色系。 */
+/* 核心词：高亮 + 对应热度档位的光晕。 */
 .og-word[data-tier="core"] {
   font-weight: 700;
   text-shadow:
-    0 0 10px var(--cosmic-accent-55),
-    0 0 26px var(--cosmic-accent-14),
+    0 0 10px var(--og-word-glow, var(--cosmic-accent-55)),
+    0 0 26px var(--og-word-glow-soft, var(--cosmic-accent-14)),
     0 1px 3px var(--cosmic-bg);
 }
 
-.og-word[data-tier="core"][data-core-rank="1"],
-.og-word[data-tier="core"][data-core-rank="2"] {
-  color: var(--galaxy-from);
-  text-shadow:
-    0 0 12px var(--cosmic-accent-55),
-    0 0 30px var(--cosmic-accent-14),
-    0 1px 3px var(--cosmic-bg);
-}
-
+/* 悬停只提亮当前热度色，不引入随主题变化的颜色字面量。 */
 .og-word:hover,
 .og-word:focus-visible {
-  color: var(--cosmic-ink);
+  filter: brightness(1.35) saturate(1.1);
   text-shadow:
-    0 0 14px var(--cosmic-accent-55),
-    0 0 30px var(--cosmic-accent-14),
+    0 0 14px var(--og-word-glow, var(--cosmic-accent-55)),
+    0 0 30px var(--og-word-glow-soft, var(--cosmic-accent-14)),
     0 1px 3px var(--cosmic-bg);
 }
 
@@ -17175,20 +17183,24 @@ a.import-extract-item-name:hover {
   line-height: 1.45;
 }
 
-/* 词云说明：只占底部一条，不压黑洞与节点。 */
+/* 词云说明：只占底部一条，不压黑洞与节点；编码说明过长时换行不溢出。 */
 .og-wordcloud-caption {
   align-items: center;
   bottom: 3.5%;
   color: var(--cosmic-eyebrow);
   display: flex;
+  flex-wrap: wrap;
   font-size: var(--fs-11);
-  gap: 8px;
+  gap: 4px 8px;
+  justify-content: center;
   left: 50%;
   letter-spacing: 0.04em;
   margin: 0;
+  max-width: calc(100% - var(--sp-6));
   position: absolute;
+  text-align: center;
   transform: translateX(-50%);
-  white-space: nowrap;
+  white-space: normal;
   z-index: 5;
 }
 
@@ -17650,6 +17662,13 @@ a.import-extract-item-name:hover {
   position: absolute;
   right: var(--sp-4);
   z-index: 5;
+}
+
+/* 星系层右下角有缩放 / 自转控件，提示上移一行，避免被控件压住。 */
+.og-stage-hint.is-system {
+  bottom: calc(var(--sp-3) + 80px);
+  max-width: 46%;
+  text-align: right;
 }
 
 @keyframes og-orbit-spin {
@@ -18445,6 +18464,11 @@ a.import-extract-item-name:hover {
     right: var(--sp-2);
   }
 
+  /* 手机星系：控件在左上、节点说明在左下，屏底不再塞提示。 */
+  .og-stage-hint.is-system {
+    display: none;
+  }
+
   .og-drawer {
     width: 100%;
   }
@@ -18469,5 +18493,343 @@ a.import-extract-item-name:hover {
   .og-entry-wait-ring,
   .og-drawer {
     animation: none;
+  }
+}
+
+/* ---------- 列表与抽屉的词云筛选（item 68） ---------- */
+
+.filter-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-4);
+  padding: 12px var(--sp-4);
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.filter-cloud-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.filter-cloud-head strong {
+  color: var(--text-1);
+  font-size: 14px;
+}
+
+.filter-cloud-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: var(--sp-1) 0;
+}
+
+.filter-cloud-word {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  border: 0;
+  border-radius: 8px;
+  padding: 2px 5px;
+  background: none;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: var(--fc-size, 14px);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.filter-cloud-word-text {
+  font-weight: 600;
+}
+
+.filter-cloud-word-count {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-3);
+  opacity: 0.72;
+}
+
+.filter-cloud-word.is-heat-1 { color: var(--text-3); }
+.filter-cloud-word.is-heat-2 { color: var(--text-2); }
+.filter-cloud-word.is-heat-3 { color: var(--text-1); }
+.filter-cloud-word.is-heat-4 { color: var(--accent-text); }
+.filter-cloud-word.is-heat-5 { color: var(--accent-strong); }
+
+.filter-cloud-word:hover,
+.filter-cloud-word:focus-visible {
+  background: var(--hover);
+  color: var(--text-1);
+  outline: none;
+}
+
+.filter-cloud-word.is-active,
+.filter-cloud-word.is-active:hover {
+  background: var(--accent-text);
+  color: var(--accent-contrast);
+}
+
+.filter-cloud-word.is-active .filter-cloud-word-count {
+  color: var(--accent-contrast);
+  opacity: 0.8;
+}
+
+.filter-cloud-hint,
+.filter-cloud-empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.filter-cloud-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-cloud-selected-label {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.filter-cloud-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--accent-text);
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.filter-cloud-chip:hover {
+  background: var(--accent-text);
+  color: var(--accent-contrast);
+}
+
+.filter-cloud-clear {
+  font-size: 12px;
+}
+
+.filterable-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.filter-list-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.filter-list-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.filter-list-group-head span {
+  display: inline-flex;
+  min-width: 20px;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0 6px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.filter-list-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.filter-list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: 14px var(--sp-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.filter-list-row:last-child {
+  border-bottom: 0;
+}
+
+.filter-list-row:hover {
+  background: var(--surface-2);
+}
+
+.filter-list-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.filter-list-title {
+  color: var(--text-1);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.filter-list-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.filter-list-title a:hover,
+.filter-list-title a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.filter-list-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fl-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.fl-chip-label {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.fl-chip.is-status {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.fl-chip.is-source {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.fl-chip.is-time {
+  color: var(--text-3);
+}
+
+.fl-chip.is-tag {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.filter-list-expand {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.filter-list-expand:hover {
+  color: var(--text-1);
+}
+
+.filter-list-detail {
+  border-left: 2px solid var(--line);
+  border-radius: 6px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.filter-list-detail .admin-table-scroll {
+  margin-top: var(--sp-2);
+}
+
+.filter-list-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  opacity: 0.72;
+  transition: opacity 120ms ease;
+}
+
+.filter-list-row:hover .filter-list-actions,
+.filter-list-row:focus-within .filter-list-actions {
+  opacity: 1;
+}
+
+.filter-list-empty {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .filter-cloud {
+    padding: 10px var(--sp-3);
+  }
+
+  .filter-cloud-words {
+    gap: 2px 8px;
+  }
+
+  .filter-cloud-word {
+    font-size: calc(var(--fc-size, 14px) * 0.92);
+  }
+
+  .filter-list-row {
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: 12px;
+  }
+
+  .filter-list-actions {
+    justify-content: flex-start;
+    width: 100%;
+    opacity: 1;
   }
 }

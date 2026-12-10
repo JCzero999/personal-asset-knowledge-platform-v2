@@ -2,17 +2,12 @@
 
 import {
   CAPTURE_PLATFORMS,
-  contentItemExcerpt,
   type CapturePlatform,
 } from "@/lib/content-capture";
-import { formatDateTime } from "@/lib/content-format";
 import type { CapturePanelData } from "@/lib/operation-panel-data";
 
-import {
-  CaptureConvertButton,
-  CaptureFetchForm,
-  CaptureWechatForm,
-} from "../capture-controls";
+import { CaptureFetchForm, CaptureWechatForm } from "../capture-controls";
+import { CaptureItemsFilterList, CaptureRunsFilterList } from "../list-views";
 
 function PanelNote({ children }: { children: React.ReactNode }) {
   return <p className="og-drawer-desc">{children}</p>;
@@ -52,54 +47,11 @@ export function CaptureItemsSection({
           hint="到「抓取记录」粘贴一条公众号链接或按关键词抓一次；平台不可用时会写明原因。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">平台</th>
-                <th scope="col">标题</th>
-                <th scope="col">来源</th>
-                <th scope="col">时间</th>
-                <th scope="col">状态</th>
-                {canWrite ? <th scope="col">操作</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.platformLabel}</td>
-                  <td>
-                    <a href={item.url} target="_blank" rel="noreferrer">
-                      {item.title}
-                    </a>
-                    <span className="field-note">
-                      {item.author ? `${item.author} · ` : ""}
-                      {item.via === "ego" ? "via ego · " : ""}
-                      {contentItemExcerpt(item) || "（没有摘要）"}
-                    </span>
-                  </td>
-                  <td>{item.sourceLabel}</td>
-                  <td>
-                    <time dateTime={item.fetchedAt}>{formatDateTime(item.fetchedAt)}</time>
-                  </td>
-                  <td>
-                    {item.statusLabel}
-                    {item.failReason ? <span className="field-note">{item.failReason}</span> : null}
-                  </td>
-                  {canWrite ? (
-                    <td>
-                      <CaptureConvertButton
-                        id={item.id}
-                        disabled={item.status === "draft"}
-                        onChanged={onChanged}
-                      />
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <CaptureItemsFilterList
+          items={data.items}
+          canWrite={canWrite}
+          onChanged={onChanged}
+        />
       )}
 
       <details className="admin-details admin-details-table">
@@ -189,36 +141,7 @@ export function CaptureRunsSection({
           hint="手动抓一次或等到每日调度时间后，这里会出现记录。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">时间</th>
-                <th scope="col">平台</th>
-                <th scope="col">方式</th>
-                <th scope="col">结果</th>
-                <th scope="col">条数</th>
-                <th scope="col">原因</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.runs.map((run) => (
-                <tr key={run.id}>
-                  <td>
-                    <time dateTime={run.startedAt}>{formatDateTime(run.startedAt)}</time>
-                  </td>
-                  <td>{run.platformLabel}</td>
-                  <td>{run.mode === "keyword" ? run.keyword ?? "关键词" : "链接"}</td>
-                  <td>{run.statusLabel}</td>
-                  <td>
-                    抓 {run.fetched} / 新增 {run.inserted} / 重复 {run.duplicates}
-                  </td>
-                  <td>{run.reason ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <CaptureRunsFilterList runs={data.runs} />
       )}
     </div>
   );

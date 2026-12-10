@@ -10,20 +10,13 @@ import type { DeliveryPanelData } from "@/lib/operation-panel-data";
 import type { OrderAttributionItem } from "@/modules/delivery";
 
 import { DeliveryCostForm } from "../delivery-cost-form";
+import {
+  DeliveryChannelsFilterList,
+  DeliveryDailyFilterList,
+  DeliveryMediumsFilterList,
+  DeliveryOrdersFilterList,
+} from "../list-views";
 import { ListingAssetLinks } from "../listing-asset-links";
-
-const CHANNEL_STATE_LABELS = {
-  active: "在用",
-  planned: "计划中",
-  paused: "暂停",
-} as const;
-
-const ATTRIBUTION_STATUS_LABELS = {
-  attributed: "已归因",
-  pending: "待确认",
-  unmatched: "未匹配",
-  manual: "手工记账",
-} as const;
 
 function PanelNote({ children }: { children: React.ReactNode }) {
   return <p className="og-drawer-desc">{children}</p>;
@@ -113,7 +106,6 @@ export function DeliveryOverviewSection({
 }) {
   const overview = data.overview;
   const analysis = overview.analysis;
-  const mediumName = new Map(overview.mediums.map((item) => [item.id, item.name]));
 
   const stats = [
     { label: "本月收入", value: formatFen(analysis.revenueFen) },
@@ -159,56 +151,10 @@ export function DeliveryOverviewSection({
       </div>
 
       <h3 className="og-panel-subhead">销售渠道（{overview.activeCount} 个在用 / {overview.plannedCount} 个计划中）</h3>
-      <div className="admin-table-scroll">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th scope="col">渠道</th>
-              <th scope="col">状态</th>
-              <th scope="col">能做什么</th>
-              <th scope="col">交付方式</th>
-              <th scope="col">由谁执行</th>
-              <th scope="col">说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            {overview.channels.map((item) => (
-              <tr key={item.id}>
-                <td>{item.name}</td>
-                <td>{CHANNEL_STATE_LABELS[item.state]}</td>
-                <td>{item.capabilities.join(" / ")}</td>
-                <td>{item.mediums.map((id) => mediumName.get(id) ?? id).join(" / ")}</td>
-                <td>{item.operator}</td>
-                <td>{item.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DeliveryChannelsFilterList channels={overview.channels} mediums={overview.mediums} />
 
       <h3 className="og-panel-subhead">交付方式</h3>
-      <div className="admin-table-scroll">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th scope="col">方式</th>
-              <th scope="col">类型</th>
-              <th scope="col">状态</th>
-              <th scope="col">说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            {overview.mediums.map((item) => (
-              <tr key={item.id}>
-                <td>{item.name}</td>
-                <td>{item.kind === "link" ? "链接" : item.kind === "text" ? "文字" : "邮件"}</td>
-                <td>{CHANNEL_STATE_LABELS[item.state]}</td>
-                <td>{item.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DeliveryMediumsFilterList mediums={overview.mediums} />
     </div>
   );
 }
@@ -233,28 +179,7 @@ export function DeliveryDailySection({
           ? ` ${COST_CATEGORY_LABELS[analysis.costByCategory[0].category as keyof typeof COST_CATEGORY_LABELS] ?? analysis.costByCategory[0].category}。`
           : "还没有。"}
       </PanelNote>
-      <div className="admin-table-scroll">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th scope="col">日期</th>
-              <th scope="col">收入</th>
-              <th scope="col">开支</th>
-              <th scope="col">净额</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...analysis.daily].reverse().map((day) => (
-              <tr key={day.date}>
-                <td>{day.date}</td>
-                <td>{day.revenueFen > 0 ? formatFen(day.revenueFen) : "—"}</td>
-                <td>{day.costFen > 0 ? formatFen(day.costFen) : "—"}</td>
-                <td>{day.revenueFen === 0 && day.costFen === 0 ? "—" : formatFen(day.netFen)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DeliveryDailyFilterList days={analysis.daily} />
 
       <h3 className="og-panel-subhead">记一笔开支（同时更新本月收支）</h3>
       {canWrite ? (
@@ -356,32 +281,7 @@ export function DeliveryOrdersSection({
           hint="本机工具同步成交订单后，或点上面的「同步订单」，这里会显示已归因 / 待确认 / 未匹配。"
         />
       ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">日期</th>
-                <th scope="col">订单号</th>
-                <th scope="col">商品标题</th>
-                <th scope="col">金额</th>
-                <th scope="col">归因状态</th>
-                <th scope="col">说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              {attribution.items.slice(0, 50).map((item) => (
-                <tr key={item.entryId}>
-                  <td>{item.entryDate}</td>
-                  <td>{item.externalOrderId ?? "—"}</td>
-                  <td>{item.title || "—"}</td>
-                  <td>{formatFen(item.amountFen)}</td>
-                  <td>{ATTRIBUTION_STATUS_LABELS[item.status]}</td>
-                  <td>{attributionDetail(item)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DeliveryOrdersFilterList items={attribution.items} />
       )}
     </div>
   );

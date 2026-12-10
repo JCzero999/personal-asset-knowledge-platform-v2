@@ -225,10 +225,9 @@ export function renderGeneratedPackMarkdown(
     `- 使用模型：${oneLine(model)}`,
   ];
 
-  if (source.sourceUrl) {
-    lines.push(`- 公开链接：${source.sourceUrl}`);
-  }
-
+  // sourceUrl 只留在内部元数据（`generated_packs.source_url`）与生成依据里，
+  // 不写进正文。正文会随「知识包 → 一期 → media_copies.body」发到平台，
+  // 带站外链接会被判站外引流（ADR-126）。
   lines.push("", "## 一句话结论", "", payload.summary);
 
   if (payload.audience) {

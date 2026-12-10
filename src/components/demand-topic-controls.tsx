@@ -110,11 +110,13 @@ export function DemandReviewButtons({
   const router = useRouter();
   const [busy, setBusy] = useState<"approved" | "rejected" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmReject, setConfirmReject] = useState(false);
 
   async function review(status: "approved" | "rejected") {
     if (busy) return;
     setBusy(status);
     setError(null);
+    setConfirmReject(false);
     const call = await callJson<DemandTopicView>(`/api/admin/demand-topics/${id}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -142,14 +144,35 @@ export function DemandReviewButtons({
       >
         {busy === "approved" ? "处理中…" : "通过"}
       </button>
-      <button
-        className="btn btn-secondary"
-        type="button"
-        disabled={busy !== null}
-        onClick={() => void review("rejected")}
-      >
-        {busy === "rejected" ? "处理中…" : "拒绝"}
-      </button>
+      {confirmReject ? (
+        <>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void review("rejected")}
+          >
+            {busy === "rejected" ? "处理中…" : "确认拒绝"}
+          </button>
+          <button
+            className="text-button"
+            type="button"
+            disabled={busy !== null}
+            onClick={() => setConfirmReject(false)}
+          >
+            取消
+          </button>
+        </>
+      ) : (
+        <button
+          className="btn btn-secondary"
+          type="button"
+          disabled={busy !== null}
+          onClick={() => setConfirmReject(true)}
+        >
+          拒绝
+        </button>
+      )}
       {error ? <p className="admin-action-note is-error" role="alert">{error}</p> : null}
     </div>
   );
