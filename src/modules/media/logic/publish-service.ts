@@ -80,6 +80,8 @@ export interface PublishJob {
   collectionDescription: string | null;
   /** true = 由桥接点最后一下；false = 只填写，等人点。 */
   autoClick: boolean;
+  /** auto = 允许桥接点最终发布；draft = 只填到草稿、停在发布按钮前（ADR-131）。 */
+  mode?: "auto" | "draft";
   /** true = 上一次结果未知；桥接发布前先查平台上是否已有同标题内容。 */
   precheckExisting?: boolean;
 }
@@ -92,6 +94,10 @@ export interface PublishResult {
   message?: string;
   /** published = 有成功信号；unknown = 已提交但没信号，发布记录记「结果未知」。 */
   publishState?: "published" | "unknown";
+  /** true = 草稿模式：只填写、停在发布按钮前，未提交（ADR-131）。 */
+  draft?: boolean;
+  /** 草稿模式是否已把最终发布按钮滚到可见处。 */
+  scrollToPublish?: boolean;
   /** 找元素失败时的页面快照路径，写进错误记录。 */
   snapshotPath?: string | null;
 }
@@ -105,8 +111,9 @@ export class HttpMediaBridge implements MediaBridge {
   constructor(
     private readonly baseUrl: string,
     private readonly token: string,
-    // 单渠道浏览器预算约 5 分钟；HTTP 超时要比桥接内部预算长一点。
-    private readonly timeoutMs = 330_000,
+    // 桥接内部所有 ego 调用已串行化（ADR-131），一次请求可能要排在另一个
+    // 浏览器任务后面；HTTP 超时必须覆盖「排队 + 单渠道预算」，默认 11 分钟。
+    private readonly timeoutMs = 660_000,
   ) {}
 
   async publish(job: PublishJob): Promise<PublishResult> {
@@ -150,7 +157,12 @@ export function bridgeFromEnv(
   const base = env.MEDIA_BRIDGE_BASE_URL?.trim();
   const token = env.MEDIA_BRIDGE_TOKEN?.trim();
   if (!base || !token) return null;
-  return new HttpMediaBridge(base, token);
+  const timeoutMs = Number(env.MEDIA_BRIDGE_TIMEOUT_MS || 0);
+  return new HttpMediaBridge(
+    base,
+    token,
+    Number.isFinite(timeoutMs) && timeoutMs >= 30_000 ? timeoutMs : undefined,
+  );
 }
 
 function safeError(error: unknown): string {
@@ -158,9 +170,21 @@ function safeError(error: unknown): string {
   return message.replace(/Bearer\s+\S+/gi, "Bearer ***").slice(0, 300);
 }
 
+/**
+ * 一次发布的执行模式（ADR-131）。
+ *
+ * - `auto`：照旧允许桥接点最终发布；
+ * - `draft`：桥接把图片 / 标题 / 正文 / 标签 / 封面填好，停在最终发布按钮前；
+ * - `manual`：旧行为，只把文案标成 manual，不启动浏览器（保留给内部调用与兼容）。
+ *
+ * 设置里的 `manual` / `auto` 是策略；实际执行时 `manual` 策略默认映射到 `draft`：
+ * 内容先推到平台草稿，由主人审核后自己点发布。
+ */
+export type PublishExecutionMode = "auto" | "draft" | "manual";
+
 export interface PublishOutcome {
   episodeId: string;
-  mode: MediaPublishMode | "manual";
+  mode: PublishExecutionMode;
   published: number;
   manual: number;
   failed: number;
@@ -252,7 +276,7 @@ export async function publishEpisode(
   episodeId: string,
   options: {
     bridge?: MediaBridge | null;
-    mode?: MediaPublishMode;
+    mode?: PublishExecutionMode;
     now?: Date;
     /** 自动配图；不传走生产路径，false 关闭，单测可注入假生成器。 */
     visuals?: EpisodeVisualGenerator | false;
@@ -278,7 +302,9 @@ export async function publishEpisode(
   }
 
   const settings = readMediaSettings(db, actor.sub);
-  const effectiveMode = options.mode ?? settings.publishMode;
+  // manual 策略 = 推送到草稿后停手；auto 策略才允许桥接提交（ADR-131）。
+  const effectiveMode: PublishExecutionMode =
+    options.mode ?? (settings.publishMode === "manual" ? "draft" : "auto");
   const bridge = options.bridge === undefined ? bridgeFromEnv() : options.bridge;
 
   // 发布前补齐封面和正文图。命中缓存时只读 manifest，不重复截图。
@@ -369,7 +395,11 @@ export async function publishEpisode(
       reason = reason ?? `${copy.platform} 还没接入，先跳过`;
       continue;
     }
-    if (publishedToday(db, actor.sub, copy.platform, today) >= settings.dailyLimit) {
+    // 每日上限只约束真正的自动发布；草稿模式不提交内容，不该被发布额度挡住。
+    if (
+      effectiveMode === "auto" &&
+      publishedToday(db, actor.sub, copy.platform, today) >= settings.dailyLimit
+    ) {
       skipped += 1;
       reason = reason ?? `${platform.name}今天已到每日上限 ${settings.dailyLimit} 条`;
       continue;
@@ -488,7 +518,9 @@ export async function publishEpisode(
     const publishTitle = outboundTitle.text.trim() || "未命名内容";
 
     // 上一次停在「结果未知」的记录，重发前先让桥接查平台上是否已有同标题内容。
-    const precheckExisting = isPublishUnknownNote(copy.error);
+    // 草稿模式不会提交，不需要这一步。
+    const precheckExisting =
+      effectiveMode === "auto" && isPublishUnknownNote(copy.error);
 
     setCopyStatus(db, copy.id, {
       status: "publishing",
@@ -520,7 +552,8 @@ export async function publishEpisode(
         collectionId: collection?.id ?? null,
         collectionName: collection?.name ?? null,
         collectionDescription: collection?.description ?? null,
-        autoClick: true,
+        autoClick: effectiveMode === "auto",
+        mode: effectiveMode === "auto" ? "auto" : "draft",
         precheckExisting,
       });
 
@@ -548,11 +581,16 @@ export async function publishEpisode(
           },
           createdAt: nowIso,
         });
-      } else if (result.manual) {
+      } else if (result.manual || effectiveMode === "draft") {
+        // 草稿模式下即使桥接回了别的形态，也只记「等你点发布」，绝不写
+        // published / publishedAt，避免把「填好」误记成「已发」。
+        const message = result.manual
+          ? result.message ?? null
+          : "已推送到草稿，但桥接没有返回明确状态，请到页面确认后再点发布";
         setCopyStatus(db, copy.id, {
           status: "manual",
           externalUrl: result.externalUrl ?? copy.externalUrl,
-          error: result.message ?? null,
+          error: message,
           updatedAt: nowIso,
         });
         manual += 1;
@@ -591,10 +629,11 @@ export async function publishEpisode(
     refreshEpisodeStatus(database, episodeId, nowIso);
     writeAudit(database, {
       actor,
-      action: "media.publish.auto",
+      action: effectiveMode === "auto" ? "media.publish.auto" : "media.publish.draft",
       targetType: "media_episode",
       targetId: episodeId,
       detail: {
+        mode: effectiveMode,
         published,
         manual,
         failed,
@@ -616,7 +655,7 @@ export async function publishEpisode(
 
   return {
     episodeId,
-    mode: "auto",
+    mode: effectiveMode,
     published,
     manual,
     failed,
@@ -702,4 +741,12 @@ export async function dispatchDueEpisodes(
 export function parsePublishMode(raw: unknown): MediaPublishMode {
   if (raw === "manual" || raw === "auto") return raw;
   throw new ValidationError("发布模式只能是 manual 或 auto", { field: "publishMode" });
+}
+
+/** 发布执行模式：auto / draft / manual；设置里的 manual 策略映射到 draft。 */
+export function parsePublishExecutionMode(raw: unknown): PublishExecutionMode {
+  if (raw === "auto" || raw === "draft" || raw === "manual") return raw;
+  throw new ValidationError("发布模式只能是 auto、draft 或 manual", {
+    field: "publishMode",
+  });
 }

@@ -140,7 +140,7 @@ export const MEDIA_PUBLISH_MODES = ["manual", "auto"] as const;
 export type MediaPublishMode = (typeof MEDIA_PUBLISH_MODES)[number];
 
 export const MEDIA_PUBLISH_MODE_LABEL: Record<MediaPublishMode, string> = {
-  manual: "平台准备，你点发布",
+  manual: "平台准备草稿，你点发布",
   auto: "到点自动发布",
 };
 

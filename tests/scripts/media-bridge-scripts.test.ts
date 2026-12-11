@@ -64,6 +64,12 @@ describe("media-bridge 生成脚本语法", () => {
           // 草稿脚本只能点暂存 / 存草稿，绝不能出现点「发布」的分支。
           expect(code, `${name} 出现点击发布`).not.toMatch(/=== "发布"|=== "发表"/);
         }
+        if (name === "xiaohongshu" || name === "douyin") {
+          // 草稿模式固定提示：填好、停在发布按钮前、回来登记。
+          expect(code, `${name} 缺少草稿提示`).toContain(
+            "已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接。",
+          );
+        }
 
         const file = join(dir, `${name}.mjs`);
         writeFileSync(file, code, "utf8");

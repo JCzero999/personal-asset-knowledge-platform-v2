@@ -20,6 +20,7 @@ import type {
   FeedbackRunView,
   MediaSettingsView,
   PublishedWorkStatus,
+  PublishOutcome,
 } from "@/modules/media";
 
 /**
@@ -149,8 +150,9 @@ export function MediaSettingsForm({
         <div>
           <h2>运营规则</h2>
           <p>
-            默认「平台准备，你点发布」。打开自动发布后，到期的一期交给本机桥接；
-            桥接没起就退回等你点，不会伪造成功。自动排期默认开启：新一期生成后
+            默认「平台准备草稿，你点发布」：点「推送到草稿」后，桥接会把图片、标题、
+            正文、标签和封面填好并停在发布按钮前，由你自己点发布。打开自动发布后，
+            到期的一期才交给本机桥接自动提交；桥接没起就退回等你点，不会伪造成功。自动排期默认开启：新一期生成后
             排到下一个可用发布日的 20:00，每天最多 1 期，可改时间或关闭。自动装配
             默认关闭，打开后每天最多把 1 条已通过需求生成知识包并起一期，不自动发布、
             不打分。线索自动转需求也默认关闭，只生成待审核需求，不会自动通过。
@@ -549,12 +551,14 @@ export function MediaEpisodeActions({
   copyCount,
   platforms,
   copiedPlatforms,
+  publishMode,
   onChanged,
 }: {
   episodeId: string;
   copyCount: number;
   platforms: { id: string; name: string }[];
   copiedPlatforms: string[];
+  publishMode: MediaSettingsView["publishMode"];
   onChanged?: () => void;
 }) {
   const router = useRouter();
@@ -589,7 +593,9 @@ export function MediaEpisodeActions({
         body:
           kind === "prepare"
             ? JSON.stringify({ platforms: selectedPlatforms })
-            : JSON.stringify({}),
+            : JSON.stringify(
+                publishMode === "manual" ? { publishMode: "draft" } : {},
+              ),
       },
     );
     setBusy(false);
@@ -603,9 +609,11 @@ export function MediaEpisodeActions({
     } else {
       const mode = String(call.data.mode ?? "");
       setMessage(
-        mode === "manual"
-          ? "已退回等你点发布：打开各平台后台，照着文案发，回来登记链接。"
-          : `发布完成：成功 ${String(call.data.published ?? 0)}，等你点 ${String(call.data.manual ?? 0)}，失败 ${String(call.data.failed ?? 0)}。`,
+        mode === "draft"
+          ? `已推送到草稿：等你点发布 ${String(call.data.manual ?? 0)}，失败 ${String(call.data.failed ?? 0)}，跳过 ${String(call.data.skipped ?? 0)}。${String(call.data.reason ?? "")}`
+          : mode === "manual"
+            ? "已退回等你点发布：打开各平台后台，照着文案发，回来登记链接。"
+            : `发布完成：成功 ${String(call.data.published ?? 0)}，等你点 ${String(call.data.manual ?? 0)}，失败 ${String(call.data.failed ?? 0)}。`,
       );
     }
     router.refresh();
@@ -641,7 +649,7 @@ export function MediaEpisodeActions({
         disabled={busy}
         onClick={() => void run("publish")}
       >
-        发布
+        {publishMode === "manual" ? "推送到草稿" : "发布"}
       </button>
       {message ? <p className="form-hint">{message}</p> : null}
     </div>
@@ -716,6 +724,29 @@ export function MediaCopyActions({
     onChanged?.();
   }
 
+  async function pushDraft() {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    const call = await callJson<PublishOutcome>(
+      `/api/admin/media/copies/${encodeURIComponent(copy.id)}/draft`,
+      { method: "POST" },
+    );
+    setBusy(false);
+    if (!call.ok) {
+      setMessage(call.message);
+      return;
+    }
+    const outcome = call.data;
+    setMessage(
+      outcome.mode === "manual"
+        ? `没有推送：${outcome.reason ?? "本机桥接不可用"}。`
+        : `已推送到草稿 ${outcome.manual} 条，失败 ${outcome.failed} 条，跳过 ${outcome.skipped} 条。${outcome.reason ?? ""}`,
+    );
+    router.refresh();
+    onChanged?.();
+  }
+
   async function recordToday() {
     if (busy) return;
     const views = window.prompt("今天这条的阅读/播放数", "0");
@@ -752,6 +783,11 @@ export function MediaCopyActions({
       {copy.status !== "published" ? (
         <button className="text-button" type="button" disabled={busy} onClick={() => setEditing((v) => !v)}>
           图片 / 合集
+        </button>
+      ) : null}
+      {copy.status !== "published" ? (
+        <button className="text-button" type="button" disabled={busy} onClick={() => void pushDraft()}>
+          推送到草稿
         </button>
       ) : null}
       {copy.status !== "published" ? (

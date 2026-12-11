@@ -177,7 +177,9 @@ export interface LoginProbeOptions {
 
 export type LoginProbe = (options?: LoginProbeOptions) => Promise<LoginStatusResult[]>;
 
-const DEFAULT_BRIDGE_TIMEOUT_MS = 240_000;
+// 桥接已把所有 ego 调用串行化（ADR-131），登录检测可能排在一次发布之后；
+// 超时覆盖「排队 + 检测本身」，避免排队时被平台侧提前判成请求失败。
+const DEFAULT_BRIDGE_TIMEOUT_MS = 600_000;
 const SERVICE_TIMEOUT_MS = 5_000;
 
 function bridgeConfig(options: LoginProbeOptions): { base: string; token: string } | null {

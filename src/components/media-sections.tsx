@@ -313,6 +313,11 @@ export function MediaAssetPublishSection({
       aria-label="发布记录与选资产发布"
       data-media-group="publish"
     >
+      <p className="panel media-publish-mode-banner">
+        {overview.settings.publishMode === "manual"
+          ? "手动发布模式：内容推到草稿后由我自己点发布。桥接只填图片、标题、正文、标签和封面，停在发布按钮前，不自动提交。"
+          : "自动发布模式：到点后由本机桥接自动发布；公众号仍停在「发表」前等你点。"}
+      </p>
       <SectionCloud
         filter={filter}
         label="按资产、平台与发布状态筛选"
@@ -580,6 +585,7 @@ export function MediaEpisodesSection({
         copyCount={episode.copies.length}
         platforms={platforms}
         copiedPlatforms={episode.copies.map((copy) => copy.platform)}
+        publishMode={overview.settings.publishMode}
         onChanged={onChanged}
       />
     ) : undefined,

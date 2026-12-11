@@ -242,8 +242,9 @@ function itemStatusFromOutcome(outcome: PublishOutcome): AssetPublishItemStatus 
  * 选中的资产逐条变成一期并发布。
  *
  * - 多选资产 = 每条资产一独立期，不合并成一篇；
- * - 立即发：按当前运营规则走 `publishEpisode`（auto 才交给桥接；manual /
- *   没桥接只准备，失败降级 manual，不伪造成功）；
+ * - 立即发：按当前运营规则走 `publishEpisode`（auto 才自动提交；manual 策略
+ *   走 draft，把内容填到平台草稿并停在发布按钮前；没桥接只准备，失败降级
+ *   manual，不伪造成功）；
  * - 排期：只写现有 `publishAt`，文案转 queued、期转 scheduled，到点仍由
  *   `dispatchDueEpisodes` 走既有调度；
  * - 单条出错写在该条结果里，继续处理后面的资产；整批不会因为一条失败而中断。
