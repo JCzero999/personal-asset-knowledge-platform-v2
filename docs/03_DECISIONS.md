@@ -6127,3 +6127,41 @@ ADR-128 的 780ms 同场景转场在真实录屏里仍有四个问题：进入�
 ### 不做
 
 不改发布 / 抓取 / 闲鱼 / 交付业务规则；不改 `.env.local`；不删除数据文件；不动用户其它启动项；不重启或关机本机；不开始阶段 6；本次按任务要求提交分支并开 PR，仓库日常「不 push」规则仅由本次任务授权覆盖。
+## ADR-133｜ego 浏览器按平台分 Space，标签页先查重复用、用完关闭
+
+- 状态：已采纳（2026-12-11）
+- 关联：ADR-123（页面登记与复用）、ADR-131（ego 串行队列）、`scripts/media-bridge.mts`、`src/modules/media/logic/ego-tabs.ts`、`data/ops/media-tabs.json`
+
+### 背景
+
+主人实测：每次打开 DeepSeek Platform 看用量，桥接都会新开页面，累计三四十个标签页把浏览器卡死。根因是生成脚本结束统一 `finish({ keep: "all" })` 把页面全留着，`(await task.pages())[0] ?? newPage()` 又不按 URL 查重。另有一条硬性要求：不同平台不要挤在同一个窗口，每个平台一个独立 Space，每平台页面数稳定在 2–3 个。
+
+### 决策
+
+1. **按平台拆 Space。** 发布 / 采集不再共用一个 `media-publish`：小红书用 `media-publish-xiaohongshu`，抖音用 `media-publish-douyin`，公众号 / 视频号 / 模型用量 / 其他只读来源用 `media-publish-wechat_mp`。只有这三个自动空间；主人已有的 `media-publish` 与 `Space` 不碰、不抢。生成脚本先用 `listTaskSpaces()` 按名查找，已存在才 claim / takeover / task；不存在才 `taskSpace(name)` 创建。每个 Space 是独立窗口，不切走主人当前窗口。
+2. **标签页先查重复用。** 新增 `egoTabsSource()`，注入每段 ego 生成脚本。打开页面前先 `task.tabs()`：
+   - 同 canonical URL（忽略 query / hash / 末尾斜杠）且 `openedBy === "agent"` 的标签直接 adopt 复用；
+   - 该平台已打开但 URL 不同（如创作页首页）时，按 host 复用；
+   - 新 Space 自带的空白 `p1` 优先导航，不再每次多开空白页。
+3. **用完关闭。** 只读采集（登录态、用量、花费、评论、作品数据、雷达、结构样本、公众号读取、闲鱼工具页）在 `finish` / `handOff` 前关闭本次用到的只读页；失败路径同样走 `th.handOff()`。发布 / 草稿页（小红书发布页、抖音图文发布页、公众号 `appmsg_edit`、视频号发表页）永远保留给主人。
+4. **每平台上限与清理。** 每个 Space 默认上限 3 个标签页（`MEDIA_BRIDGE_MAX_TABS` 可调）。任务开始前：清理超过 24 小时的只读页、同 URL 重复页、超上限时最旧的非发布页；`openedBy !== "agent"` 的页面一律按用户页面保护，不关、不清。发布页同 URL 只留一个，下次发布会复用留着的页面。
+5. **公众号只留编辑页。** 页面填写流程打开的后台首页按只读页处理，`handOff` 时关闭；保留正在填写的 `appmsg_edit` 草稿页。
+6. **可观测。** 每个任务输出 `MEDIA_TABS` 开始 / 结束记录，包含 Space、页面数、关闭了哪些、复用了哪个；桥接写入 `data/ops/media-tabs.json` 并按 Space 打日志；`/health` 的 `tabs` 字段暴露各 Space 最近一次数量与复用情况。
+7. **运行环境说明。** 自动化全部走 ego lite 自带内核与它自己的 Space 机制，不使用 Edge，也不改 Edge 或用户浏览器配置。空间进入沿用 ADR-085 的 ownership 分支：空闲则 `claimTaskSpace`，代理中则 `taskSpace`，已交给用户则 `takeOverTaskSpace`；未知状态跳过并提示，不强行进入。
+
+### 备选与取舍
+
+- **继续单 Space + 更激进关页**：能减少标签页，但发布页与只读页混在一个窗口，仍会互相抢焦点；不采用。
+- **为 DeepSeek / B 站等再建只读 Space**：会超过「三个自动空间 + 主人一个 = 四个窗口」的约束；统一落 `media-publish-wechat_mp`。
+- **登录检测按平台拆成多次 ego 运行**：多几次进程启动，但每个平台只在自己 Space 开一张页，避免一个 Space 同时堆五个平台页面；采用。
+- **直接关掉所有 `openedBy: unknown` 的旧页面**：旧版本留下的标签页会显示 unknown，无法区分是不是主人自己开的；不采用，只在报告里提示人工清理。
+
+### 后果
+
+- 每个发布 Space 稳定在 1–3 个页面；登录检测 / 费用采集结束后不新增常驻标签页。
+- 旧 `media-publish` Space 里的历史标签页不会被自动关闭，需要主人自行清理或后续单独迁移；新任务不再写入该 Space。
+- 三个 Space 是否共享同一登录态依赖 ego lite 的 profile 行为，尚未真机验证。
+
+### 不做
+
+不关闭主人空间或 `openedBy` 非 agent 的页面；不清理 cookie / 缓存 / 存储；不真正发布内容；不碰闲鱼业务路径；不写账号 / token / cookie 到代码或日志；不改用户浏览器配置。

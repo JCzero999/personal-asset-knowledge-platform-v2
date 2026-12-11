@@ -60,25 +60,25 @@ export const LOGIN_STATUS_PLATFORM_META: Record<
     label: "抖音",
     kind: "account",
     method: "本机桥接 · ego 只读打开创作中心，看是否跳登录",
-    hint: "运行 npm run media:login，在 ego lite 的 media-publish Space 扫码后重试；不会自动扫码。",
+    hint: "运行 npm run media:login，在 ego lite 的 media-publish-douyin Space 扫码后重试；不会自动扫码。",
   },
   xiaohongshu: {
     label: "小红书",
     kind: "account",
     method: "本机桥接 · ego 只读打开发布页，看是否跳登录 / 弹登录框",
-    hint: "运行 npm run media:login，在 ego lite 的 media-publish Space 扫码后重试；不会自动扫码。",
+    hint: "运行 npm run media:login，在 ego lite 的 media-publish-xiaohongshu Space 扫码后重试；不会自动扫码。",
   },
   wechat_channels: {
     label: "视频号",
     kind: "account",
     method: "本机桥接 · ego 只读打开视频号助手，看是否跳扫码页",
-    hint: "运行 npm run media:login，在 ego lite 的 media-publish Space 扫码登录视频号助手；不会自动扫码。",
+    hint: "运行 npm run media:login，在 ego lite 的 media-publish-wechat_mp Space 扫码登录视频号助手；不会自动扫码。",
   },
   wechat_mp: {
     label: "公众号",
     kind: "account",
     method: "本机桥接 · 公众号后台 token 或官方 API 凭据",
-    hint: "页面模式：运行 npm run media:login 扫码登录公众号后台。官方接口模式：在 .env.local 配 WECHAT_MP_APPID / WECHAT_MP_APPSECRET。",
+    hint: "页面模式：运行 npm run media:login，在 ego lite 的 media-publish-wechat_mp Space 扫码登录公众号后台。官方接口模式：在 .env.local 配 WECHAT_MP_APPID / WECHAT_MP_APPSECRET。",
   },
   xianyu: {
     label: "闲鱼",
@@ -90,7 +90,7 @@ export const LOGIN_STATUS_PLATFORM_META: Record<
     label: "DeepSeek 平台",
     kind: "account",
     method: "本机桥接 · ego 只读打开 platform.deepseek.com 用量页，检查登录令牌",
-    hint: "在 ego lite 的 media-publish Space 打开 platform.deepseek.com 登录一次；用量与花费采集只读，不会自动登录或绕验证码。",
+    hint: "在 ego lite 的 media-publish-wechat_mp Space 打开 platform.deepseek.com 登录一次；用量与花费采集只读，不会自动登录或绕验证码。",
   },
   ragflow: {
     label: "RAGFlow",
@@ -902,7 +902,7 @@ export function buildLoginBlockedEvent(
     title: "发布前发现平台未登录，已跳过",
     message: `${labels} 未登录，本次没有执行该平台发布。${reasons}`,
     nextStep:
-      "去登录后重新点发布：运行 npm run media:login（ego lite 的 media-publish Space 扫码），闲鱼用 npm run xianyu:auth；不会自动扫码。",
+      "去登录后重新点发布：运行 npm run media:login（ego lite 里对应平台的 media-publish-xiaohongshu / media-publish-douyin / media-publish-wechat_mp Space 扫码），闲鱼用 npm run xianyu:auth；不会自动扫码。",
   };
 }
 
