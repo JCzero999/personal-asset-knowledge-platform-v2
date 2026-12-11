@@ -1,6 +1,22 @@
-## 2026-12-11（发布改为「推到草稿」模式 + ego 浏览器访问串行化）
+## 2026-12-11（重启后 ops 自恢复：任务计划 + 幂等健康检查 / ADR-132）
 
-- 问题：主人要求以后所有内容先推到平台草稿 / 填好，由本人审核后自己点发布；小红书、抖音原来会在工单里直接点最终发布。20:25 实测登录态检测与发布同时到达时，两个 ego lite 进程并发操作同一浏览器，发布工单以「ego lite 没有返回结果（exit 0）」失败。见 ADR-131。
+- 问题：2026-12-11 14:04:38 重启后，Startup 里的 `pakp-autostart.cmd` 没把媒体桥 / 运营循环 / 看门狗拉起来；`status.json` 停在 14:00:58，20:00 自动发布未执行，20:23 手工启动才恢复。
+- 取证：14:04:50 交互登录、14:04:54 Explorer 启动、14:04:58 进入 DesktopStartupApps；同目录的 `ExtraBrainCompanionBot.vbs` 在 14:06:25 正常拉起 PowerShell，说明 Startup 文件夹本身可用。本项目的 `.cmd` 没有留下任何 cmd / powershell 进程或日志；旧脚本没有日志，且 `infra/lightrag/start.ps1` 的 `$ErrorActionPreference = "Stop"` 会在可选依赖失败时终止整个 `autostart.ps1`（已用最小脚本复现），三条 ops 服务会被一起带走。旧机制也没有健康检查、重试、幂等兜底。
+- 新增 `scripts/ops-autostart.ps1`：只负责三条 ops 服务；等 node / 仓库就绪；按端口与 pid 文件幂等启动；启动后自检桥接 `/health`（带 token，不打印）、两个进程、`status.json` 心跳（启动本轮 5 分钟内）；3 轮 × 15 秒重试；单实例互斥；日志 `data/ops/autostart.log`；支持 `-CheckOnly` / `-Stop`。
+- 重写 `scripts/install-autostart.ps1`：优先注册登录触发的任务计划 `PAKP Ops Autostart`（延迟 30 秒、隐藏、失败重试 3 次 / 间隔 1 分钟、15 分钟上限、单实例）；非管理员时安装 Startup 隐藏 `.vbs` 兜底，`-UseScheduledTask` 可触发 UAC；`-Remove` 清理。旧 `.cmd` 保留给 Docker / LightRAG / 应用。
+- `scripts/autostart.ps1`：Docker / LightRAG 改为 try/catch + 日志，失败不再中止；ops 段统一委托 `ops-autostart.ps1`。
+- `scripts/doctor.mts` 新增「服务 → 自启动机制」：检查任务状态 / 动作 / 上次结果 / 本次开机后是否有 `autostart.log`；无任务但有 Startup 兜底为警告，两者都没有为失败。
+- 实测（2026-12-11 20:40，主人暂停要求之前）：杀掉三条服务（bridge 17644 / loop 36120 / watchdog 15280）并立即用安装好的 Startup `.vbs`（模拟登录触发）拉起，24.8 秒后 bridge `/health`、loop、watchdog、`status.json` 全部恢复；`-Stop` 后 `ops-autostart.ps1` 重启 23 秒恢复。本机非提权 shell 无法注册任务计划（拒绝访问），实测时用 Startup 兜底完成。
+- 暂停与当前状态：主人 2026-12-11 20:47 要求停止全部浏览器自动化、明天再推；本机已停止 bridge / ops-loop / watchdog，并开启 `ops:platform-pause` 全局暂停。按该要求，本机安装的 Startup 兜底 `.vbs` 已撤下，也没有注册任务计划；代码与安装器保留在本次 PR，等主人同意恢复后按 `docs/ONBOARDING_AGENT.md` §2.4 / §4.9 安装并复测。
+- 验证：`typecheck`、`eslint`（0 error）通过；rebase 到最新 master 后全量 Vitest 164 文件 / 1782 条通过（6 跳过）；doctor 实跑显示「任务计划未注册；Startup 兜底已安装 · 日志 2 分钟前」（暂停前的现场）。不改发布 / 抓取业务逻辑，不动闲鱼路径，不重启本机。
+
+## 2026-12-11（修复：ego 页面登记漏掉 stderr，发布记录没有 copyId / mode）
+
+- 问题：ADR-131 真机验证发现 `data/ops/media-pages.json` 只有 `login-status` 记录，没有 `publish:xiaohongshu` / `publish:douyin` 记录。用不碰浏览器的 ego 探针确认 ego lite 把脚本 `console.log`（含 `MEDIA_PAGES:`）全部写到 stderr，stdout 为空；桥接只解析 stdout，所以发布页登记一直为空，草稿新增的 `copyId` / `mode` 也落不下来。`MEDIA_RESULT` 因同时解析 stdout + stderr 不受影响。
+- 修复：页面解析与落盘抽到 `src/modules/media/logic/ego-pages.ts`（`parseEgoPages` / `buildEgoPageRegistryPayload` / `writeEgoPageRegistry`）；`scripts/media-bridge.mts` 两处发布调用改为 `parseEgoPages(result.stdout, result.stderr)`，落盘仍只写平台、URL、标签页与是否复用，不写正文或登录态。
+- 验证：新增 `tests/modules/ego-pages.test.ts`，覆盖「页面记录只在 stderr 时也能解析」「只读 stdout 仍为空」「两个发布来源落盘带 `copyId` 与 `mode=draft`」「空页面不覆盖旧记录」；桥接脚本测试补两处调用断言。`tsc --noEmit`、ESLint 通过；全量 Vitest 164 文件 / 1782 条通过（6 跳过）。
+
+## 2026-12-11（发布改为「推到草稿」模式 + ego 浏览器访问串行化）- 问题：主人要求以后所有内容先推到平台草稿 / 填好，由本人审核后自己点发布；小红书、抖音原来会在工单里直接点最终发布。20:25 实测登录态检测与发布同时到达时，两个 ego lite 进程并发操作同一浏览器，发布工单以「ego lite 没有返回结果（exit 0）」失败。见 ADR-131。
 - 发布模式：`publishEpisode` 新增 `auto / draft / manual` 执行模式；设置 `publish_mode=manual` 默认映射为 `draft`，`auto` 映射为 `auto`。draft 下小红书 / 抖音上传图片、填标题 / 正文 / 标签 / 封面、滚到最终发布按钮可见处但不点击，页面保留，文案记 `manual` 并写「已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接」；公众号 draft 只走页面填写，即使有官方凭据也不调 `freepublish`。草稿不占每日发布额度，即使桥接回了成功信号也不写 `publishedAt`。
 - 串行队列：新增 `src/modules/media/logic/ego-queue.ts`，桥接 `egoRun`（登录检测、发布、评论、作品数据、雷达、结构样本、公众号读取、费用读取、闲鱼页面登录）统一排队，一次只跑一个；排队上限默认 10 分钟（`MEDIA_BRIDGE_QUEUE_TIMEOUT_MS`），排队与等待时长写日志；平台侧请求超时提高到 11 分钟（`MEDIA_BRIDGE_TIMEOUT_MS`），登录预检超时提高到 10 分钟。
 - 页面：发布页顶部写明「手动发布模式：内容推到草稿后由我自己点发布」；最近发布记录与期文案行新增「推送到草稿」（`POST /api/admin/media/copies/{id}/draft`），「重发」保留；manual 设置下期发布按钮显示「推送到草稿」。

@@ -5,7 +5,7 @@
  *   - 环境：OS / Node、依赖、原生模块、ffmpeg、edge-tts、ego lite、cua-driver
  *   - 配置：.env.local 必需键是否存在（只报键名，不打印值）、.env.example 模板
  *   - 数据：SQLite 文件、迁移是否落后、运营循环主人 sub 是否还是有效用户
- *   - 服务：3000 / 9400 / 9000 / 9380 / 9621 / 9381、Logto、运营循环与看门狗
+ *   - 服务：3000 / 9400 / 9000 / 9380 / 9621 / 9381、Logto、运营循环与看门狗、开机自启动机制
  *   - 功能：闲鱼工具真实商品数、DeepSeek 费用汇总新鲜度
  *
  * 用法：npm run doctor
@@ -591,6 +591,8 @@ async function checkConfig(): Promise<void> {
 
 const DB_FILE = envValue("DATABASE_PATH") || path.join(ROOT, "data", "app.db");
 const STATUS_FILE = path.join(ROOT, "data", "ops", "status.json");
+const AUTOSTART_TASK_NAME = "PAKP Ops Autostart";
+const AUTOSTART_LOG = path.join(ROOT, "data", "ops", "autostart.log");
 
 function openReadonlyDb(): {
   prepare(sql: string): { get(...args: unknown[]): unknown; all(...args: unknown[]): unknown[] };
@@ -945,6 +947,153 @@ async function checkServices(): Promise<void> {
         : `PID ${watchdogPid} 在，但状态超过 30 分钟未更新。${manual("4.9", "看门狗检查")}`,
     );
   }
+
+  checkAutostartMechanism(now);
+}
+
+/* ───────────────────────── 4b. 自启动机制 ───────────────────────── */
+
+interface AutostartTaskInfo {
+  state: string;
+  enabled: boolean;
+  lastRun: string;
+  lastResult: number;
+  action: string;
+}
+
+function readAutostartTask(): AutostartTaskInfo | null {
+  if (process.platform !== "win32") return null;
+  const script = [
+    "$ErrorActionPreference='SilentlyContinue'",
+    `$t=Get-ScheduledTask -TaskName '${AUTOSTART_TASK_NAME}'`,
+    "if(-not $t){'null';exit 0}",
+    `$i=Get-ScheduledTaskInfo -TaskName '${AUTOSTART_TASK_NAME}'`,
+    "$o=[pscustomobject]@{state=[string]$t.State;enabled=[bool]$t.Settings.Enabled;lastRun=$(if($i.LastRunTime){$i.LastRunTime.ToString('o')}else{''});lastResult=[int]$i.LastTaskResult;action=(($t.Actions|ForEach-Object{$_.Execute+' '+$_.Arguments}) -join '; ')}",
+    "$o|ConvertTo-Json -Compress",
+  ].join("; ");
+  const result = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { encoding: "utf8", timeout: 15_000, windowsHide: true },
+  );
+  if (result.error || result.status !== 0) return null;
+  const text = (result.stdout ?? "").trim();
+  if (!text || text === "null") return null;
+  try {
+    const raw = JSON.parse(text) as Record<string, unknown>;
+    return {
+      state: typeof raw.state === "string" ? raw.state : "Unknown",
+      enabled: raw.enabled === true,
+      lastRun: typeof raw.lastRun === "string" ? raw.lastRun : "",
+      lastResult: Number(raw.lastResult ?? 0),
+      action: typeof raw.action === "string" ? raw.action : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readAutostartLog(): { mtime: Date | null; lastLine: string } {
+  if (!existsSync(AUTOSTART_LOG)) return { mtime: null, lastLine: "" };
+  try {
+    const mtime = statSync(AUTOSTART_LOG).mtime;
+    const lines = readFileSync(AUTOSTART_LOG, "utf8")
+      .split(/\r?\n/)
+      .filter((line) => line.trim());
+    return {
+      mtime,
+      lastLine: lines.length > 0 ? lines[lines.length - 1].trim() : "",
+    };
+  } catch {
+    return { mtime: null, lastLine: "" };
+  }
+}
+
+/**
+ * 开机自恢复是否健康：优先看任务计划程序，其次看 Startup 兜底。
+ * 任务计划需要管理员一次；没有时非管理员机器用隐藏 .vbs 兜底。
+ */
+function checkAutostartMechanism(now: Date): void {
+  const startupDir = process.env.APPDATA
+    ? path.join(process.env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+    : "";
+  const fallbackVbs = startupDir ? path.join(startupDir, "PAKP Ops Autostart.vbs") : "";
+  const legacyCmd = startupDir ? path.join(startupDir, "pakp-autostart.cmd") : "";
+  const log = readAutostartLog();
+  const logAge = log.mtime ? monthsAgo(log.mtime, now) : null;
+  const logHint = logAge ? ` · 日志 ${logAge}` : " · 还没有 autostart.log";
+  const failureHint = log.lastLine.includes("RESULT=FAIL")
+    ? ` · 最近失败：${log.lastLine.slice(0, 90)}`
+    : "";
+  const bootMs = Date.now() - os.uptime() * 1000;
+  const bootGrace = Date.now() - bootMs < 10 * 60 * 1000;
+  const ranSinceBoot =
+    log.mtime !== null && log.mtime.getTime() >= bootMs - 5 * 60 * 1000;
+  const bootHint =
+    log.mtime !== null && !ranSinceBoot && !bootGrace
+      ? " · 本次开机后没有运行记录"
+      : "";
+
+  if (process.platform !== "win32") {
+    add("服务", "自启动机制", "skip", "非 Windows 平台，不检查任务计划程序");
+    return;
+  }
+
+  const task = readAutostartTask();
+  if (task && !task.enabled) {
+    add(
+      "服务",
+      "自启动机制",
+      "warn",
+      `任务计划「${AUTOSTART_TASK_NAME}」存在但被禁用${logHint}${failureHint}。${manual("2.4", "开机自启")}`,
+    );
+    return;
+  }
+  if (task) {
+    const actionOk = task.action.toLowerCase().includes("ops-autostart.ps1");
+    const resultOk = [0, 267009, 267011].includes(task.lastResult);
+    const lastRunDate = task.lastRun ? new Date(task.lastRun) : null;
+    const validLastRun =
+      lastRunDate && !Number.isNaN(lastRunDate.getTime()) && lastRunDate.getFullYear() >= 2000
+        ? lastRunDate
+        : null;
+    const lastRunText = validLastRun ? monthsAgo(validLastRun, now) : "尚未运行";
+    const healthyNow = ranSinceBoot || bootGrace;
+    const status: Status = actionOk && resultOk && healthyNow ? "pass" : "warn";
+    add(
+      "服务",
+      "自启动机制",
+      status,
+      actionOk
+        ? `任务计划已注册 · 上次运行 ${lastRunText} · 结果 ${task.lastResult}${logHint}${bootHint}${failureHint}`
+        : `任务计划动作不是 ops-autostart.ps1（${task.action.slice(0, 80)}）。${manual("2.4", "开机自启")}`,
+    );
+    return;
+  }
+  if (fallbackVbs && existsSync(fallbackVbs)) {
+    add(
+      "服务",
+      "自启动机制",
+      "warn",
+      `任务计划未注册（需管理员一次）；Startup 兜底已安装${logHint}${bootHint}${failureHint}。${manual("2.4", "开机自启")}`,
+    );
+    return;
+  }
+  if (legacyCmd && existsSync(legacyCmd)) {
+    add(
+      "服务",
+      "自启动机制",
+      "warn",
+      `只有旧的 Startup cmd，没有健康检查与重试。建议安装 ops-autostart。${manual("2.4", "开机自启")}`,
+    );
+    return;
+  }
+  add(
+    "服务",
+    "自启动机制",
+    "fail",
+    `没有任务计划，也没有 Startup 自启；重启后自动运营不会恢复。${manual("2.4", "开机自启")}`,
+  );
 }
 
 /* ───────────────────────── 5. 功能 ───────────────────────── */

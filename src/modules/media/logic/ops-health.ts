@@ -415,7 +415,7 @@ export function evaluateLogin(
       "login",
       "fail",
       `未登录：${Array.from(new Set(missing)).join("、")}`,
-      "运行 npm run media:login，在 ego lite 的 media-publish Space 扫码后重试",
+      "运行 npm run media:login，在 ego lite 里对应平台的 media-publish-xiaohongshu / media-publish-douyin / media-publish-wechat_mp Space 扫码后重试",
       now,
     );
   }

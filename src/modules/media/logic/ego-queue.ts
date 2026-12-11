@@ -1,7 +1,7 @@
 /**
  * ego lite 单写队列（ADR-131）。
  *
- * 桥接里的每个工单都会起一个 ego lite 进程操作同一个 `media-publish` 空间。
+ * 桥接里的每个工单都会起一个 ego lite 进程按平台操作各自的 Space（media-publish-xiaohongshu / media-publish-douyin / media-publish-wechat_mp）。
  * 两个工单同时进来时（典型是登录态检测与发布），两个 ego 进程会并发操作
  * 同一批标签页，后到的那个经常拿不到结果（exit 0、无 `MEDIA_RESULT:`）。
  *

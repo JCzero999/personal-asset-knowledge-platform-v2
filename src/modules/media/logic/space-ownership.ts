@@ -1,5 +1,5 @@
 /**
- * media-publish Space 的占用判定与桥接脚本片段（ADR-085）。
+ * 平台 Space 的占用判定与桥接脚本片段（ADR-085 / ADR-133）。
  *
  * ego lite 的 Space 生命周期：agent 用完 `task.finish()` 后 ownership 回到
  * `user`（空闲）。这不是「主人正在用」，下一次要干活时必须 `claimTaskSpace`
@@ -47,7 +47,7 @@ export function spaceOwnershipAction(
 }
 
 export interface SpaceOwnershipSourceInput {
-  /** Space 名，当前固定 `media-publish`。 */
+  /** Space 名，按平台取值（如 `media-publish-xiaohongshu`）。 */
   space: string;
   /** 生成脚本里的输出函数名，默认 `emit`。 */
   emit?: string;

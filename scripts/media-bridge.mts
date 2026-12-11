@@ -38,6 +38,11 @@ import { fileURLToPath } from "node:url";
 import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
 import { prepareEgoProxy, type ProxyMode } from "../src/modules/media/logic/ego-proxy";
 import { bridgePauseDecision } from "../src/modules/media/logic/bridge-pause";
+import {
+  parseEgoPages,
+  writeEgoPageRegistry,
+  type EgoPageRecord,
+} from "../src/modules/media/logic/ego-pages";
 import { openDatabase } from "../src/server/db/client";
 import {
   PLATFORM_SCOPES,
@@ -77,6 +82,7 @@ import {
   createEgoQueue,
   EgoQueueTimeoutError,
 } from "../src/modules/media/logic/ego-queue";
+import { egoTabsSource } from "../src/modules/media/logic/ego-tabs";
 
 try {
   process.loadEnvFile(".env.local");
@@ -89,7 +95,29 @@ const JOB_DIR = join(ROOT, "data", "ops", "media-jobs");
 const PORT = Number(process.env.MEDIA_BRIDGE_PORT || 9400);
 const TOKEN = process.env.MEDIA_BRIDGE_TOKEN || "";
 const EGO = process.env.EGO_BROWSER_BIN || "ego-browser";
-const SPACE = "media-publish";
+/**
+ * 每个发布平台一个独立 Space（ADR-133）：每个 Space 是单独窗口，互不抢标签页，
+ * 也不会动主人自己的空间。wechat_mp 同时承接公众号、视频号、模型用量等
+ * 非小红书 / 抖音的只读任务，保证只新增三个发布空间。
+ */
+const SPACE_XIAOHONGSHU = "media-publish-xiaohongshu";
+const SPACE_DOUYIN = "media-publish-douyin";
+const SPACE_WECHAT_MP = "media-publish-wechat_mp";
+const SPACE = SPACE_WECHAT_MP;
+const MEDIA_SPACES = [SPACE_XIAOHONGSHU, SPACE_DOUYIN, SPACE_WECHAT_MP] as const;
+
+/** 平台 → Space。不属于小红书 / 抖音的只读任务统一落 media-publish-wechat_mp。 */
+function mediaSpaceFor(platform: string | null | undefined): string {
+  const value = String(platform ?? "").toLowerCase();
+  if (value.includes("xiaohongshu") || value === "xhs") return SPACE_XIAOHONGSHU;
+  if (value.includes("douyin")) return SPACE_DOUYIN;
+  return SPACE_WECHAT_MP;
+}
+
+/** 每个 Space 一份标签页登记表，避免一个 Space 的清理覆盖另一个。 */
+function tabRegistryFor(space: string): string {
+  return join(ROOT, "data", "ops", `ego-tabs-${space}.json`);
+}
 /**
  * 所有 ego lite 调用共用一把串行锁（ADR-131）。
  *
@@ -119,6 +147,10 @@ const XIANYU_TOKEN_FILE = join(ROOT, "data", "xianyu-auth.json");
 const PUBLISH_ERROR_DIR = join(ROOT, "data", "ops", "media-publish-errors");
 /** 登录检测打开过的页面登记表（ADR-123），发布时优先复用同平台标签页。 */
 const PAGE_REGISTRY = join(ROOT, "data", "ops", "media-pages.json");
+/** 最近一次 ego 任务开始 / 结束时的标签页数量，供 /health 自查。 */
+const TAB_STATUS = join(ROOT, "data", "ops", "media-tabs.json");
+/** 每个 Space 的标签页上限；超过就清最旧的非发布页。 */
+const TAB_LIMIT = Math.max(2, Number(process.env.MEDIA_BRIDGE_MAX_TABS || 3) || 3);
 const XHS_PUBLISH_URL = "https://creator.xiaohongshu.com/publish/publish?source=official";
 const XHS_MANAGE_URL = "https://creator.xiaohongshu.com/new/note-manager";
 const XHS_MANAGE_PATTERN = "\\/new\\/note-manager|\\/publish\\/success";
@@ -145,6 +177,20 @@ function readBridgePause(): PlatformPauseState {
     }
   } catch {
     return failClosedPlatformPause("读取暂停开关失败，按全部范围暂停处理");
+  }
+}
+
+/**
+ * 读取最近一次 ego 任务的标签页状态（ADR-133）。
+ * 状态文件不存在时返回 null，`/health` 照常可用。
+ */
+function readTabStatus(): Record<string, unknown> | null {
+  try {
+    if (!existsSync(TAB_STATUS)) return null;
+    const parsed = JSON.parse(readFileSync(TAB_STATUS, "utf8")) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -309,7 +355,9 @@ interface EgoRunResult {
  */
 async function egoRun(scriptPath: string): Promise<EgoRunResult> {
   try {
-    return await egoQueue.run(scriptPath, () => spawnEgoWithProxy(scriptPath));
+    const result = await egoQueue.run(scriptPath, () => spawnEgoWithProxy(scriptPath));
+    recordEgoTabs(parseEgoTabs(result.stdout), scriptPath);
+    return result;
   } catch (error) {
     if (error instanceof EgoQueueTimeoutError) {
       log("ego 排队超时：", error.message);
@@ -396,32 +444,6 @@ function parseEgoResult(stdout: string, stderr = ""): PublishResult | null {
   return parseEgoPayload<PublishResult>(stdout, stderr);
 }
 
-interface EgoPageRecord {
-  platform?: string;
-  url?: string;
-  page?: string;
-  reused?: boolean;
-}
-
-/** 生成脚本用 `MEDIA_PAGES:` 行登记这次真正用了哪些页面 / 标签页。 */
-function parseEgoPages(stdout: string): EgoPageRecord[] {
-  const pages: EgoPageRecord[] = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    if (!line.startsWith("MEDIA_PAGES:")) continue;
-    try {
-      const parsed = JSON.parse(line.slice("MEDIA_PAGES:".length)) as unknown;
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && typeof item === "object") pages.push(item as EgoPageRecord);
-        }
-      }
-    } catch {
-      // 页面登记失败不影响发布主流程。
-    }
-  }
-  return pages;
-}
-
 /**
  * 把登录检测 / 发布实际用到的页面写进登记表（ADR-123）。
  * 只记录平台、URL、标签页 label 与是否复用；不记录页面正文或登录态。
@@ -434,23 +456,99 @@ function recordEgoPages(
 ): void {
   if (pages.length === 0) return;
   try {
-    mkdirSync(dirname(PAGE_REGISTRY), { recursive: true });
-    const payload = {
-      updatedAt: new Date().toISOString(),
-      source,
-      copyId: meta.copyId ?? null,
-      mode: meta.mode ?? null,
-      pages: pages.map((item) => ({
-        platform: item.platform ?? null,
-        url: typeof item.url === "string" ? item.url.slice(0, 300) : null,
-        page: item.page ?? null,
-        reused: item.reused === true,
-      })),
-    };
-    writeFileSync(PAGE_REGISTRY, JSON.stringify(payload, null, 2), "utf8");
+    writeEgoPageRegistry(PAGE_REGISTRY, pages, source, meta);
   } catch (error) {
     log("页面登记写入失败：", String(error).slice(0, 160));
   }
+}
+
+interface EgoTabsReport {
+  phase: "start" | "end" | string;
+  space?: string;
+  source?: string;
+  role?: string;
+  count?: number;
+  afterCleanup?: number;
+  closed?: { url?: string; reason?: string }[];
+  closedThisRun?: string[];
+  reused?: string[];
+  limit?: number;
+  at?: string;
+}
+
+/** 生成脚本用 `MEDIA_TABS:` 行报告任务开始 / 结束时的标签页数量。 */
+function parseEgoTabs(stdout: string): EgoTabsReport[] {
+  const reports: EgoTabsReport[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith("MEDIA_TABS:")) continue;
+    try {
+      const parsed = JSON.parse(line.slice("MEDIA_TABS:".length)) as EgoTabsReport;
+      if (parsed && typeof parsed === "object") reports.push(parsed);
+    } catch {
+      // 标签页统计失败不影响主流程。
+    }
+  }
+  return reports;
+}
+
+/**
+ * 把最近一次 ego 任务的标签页数量写进状态文件（ADR-133），并打一条日志。
+ * 状态按 Space 分开，`/health` 只读这个文件，不为了统计再起 ego 进程。
+ */
+function recordEgoTabs(reports: EgoTabsReport[], scriptPath: string): void {
+  if (reports.length === 0) return;
+  const start = reports.find((item) => item.phase === "start");
+  const end = [...reports].reverse().find((item) => item.phase === "end");
+  const last = end ?? start ?? reports[reports.length - 1];
+  const space = String(last.space ?? start?.space ?? SPACE);
+  const closed = [
+    ...(start?.closed ?? []),
+    ...((end?.closedThisRun ?? []).map((url) => ({ url, reason: "closed-this-run" }))),
+  ];
+  const previous = readTabStatus();
+  const spaces =
+    previous && previous.spaces && typeof previous.spaces === "object"
+      ? ({ ...(previous.spaces as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+  spaces[space] = {
+    space,
+    updatedAt: new Date().toISOString(),
+    source: last.source ?? null,
+    role: last.role ?? null,
+    before: start?.count ?? null,
+    after: end?.count ?? null,
+    limit: last.limit ?? TAB_LIMIT,
+    reused: end?.reused ?? [],
+    closed,
+    script: scriptPath.split(/[\\/]/).pop() ?? null,
+  };
+  try {
+    mkdirSync(dirname(TAB_STATUS), { recursive: true });
+    writeFileSync(
+      TAB_STATUS,
+      JSON.stringify(
+        {
+          updatedAt: new Date().toISOString(),
+          limit: TAB_LIMIT,
+          spaces,
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+  } catch (error) {
+    log("标签页状态写入失败：", String(error).slice(0, 160));
+  }
+  const closedOk = closed.filter((item) => !String(item.reason ?? "").startsWith("close-failed"));
+  log(
+    "标签页",
+    `[${space}]`,
+    `${start?.count ?? "?"} → ${end?.count ?? "?"}`,
+    `关闭 ${closedOk.length} 个`,
+    closedOk.map((item) => item.url).filter(Boolean).join(" | "),
+    (end?.reused ?? []).length > 0 ? `复用 ${end?.reused?.join(" | ")}` : "",
+  );
 }
 
 function writeNamedScript(name: string, script: string): string {
@@ -480,17 +578,24 @@ let task;
 const finish = async (payload) => {
   emit(payload);
   try {
-    if (task) await task.finish({ keep: "all" });
+    if (task) await th.finish({ keep: "all" });
   } catch (error) {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 };
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_XIAOHONGSHU,
   emit: "emit",
   actionLabel: "发小红书",
   skipKind: "manual",
   declareTask: false,
+})}
+${egoTabsSource({
+  space: SPACE_XIAOHONGSHU,
+  role: "publish",
+  source: "publish:xiaohongshu",
+  registryFile: tabRegistryFor(SPACE_XIAOHONGSHU),
+  maxTabs: TAB_LIMIT,
 })}
 ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
 
@@ -507,7 +612,7 @@ if (entry && entry.ownership === "agentDelegatedToUser") {
       return title.length > 0 || body.length > 20;
     }).catch(() => false);
     if (busy) {
-      await task.handOff();
+      await th.handOff();
       console.log("MEDIA_RESULT:" + JSON.stringify({ ok: false, manual: true, message: "公众号有一篇填好还没发，先处理完再发小红书。" }));
       process.exit(0);
     }
@@ -516,7 +621,7 @@ if (entry && entry.ownership === "agentDelegatedToUser") {
 
 let page;
 try {
-  const target = await paGetPlatformPage(task, "creator.xiaohongshu.com");
+  const target = await paGetPlatformPage(task, "creator.xiaohongshu.com", th);
   page = target.page;
   await paDenyPermissions(page);
   await paPageLog("xiaohongshu", page, target.reused);
@@ -713,7 +818,7 @@ try {
       (capture && capture.snapshotPath ? "；页面快照：" + capture.snapshotPath : ""),
   });
   try {
-    if (task) await task.finish({ keep: "all" });
+    if (task) await th.finish({ keep: "all" });
   } catch (inner) {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
@@ -723,7 +828,7 @@ try {
 async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, XHS_SCRIPT(job));
   const result = await egoRun(scriptPath);
-  recordEgoPages(parseEgoPages(result.stdout), "publish:xiaohongshu", {
+  recordEgoPages(parseEgoPages(result.stdout, result.stderr), "publish:xiaohongshu", {
     copyId: job.jobId,
     mode: job.mode ?? (job.autoClick ? "auto" : "draft"),
   });
@@ -741,7 +846,7 @@ async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
 /* ---------------- 抖音图文（ADR-082） ---------------- */
 
 /**
- * 抖音图文发布：在同一个 media-publish Space 里打开创作中心。
+ * 抖音图文发布：在 media-publish-douyin Space 里打开创作中心。
  *
  * 只发图文，不碰视频；图片用本系统生成的 3:4 封面与正文图。
  * 登录态失效、找不到图片上传入口 / 标题 / 正文编辑框、找不到发布按钮，
@@ -763,7 +868,7 @@ let task;
 const finish = async (payload) => {
   emit(payload);
   try {
-    if (task) await task.finish({ keep: "all" });
+    if (task) await th.finish({ keep: "all" });
   } catch {}
   // stdout 走管道时是异步写；立刻 exit 会丢掉最后一行，桥接就只看到空结果。
   await new Promise((resolve) => setTimeout(resolve, 200));
@@ -772,15 +877,22 @@ const finish = async (payload) => {
 let page;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_DOUYIN,
   emit: "emit",
   actionLabel: "发抖音",
   skipKind: "manual",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_DOUYIN,
+  role: "publish",
+  source: "publish:douyin",
+  registryFile: tabRegistryFor(SPACE_DOUYIN),
+  maxTabs: TAB_LIMIT,
+})}
 ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
 
-  const target = await paGetPlatformPage(task, "creator.douyin.com");
+  const target = await paGetPlatformPage(task, "creator.douyin.com", th);
   page = target.page;
   await paDenyPermissions(page);
   await paPageLog("douyin", page, target.reused);
@@ -970,7 +1082,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
       (capture && capture.snapshotPath ? "；页面快照：" + capture.snapshotPath : ""),
   });
   try {
-    if (task) await task.finish({ keep: "all" });
+    if (task) await th.finish({ keep: "all" });
   } catch (inner) {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
@@ -980,7 +1092,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
 async function publishDouyin(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, DOUYIN_SCRIPT(job));
   const result = await egoRun(scriptPath);
-  recordEgoPages(parseEgoPages(result.stdout), "publish:douyin", {
+  recordEgoPages(parseEgoPages(result.stdout, result.stderr), "publish:douyin", {
     copyId: job.jobId,
     mode: job.mode ?? (job.autoClick ? "auto" : "draft"),
   });
@@ -1018,21 +1130,33 @@ let task;
 const finish = async (payload) => {
   emit(payload);
   try {
-    if (task) await task.finish({ keep: "all" });
+    if (task) await th.finish({ keep: "all" });
   } catch {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 };
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_DOUYIN,
   emit: "emit",
   actionLabel: "传抖音草稿",
   skipKind: "manual",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_DOUYIN,
+  role: "publish",
+  source: "video-draft:douyin",
+  registryFile: tabRegistryFor(SPACE_DOUYIN),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (
+    await th.acquire({
+      url: "https://creator.douyin.com/creator-micro/content/upload",
+      role: "publish",
+    })
+  ).page;
   await page.goto("https://creator.douyin.com/creator-micro/content/upload", { timeout: 60000 });
   await page.waitForLoadState("load").catch(() => {});
   await page.waitForTimeout(2500);
@@ -1158,7 +1282,7 @@ ${spaceOwnershipSource({
     message: "已上传成片并填写标题 / 简介 / 话题，点了「" + saved + "」，没有点发布。",
   });
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, manual: true, message: "抖音草稿上传失败（页面结构可能变了）：" + String(error).slice(0, 200) });
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
@@ -1182,21 +1306,33 @@ let task;
 const finish = async (payload) => {
   emit(payload);
   try {
-    if (task) await task.finish({ keep: "all" });
+    if (task) await th.finish({ keep: "all" });
   } catch {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 };
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_WECHAT_MP,
   emit: "emit",
   actionLabel: "传视频号草稿",
   skipKind: "skipped",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_WECHAT_MP,
+  role: "publish",
+  source: "video-draft:wechat_channels",
+  registryFile: tabRegistryFor(SPACE_WECHAT_MP),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (
+    await th.acquire({
+      url: "https://channels.weixin.qq.com/platform/post/create",
+      role: "publish",
+    })
+  ).page;
   await page.goto("https://channels.weixin.qq.com/platform/post/create", { timeout: 60000 });
   await page.waitForLoadState("load").catch(() => {});
   await page.waitForTimeout(2500);
@@ -1275,7 +1411,7 @@ ${spaceOwnershipSource({
     message: "视频号已上传成片并填写标题 / 简介 / 话题，点了「" + saved + "」，没有点发表。",
   });
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, manual: true, message: "视频号草稿上传失败（页面结构可能变了）：" + String(error).slice(0, 200) });
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
@@ -1371,11 +1507,18 @@ ${wechatPageHelperSource()}
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_WECHAT_MP,
   emit: "emit",
   actionLabel: "发公众号",
   skipKind: "manual",
   declareTask: false,
+})}
+${egoTabsSource({
+  space: SPACE_WECHAT_MP,
+  role: "publish",
+  source: "publish:wechat_mp",
+  registryFile: tabRegistryFor(SPACE_WECHAT_MP),
+  maxTabs: TAB_LIMIT,
 })}
 
   // 上一条还没发完时不要覆盖。只看有没有人写过的编辑页。
@@ -1392,19 +1535,21 @@ ${spaceOwnershipSource({
         return title.length > 0 || body.length > 20;
       }).catch(() => false);
       if (busy) {
-        await task.handOff();
+        await th.handOff();
         emit({ ok: false, manual: true, message: "上一次的公众号编辑页还没处理完，先发完或关掉它，再发这一条。" });
         process.exit(0);
       }
     }
   }
 
-  const home = (await task.pages())[0] ?? (await task.newPage());
+  const home = (
+    await th.acquire({ url: "https://mp.weixin.qq.com/", role: "readonly" })
+  ).page;
   await home.goto("https://mp.weixin.qq.com/", { timeout: 60000 });
   await home.waitForLoadState("load").catch(() => {});
   const homeUrl = await home.url();
   if (!/token=\\d+/.test(homeUrl)) {
-    await task.handOff();
+    await th.handOff();
     emit({ ok: false, manual: true, message: "公众号登录态失效了，先运行 npm run media:login 扫码，再发。" });
     process.exit(0);
   }
@@ -1419,10 +1564,11 @@ ${spaceOwnershipSource({
     if (found) editor = found.label ? task.page(found.label) : await task.adopt(found.page);
   }
   if (!editor) {
-    await task.handOff();
+    await th.handOff();
     emit({ ok: false, manual: true, message: "没打开公众号编辑器，页面可能改版了，请手动新建一篇。" });
     process.exit(0);
   }
+  th.track(editor, "publish");
   await editor.waitForLoadState("load").catch(() => {});
   await editor.waitForSelector("css=div.ProseMirror >> nth=1", { state: "visible", timeout: 30000 });
 
@@ -1447,7 +1593,7 @@ ${spaceOwnershipSource({
 
   const insertBodyImage = async (block) => {
     if (!block.path) {
-      await task.handOff();
+      await th.handOff();
       emit({
         ok: false,
         manual: true,
@@ -2101,7 +2247,7 @@ ${spaceOwnershipSource({
     };
   }, job.collectionName);
 
-  await task.handOff();
+  await th.handOff();
   if (filled.titleLength < 1 || filled.bodyLength < 10) {
     emit({ ok: false, manual: true, message: "标题或正文没填上（标题 " + filled.titleLength + " 字，正文 " + filled.bodyLength + " 字），请手动补一下。" });
   } else if (filled.markdownResidue || filled.markdownChip) {
@@ -2118,7 +2264,7 @@ ${spaceOwnershipSource({
     emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文（" + filled.bodyImages + " 张图，小标题 " + filled.headings + " 个，正文无 Markdown 残留）/ 封面" + (job.collectionName ? " / 合集「" + job.collectionName + "」" : "") + "，发表按钮可点，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
   }
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, message: "公众号页面填写失败：" + String(error).slice(0, 240) });
   process.exit(0);
 }
@@ -2266,14 +2412,23 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_XIAOHONGSHU,
   emit: "emit",
   actionLabel: "读评论",
   skipKind: "skipped",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_XIAOHONGSHU,
+  role: "readonly",
+  source: "comments:xiaohongshu",
+  registryFile: tabRegistryFor(SPACE_XIAOHONGSHU),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (
+    await th.acquire({ host: "www.xiaohongshu.com", role: "readonly" })
+  ).page;
   const comments = [];
   const seen = new Set();
   let worksScanned = 0;
@@ -2396,7 +2551,7 @@ ${spaceOwnershipSource({
     }
   }
 
-  await task.finish({ keep: "all" });
+  await th.finish({ keep: "all" });
   if (loginRequired) {
     emit({ ok: false, skipped: true, message: "小红书登录态失效了，先运行 npm run media:login 扫码，再读评论。" });
   } else if (worksScanned === 0) {
@@ -2410,7 +2565,7 @@ ${spaceOwnershipSource({
     });
   }
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, message: "读取评论失败：" + String(error).slice(0, 240) });
   process.exit(0);
 }
@@ -2449,14 +2604,23 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_XIAOHONGSHU,
   emit: "emit",
   actionLabel: "读作品数据",
   skipKind: "skipped",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_XIAOHONGSHU,
+  role: "readonly",
+  source: "metrics:xiaohongshu",
+  registryFile: tabRegistryFor(SPACE_XIAOHONGSHU),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (
+    await th.acquire({ host: "www.xiaohongshu.com", role: "readonly" })
+  ).page;
   const results = [];
   let profileUrl = null;
   let loginRequired = false;
@@ -2639,14 +2803,14 @@ ${spaceOwnershipSource({
     if (i < works.length - 1) await page.waitForTimeout(minGapMs);
   }
 
-  await task.finish({ keep: "all" });
+  await th.finish({ keep: "all" });
   if (results.length === 0) {
     emit({ ok: false, skipped: true, message: loginRequired ? "小红书登录态失效了" : "没有读到作品数据" });
   } else {
     emit({ ok: true, results });
   }
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, message: "读取作品数据失败：" + String(error).slice(0, 240) });
   process.exit(0);
 }
@@ -2687,14 +2851,21 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_DOUYIN,
   emit: "emit",
   actionLabel: "读抖音作品数据",
   skipKind: "skipped",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_DOUYIN,
+  role: "readonly",
+  source: "metrics:douyin",
+  registryFile: tabRegistryFor(SPACE_DOUYIN),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (await th.acquire({ url: cfg.url, role: "readonly" })).page;
   await page.goto(cfg.url, { timeout: 60000 }).catch(() => {});
   await page.waitForLoadState("load").catch(() => {});
   await page.waitForTimeout(2500);
@@ -2706,7 +2877,7 @@ ${spaceOwnershipSource({
   if (loggedOut) {
     emit({ ok: false, skipped: true, message: "抖音创作中心登录态失效了，先运行 npm run media:login 扫码" });
     try {
-      if (task) await task.finish({ keep: "all" });
+      if (task) await th.finish({ keep: "all" });
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 200));
     process.exit(0);
@@ -2767,7 +2938,7 @@ ${spaceOwnershipSource({
     pushRows(await extract());
   }
 
-  await task.finish({ keep: "all" });
+  await th.finish({ keep: "all" });
   if (!ready || rows.length === 0) {
     emit({
       ok: false,
@@ -2778,7 +2949,7 @@ ${spaceOwnershipSource({
     emit({ ok: true, rows });
   }
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   const detail = String(error);
   // 代理 / 断网属于环境不可用，记 skipped 不耗当天额度；页面改版等才记 failed。
   const unavailable = /ERR_PROXY_CONNECTION_FAILED|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_|net::/i.test(detail);
@@ -2857,7 +3028,7 @@ async function collectDouyinMetrics(job: {
 /* ---------------- 模型用量页只读采集（ADR-117） ---------------- */
 
 /**
- * 在同一个 media-publish Space 打开 DeepSeek 用量页，先抓页面自己发出的
+ * 在 media-publish-wechat_mp Space 打开 DeepSeek 用量页，先抓页面自己发出的
  * 网络请求，找到真实的用量 JSON 端点，再在同一页面上下文里用已登录会话
  * fetch 三个官方只读接口：
  *
@@ -2875,15 +3046,22 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_WECHAT_MP,
   emit: "emit",
   actionLabel: "读取模型用量",
   skipKind: "skipped",
   field: "reason",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_WECHAT_MP,
+  role: "readonly",
+  source: "model-cost:deepseek",
+  registryFile: tabRegistryFor(SPACE_WECHAT_MP),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (await th.acquire({ url: cfg.url, role: "readonly" })).page;
   await page.cdp("Network.enable", {});
   await page.goto(cfg.url, { timeout: 60000 });
   await page.waitForLoadState("load").catch(() => {});
@@ -2996,10 +3174,10 @@ ${spaceOwnershipSource({
     };
   }, urls);
 
-  await task.finish({ keep: "all" });
+  await th.finish({ keep: "all" });
   emit(payload || { ok: false, skipped: true, reason: "读取模型用量失败" });
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取模型用量页失败：" + String(error).slice(0, 200) });
   process.exit(0);
 }
@@ -3026,7 +3204,7 @@ async function collectModelCostUsage(): Promise<ModelCostUsageResult> {
 /* ---------------- 选题雷达只读采集（ADR-083） ---------------- */
 
 /**
- * 在同一个 media-publish Space 打开来源的公开列表 / 热点页，只读条目。
+ * 在对应平台的 Space 打开来源的公开列表 / 热点页，只读条目。
  * 不点任何按钮、不翻页、不进主页、不读正文；0 条目或登录 / 验证提示都算 skipped。
  */
 const RADAR_SCRIPT = (source: RadarSourceConfig) => `
@@ -3035,15 +3213,22 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: mediaSpaceFor(source.platform),
   emit: "emit",
   actionLabel: "抓选题",
   skipKind: "skipped",
   field: "reason",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: mediaSpaceFor(source.platform),
+  role: "readonly",
+  source: "radar:" + source.platform,
+  registryFile: tabRegistryFor(mediaSpaceFor(source.platform)),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (await th.acquire({ url: cfg.entryUrl, role: "readonly" })).page;
   await page.goto(cfg.entryUrl, { timeout: 60000 });
   await page.waitForLoadState("load").catch(() => {});
   await page.waitForTimeout(1200);
@@ -3103,7 +3288,7 @@ ${spaceOwnershipSource({
 
   const bodyText = await page.evaluate(() => (document.body.innerText || "").slice(0, 4000));
   const loginHint = /扫码登录|请登录|请先登录|登录后|登录查看更多|安全验证|验证码|访问异常|滑动验证|人机验证/.test(bodyText);
-  await task.finish({ keep: "all" });
+  await th.finish({ keep: "all" });
 
   if (items.length === 0) {
     emit({
@@ -3117,7 +3302,7 @@ ${spaceOwnershipSource({
     emit({ ok: true, items });
   }
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取公开页面失败：" + String(error).slice(0, 200) });
   process.exit(0);
 }
@@ -3419,17 +3604,24 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: mediaSpaceFor(config.platform),
   emit: "emit",
   actionLabel: "抓视频结构样本",
   skipKind: "skipped",
   field: "reason",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: mediaSpaceFor(config.platform),
+  role: "readonly",
+  source: "structure-video:" + config.platform,
+  registryFile: tabRegistryFor(mediaSpaceFor(config.platform)),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (await th.acquire({ url: cfg.searchUrl, role: "readonly" })).page;
   if (!cfg.searchUrl) {
-    await task.finish({ keep: "all" }).catch(() => {});
+    await th.finish({ keep: "all" }).catch(() => {});
     emit({ ok: false, skipped: true, reason: "这个平台没有公开搜索页，改用手工录入样本" });
     process.exit(0);
   }
@@ -3447,7 +3639,7 @@ ${spaceOwnershipSource({
     ),
   );
   if (hinted) {
-    await task.finish({ keep: "all" }).catch(() => {});
+    await th.finish({ keep: "all" }).catch(() => {});
     emit({
       ok: false,
       skipped: true,
@@ -3548,7 +3740,7 @@ ${spaceOwnershipSource({
   }, cfg);
 
   if (rows.length === 0) {
-    await task.finish({ keep: "all" }).catch(() => {});
+    await th.finish({ keep: "all" }).catch(() => {});
     emit({
       ok: false,
       skipped: true,
@@ -3576,14 +3768,14 @@ ${spaceOwnershipSource({
       note: "钩子 / 分镜 / 字幕风格需要人工补全",
     },
   }));
-  await task.finish({ keep: "all" }).catch(() => {});
+  await th.finish({ keep: "all" }).catch(() => {});
   if (items.length === 0) {
     emit({ ok: false, skipped: true, reason: "读到条目，但都低于点赞 / 播放阈值" });
     process.exit(0);
   }
   emit({ ok: true, items });
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取公开视频页失败：" + String(error).slice(0, 200) });
   process.exit(0);
 }
@@ -3626,15 +3818,24 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: mediaSpaceFor(config.platform),
   emit: "emit",
   actionLabel: "抓结构样本",
   skipKind: "skipped",
   field: "reason",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: mediaSpaceFor(config.platform),
+  role: "readonly",
+  source: "structure:" + config.platform,
+  registryFile: tabRegistryFor(mediaSpaceFor(config.platform)),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (
+    await th.acquire({ url: cfg.searchUrl || cfg.articleUrl, role: "readonly" })
+  ).page;
 
   const readArticle = async () => page.evaluate((config) => {
 ${structureExtractSource()}
@@ -3775,7 +3976,7 @@ ${structureExtractSource()}
     try {
       await page.goto(cfg.articleUrl, { timeout: 60000 });
     } catch (error) {
-      await task.finish({ keep: "all" }).catch(() => {});
+      await th.finish({ keep: "all" }).catch(() => {});
       emit({ ok: false, skipped: true, reason: "打不开这篇公开文章：" + String(error).slice(0, 160) });
       process.exit(0);
     }
@@ -3783,13 +3984,13 @@ ${structureExtractSource()}
     await page.waitForTimeout(1200);
     const finalUrl = await page.url();
     if (!urlOk(finalUrl)) {
-      await task.finish({ keep: "all" }).catch(() => {});
+      await th.finish({ keep: "all" }).catch(() => {});
       emit({ ok: false, skipped: true, reason: "打开的页面不是公开公众号文章（可能被重定向或需要登录）" });
       process.exit(0);
     }
     const title = await readTitle();
     const structure = await readArticle();
-    await task.finish({ keep: "all" }).catch(() => {});
+    await th.finish({ keep: "all" }).catch(() => {});
     if (!structure) {
       emit({ ok: false, skipped: true, reason: "文章正文容器没有读到，可能改版、删除或需要登录" });
       process.exit(0);
@@ -3870,7 +4071,7 @@ ${structureExtractSource()}
 
   const hinted = await loginHint();
   if (candidates.length === 0) {
-    await task.finish({ keep: "all" }).catch(() => {});
+    await th.finish({ keep: "all" }).catch(() => {});
     emit({
       ok: false,
       skipped: true,
@@ -3922,7 +4123,7 @@ ${structureExtractSource()}
     items.push({ title, url: finalUrl, signals: candidate.signals, structure });
   }
 
-  await task.finish({ keep: "all" }).catch(() => {});
+  await th.finish({ keep: "all" }).catch(() => {});
   if (items.length === 0) {
     emit({
       ok: false,
@@ -3935,7 +4136,7 @@ ${structureExtractSource()}
   }
   emit({ ok: true, items });
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取公开页面失败：" + String(error).slice(0, 200) });
   process.exit(0);
 }
@@ -3975,19 +4176,27 @@ const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload))
 let task;
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_WECHAT_MP,
   emit: "emit",
   actionLabel: "读公众号文章",
   skipKind: "skipped",
   field: "reason",
   declareTask: false,
 })}
+${egoTabsSource({
+  space: SPACE_WECHAT_MP,
+  role: "readonly",
+  source: "wechat-capture",
+  registryFile: tabRegistryFor(SPACE_WECHAT_MP),
+  maxTabs: TAB_LIMIT,
+})}
 
-  const page = (await task.pages())[0] ?? (await task.newPage());
+  const page = (await th.acquire({ url: cfg.url, role: "readonly" })).page;
   try {
     await page.goto(cfg.url, { timeout: 60000 });
   } catch (error) {
     emit({ ok: false, skipped: true, reason: "打不开这篇公众号文章：" + String(error).slice(0, 160) });
+    await th.handOff();
     process.exit(0);
   }
   await page.waitForLoadState("load").catch(() => {});
@@ -3996,6 +4205,7 @@ ${spaceOwnershipSource({
   const finalUrl = await page.url();
   if (!/^https?:\\/\\/mp\\.weixin\\.qq\\.com\\/s/.test(finalUrl)) {
     emit({ ok: false, skipped: true, reason: "打开后跳到了非公众号文章页面（可能需要登录或链接失效）" });
+    await th.handOff();
     process.exit(0);
   }
 
@@ -4050,10 +4260,11 @@ ${spaceOwnershipSource({
       reason = "站点提示访问过于频繁，已停止";
     }
     emit({ ok: false, skipped: true, reason });
+    await th.handOff();
     process.exit(0);
   }
 
-  await task.finish({ keep: "all" }).catch(() => {});
+  await th.finish({ keep: "all" }).catch(() => {});
   emit({
     ok: true,
     item: {
@@ -4066,7 +4277,7 @@ ${spaceOwnershipSource({
     },
   });
 } catch (error) {
-  if (task) await task.handOff().catch(() => {});
+  if (task) await th.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取公众号文章失败：" + String(error).slice(0, 200) });
   process.exit(0);
 }
@@ -4150,25 +4361,32 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  * 不扫码、不填表、不点任何发布按钮，也不读取页面正文以外的内容。
  * 判断不出来返回 loggedIn: null，交给平台记 unknown。
  */
-const LOGIN_STATUS_SCRIPT = (platforms: string[]) => `
+const LOGIN_STATUS_SCRIPT = (platforms: string[], spaceName: string) => `
 const platforms = ${JSON.stringify(platforms)};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 let task;
 const finish = async (payload) => {
   emit(payload);
   try {
-    if (task) await task.finish({ keep: "all" });
+    if (task) await th.finish({ keep: "all" });
   } catch {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 };
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: spaceName,
   emit: "emit",
   actionLabel: "检测登录态",
   skipKind: "skipped",
   declareTask: false,
+})}
+${egoTabsSource({
+  space: spaceName,
+  role: "readonly",
+  source: "login-status",
+  registryFile: tabRegistryFor(spaceName),
+  maxTabs: TAB_LIMIT,
 })}
 ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: "login-status" })}
 
@@ -4299,7 +4517,11 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: "login-status" })}
     }
     let page = null;
     try {
-      const target = await paGetPlatformPage(task, hosts[platform]);
+      const target = await th.acquire({
+        host: hosts[platform],
+        role: "readonly",
+        allowPublish: true,
+      });
       page = target.page;
       await paDenyPermissions(page);
       const current = await page.url().catch(() => "");
@@ -4333,7 +4555,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: "login-status" })}
   await finish({ ok: true, platforms: results, pages: pagesUsed });
 } catch (error) {
   try {
-    if (task) await task.finish({ keep: "all" }).catch(() => {});
+    if (task) await th.finish({ keep: "all" }).catch(() => {});
   } catch {}
   emit({
     ok: false,
@@ -4374,27 +4596,37 @@ async function checkPlatformLoginStatuses(
     results[platform] = { loggedIn: null, detail: "桥接不支持这个平台的登录检测" };
   }
 
-  if (supported.length > 0) {
+  // ADR-133：每个平台在自己的 Space 里检测，避免一个 Space 同时堆五个平台页面。
+  // 每个平台一次 ego 运行，串行队列会按顺序执行。
+  const pages: EgoPageRecord[] = [];
+  let responded = 0;
+  let lastError: string | null = null;
+  for (const platform of supported) {
+    const spaceName = mediaSpaceFor(platform);
     const scriptPath = writeNamedScript(
-      `login-status-${Date.now()}`,
-      LOGIN_STATUS_SCRIPT(supported),
+      `login-status-${platform}-${Date.now()}`,
+      LOGIN_STATUS_SCRIPT([platform], spaceName),
     );
     const run = await egoRun(scriptPath);
     const payload = parseEgoPayload<BridgeLoginResult>(run.stdout, run.stderr);
     if (!payload) {
-      return {
-        ok: false,
-        skipped: true,
-        message:
-          (run.stderr || "ego 没有返回登录检测结果").trim().slice(-300) ||
-          "ego 没有返回登录检测结果",
-        platforms: results,
-        proxy: run.proxy,
-      };
+      lastError = (run.stderr || "ego 没有返回登录检测结果").trim().slice(-300);
+      results[platform] = { loggedIn: null, detail: lastError || "ego 没有返回登录检测结果" };
+      continue;
     }
+    responded += 1;
     Object.assign(results, payload.platforms ?? {});
-    if (Array.isArray(payload.pages)) recordEgoPages(payload.pages, "login-status");
-    if (run.proxy) payload.proxy = run.proxy;
+    if (Array.isArray(payload.pages)) pages.push(...payload.pages);
+  }
+  if (pages.length > 0) recordEgoPages(pages, "login-status");
+  if (supported.length > 0 && responded === 0) {
+    return {
+      ok: false,
+      skipped: true,
+      message: lastError || "ego 没有返回登录检测结果",
+      platforms: results,
+      pages,
+    };
   }
 
   // 有官方接口凭据时不依赖浏览器登录；只说明「凭据已配置」，不冒充验证通过。
@@ -4409,7 +4641,7 @@ async function checkPlatformLoginStatuses(
     };
   }
 
-  return { ok: true, platforms: results };
+  return { ok: true, platforms: results, pages };
 }
 
 interface XianyuPageLoginResult {
@@ -4440,21 +4672,30 @@ let task;
 const finish = async (payload) => {
   emit(payload);
   try {
-    if (task) await task.finish({ keep: [] });
+    if (task) await th.finish({ keep: [] });
   } catch {}
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.exit(0);
 };
 try {
 ${spaceOwnershipSource({
-  space: SPACE,
+  space: SPACE_WECHAT_MP,
   emit: "emit",
   actionLabel: "同步闲鱼工具页面登录",
   skipKind: "skipped",
   field: "message",
   declareTask: false,
 })}
-  const page = await task.newPage();
+${egoTabsSource({
+  space: SPACE_WECHAT_MP,
+  role: "readonly",
+  source: "xianyu-page-login",
+  registryFile: tabRegistryFor(SPACE_WECHAT_MP),
+  maxTabs: TAB_LIMIT,
+})}
+  const page = (
+    await th.acquire({ url: ${JSON.stringify(`${base}/login`)}, role: "readonly" })
+  ).page;
   await page.goto(${JSON.stringify(`${base}/login`)}, { timeout: 60000 });
   await page.evaluate((s) => {
     localStorage.setItem("auth_token", s.accessToken);
@@ -4686,12 +4927,10 @@ async function main(): Promise<void> {
           tags: ["测试"],
           coverPath: null,
         }),
-        login_status: LOGIN_STATUS_SCRIPT([
-          "xiaohongshu",
-          "douyin",
-          "wechat_mp",
-          "wechat_channels",
-        ]),
+        login_status: LOGIN_STATUS_SCRIPT(
+          ["xiaohongshu", "douyin", "wechat_mp", "wechat_channels"],
+          SPACE_XIAOHONGSHU,
+        ),
       }),
     );
     return;
@@ -4715,34 +4954,55 @@ async function main(): Promise<void> {
       console.error(scopePausedMessage(pause, "media"));
       process.exit(1);
     }
-    const script = `
-const spaces = await listTaskSpaces();
-const entry = spaces.find((item) => item.name === ${JSON.stringify(SPACE)});
-const task = !entry
-  ? await taskSpace(${JSON.stringify(SPACE)})
-  : entry.ownership === "agent"
-    ? await taskSpace(entry.id)
-    : entry.ownership === "agentDelegatedToUser"
-      ? await takeOverTaskSpace(entry.id)
-      : await claimTaskSpace(entry.id);
-const xhs = (await task.pages())[0] ?? (await task.newPage());
-await xhs.goto("https://creator.xiaohongshu.com/publish/publish?source=official", { timeout: 60000 }).catch(() => {});
-console.log("已打开小红书创作中心，请扫码/登录。");
-const mp = await task.newPage();
-await mp.goto("https://mp.weixin.qq.com/", { timeout: 60000 }).catch(() => {});
-console.log("已打开公众号后台，请扫码/登录。");
-const dy = await task.newPage();
-await dy.goto("https://creator.douyin.com/creator-micro/content/upload", { timeout: 60000 }).catch(() => {});
-console.log("已打开抖音创作中心，请扫码/登录（只发图文）。");
-console.log("三个页面都留着，登录完再关。");
-await task.handOff();
-`;
+    // ADR-133：每个平台在自己的 Space 里留一张登录页；不挤在同一个窗口。
+    const targets = [
+      {
+        space: SPACE_XIAOHONGSHU,
+        url: "https://creator.xiaohongshu.com/publish/publish?source=official",
+        message: "已打开小红书创作中心，请扫码/登录。",
+      },
+      {
+        space: SPACE_WECHAT_MP,
+        url: "https://mp.weixin.qq.com/",
+        message: "已打开公众号后台，请扫码/登录。",
+      },
+      {
+        space: SPACE_DOUYIN,
+        url: "https://creator.douyin.com/creator-micro/content/upload",
+        message: "已打开抖音创作中心，请扫码/登录（只发图文）。",
+      },
+    ];
     mkdirSync(JOB_DIR, { recursive: true });
-    const path = join(JOB_DIR, "login.mjs");
-    writeFileSync(path, script, "utf8");
-    const result = await egoRun(path);
-    console.log(result.stdout);
-    if (result.stderr) console.error(result.stderr);
+    for (const target of targets) {
+      const script = `
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+let task;
+${spaceOwnershipSource({
+  space: target.space,
+  emit: "emit",
+  actionLabel: "打开登录页",
+  skipKind: "manual",
+  declareTask: false,
+})}
+${egoTabsSource({
+  space: target.space,
+  role: "publish",
+  source: "login",
+  registryFile: tabRegistryFor(target.space),
+  maxTabs: TAB_LIMIT,
+})}
+const target = await th.acquire({ url: ${JSON.stringify(target.url)}, role: "publish" });
+await target.page.goto(${JSON.stringify(target.url)}, { timeout: 60000 }).catch(() => {});
+console.log(${JSON.stringify(target.message)});
+await th.handOff();
+`;
+      const path = join(JOB_DIR, `login-${target.space}.mjs`);
+      writeFileSync(path, script, "utf8");
+      const result = await egoRun(path);
+      console.log(result.stdout);
+      if (result.stderr) console.error(result.stderr);
+    }
+    console.log("三个平台的登录页各自留在自己的 Space 里，登录完再关。");
     return;
   }
 
@@ -4773,6 +5033,12 @@ await task.handOff();
           ),
           ego: EGO,
           space: SPACE,
+          spaces: [...MEDIA_SPACES],
+          tabs: readTabStatus() ?? {
+            available: false,
+            limit: TAB_LIMIT,
+            spaces: {},
+          },
           wechatApi: Boolean(process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET),
           wechatMode: process.env.WECHAT_MP_APPID && process.env.WECHAT_MP_APPSECRET ? "api" : "page",
           douyinMode: "image-text",

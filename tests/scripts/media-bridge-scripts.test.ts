@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -85,5 +85,13 @@ describe("media-bridge 生成脚本语法", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("media-bridge 页面登记", () => {
+  it("小红书 / 抖音发布都同时解析 stdout 与 stderr", () => {
+    // 发布记录实际只在 ego 的 stderr 里；只传 stdout 会让 copyId / mode 落不了盘。
+    const source = readFileSync(join(ROOT, "scripts/media-bridge.mts"), "utf8");
+    expect(source.match(/parseEgoPages\(result\.stdout, result\.stderr\)/g)).toHaveLength(2);
   });
 });

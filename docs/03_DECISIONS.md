@@ -6082,6 +6082,90 @@ ADR-128 的 780ms 同场景转场在真实录屏里仍有四个问题：进入�
 
 不做多账号；不绕过验证码 / 风控；不自动扫码；不改首页入口与既有核心链路；不删数据；不提交密钥 / `.env.local`；不碰闲鱼路径；不开始阶段 6。
 
+## ADR-132｜重启后 ops 自恢复：任务计划登录触发 + 幂等健康自检
+
+- 状态：已采纳（2026-12-11）
+- 关联：`docs/05_CHANGELOG.md` 同条目；相关文件：`scripts/ops-autostart.ps1`、`scripts/install-autostart.ps1`、`scripts/autostart.ps1`、`scripts/doctor.mts`、`package.json`、`docs/ONBOARDING_AGENT.md`
+
+### 背景
+
+2026-12-11 14:04:38 本机重启；启动项 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\pakp-autostart.cmd`（2026-12-07 18:44 创建）存在，内容为 `powershell -NoProfile -ExecutionPolicy Bypass -File "D:\projects\Personal Asset & Knowledge PlatformV2\scripts\autostart.ps1" -App`。重启后媒体桥（9400）、运营循环、看门狗一个都没起，`status.json` 停在 14:00:58，20:00 的定时发布因此未执行，20:23 才手工恢复。
+
+现场取证：
+
+- 14:04:50 交互登录，14:04:54 Explorer 启动，14:04:58 记录到 `DesktopStartupApps` 登录阶段。
+- 同目录的 `ExtraBrainCompanionBot.vbs` 在 14:06:25 正常拉起 `powershell.exe ... small_fat_fish\scripts\watchdog.ps1`，说明该用户的 Startup 文件夹在本轮登录中确实被执行。
+- 本项目的 `.cmd` 没有留下任何 cmd / powershell / node 进程；`data/ops` 下没有 14:05–20:23 的任何输出；`dev.log` 也没有 14:05 的重写。
+- 旧 `autostart.ps1` 没有任何日志。`infra/lightrag/start.ps1` 自带 `$ErrorActionPreference = "Stop"`，用最小脚本复现确认：子脚本的终止性错误会终止调用它的父脚本，后续桥接 / 运营循环 / 看门狗全部不执行。旧脚本还依赖固定 `Start-Sleep` 判断成功，没有健康检查、重试和幂等兜底。
+- `StartupApproved\StartupFolder` 里只有旧的 `PAKP Autostart.lnk`（文件已不存在）等条目，没有本项目 `.cmd` 的审批记录；无法仅凭注册表证明它是被禁用还是执行后失败。
+
+结论：旧机制把三条必须运行的 ops 服务串在 Docker / LightRAG 等可选依赖之后，且全程静默、无重试，任何前置失败都会造成与本次相同的「全灭且无日志」。重启后的唯一失败点因旧机制无日志而无法事后确证；本次按结构性缺陷修复，不依赖对单一原因的猜测。
+
+### 决策
+
+1. **单一 supervisor。** 新增 `scripts/ops-autostart.ps1`，只负责媒体桥、运营循环、看门狗三条服务。先等仓库、`node.exe`、`node_modules\tsx` 就绪（默认 120 秒）；按 9400 端口与 `loop.pid` / `watchdog.pid` 幂等启动；启动后自检桥接 `/health`（读 `.env.local` 的 token，只放请求头，不写日志）、两个进程和 `status.json` 心跳（本轮启动的循环 5 分钟内）；失败每 15 秒重试，最多 3 轮。脚本用命名互斥量保证单实例，日志写 `data/ops/autostart.log`，支持 `-CheckOnly` 与 `-Stop`。
+2. **登录触发优先任务计划程序。** `scripts/install-autostart.ps1` 注册每用户任务 `PAKP Ops Autostart`：登录触发、延迟 30 秒、隐藏窗口、失败重试 3 次 / 间隔 1 分钟、执行上限 15 分钟、单实例；动作指向 `ops-autostart.ps1 -Root <repo>`。注册任务需要管理员权限；当前 shell 非管理员时，安装器改为写 Startup 隐藏 `.vbs` 兜底（先写 `[VBS] startup launcher fired` 到同一日志，再拉起同一脚本）。`-UseScheduledTask` 会在需要时请求 UAC；`-FallbackOnly` / `-TaskOnly` / `-Remove` 分别控制单装兜底、单装任务、清理。
+3. **可选依赖与 ops 解耦。** `scripts/autostart.ps1`（旧的全量启动入口）把 Docker 与 LightRAG 包进 try/catch 并写日志，失败只降级；ops 段统一委托 `ops-autostart.ps1`。旧 `pakp-autostart.cmd` 保留，继续负责 Docker / LightRAG / 应用，但不再能拖垮 ops。
+4. **体检可见。** `scripts/doctor.mts` 新增「服务 → 自启动机制」：任务计划已注册、动作指向 `ops-autostart.ps1`、上次结果正常且本次开机有运行记录为通过；只有 Startup 兜底、任务被禁用或结果异常、或本次开机没有日志为警告；两者都没有为失败。`npm run ops:autostart` / `:check` / `:stop` 进入 `package.json`，手册同步。
+
+### 备选与取舍
+
+- **只给旧 `.cmd` 加日志和 try/catch**：能暴露问题，但仍依赖 Startup 文件夹、没有重试和健康检查，也无法覆盖「.cmd 根本没有被执行」的情况；不采用为唯一方案。
+- **注册 Windows 服务**：需要管理员，且媒体桥依赖用户会话里的 ego 浏览器；系统服务会话里起不来；不采用。
+- **只靠现有看门狗**：循环没起时看门狗也没起（鸡生蛋），无法自恢复；不采用。
+- **任务计划与 Startup 兜底只选一个**：任务计划需要一次提权；只装兜底又达不到「优先任务计划」；安装器两者都装，脚本幂等 + 互斥，重复触发无副作用。
+- **直接写任务 XML / `schtasks`**：在当前非管理员令牌下同样被拒绝；PowerShell 模块可读性和可维护性更好，保留模块实现并以 Startup 兜底覆盖无提权机器。
+
+### 后果
+
+- 实测（2026-12-11 20:40，主人暂停要求之前）：杀掉 bridge 17644 / loop 36120 / watchdog 15280，立即用安装好的 Startup `.vbs`（模拟登录触发）拉起，24.8 秒后 9400 `/health`、loop、watchdog 与 `status.json` 全部恢复；`-Stop` 后 `ops-autostart.ps1` 重启 23 秒恢复。
+- 暂停与当前状态：主人 2026-12-11 20:47 要求停止全部浏览器自动化、明天再推；本机已停止 bridge / ops-loop / watchdog 并开启 `ops:platform-pause` 全局暂停。按该要求，本机安装的 Startup `.vbs` 兜底已撤下，也没有注册任务计划；代码与安装器保留，等主人同意恢复后按 `docs/ONBOARDING_AGENT.md` §2.4 / §4.9 安装并复测。在恢复前不应安装或触发任何自启动。
+- 本机是非提权 shell，任务计划注册返回「拒绝访问」；恢复自动化后由管理员执行一次 `scripts/install-autostart.ps1 -UseScheduledTask` 并同意 UAC 即可启用任务计划。`npm run doctor` 会如实显示「任务计划未注册；Startup 兜底已安装 / 未安装」。
+- 每次登录或手动执行都会写 `data/ops/autostart.log` 的 `begin` / `round` / `RESULT=OK|FAIL`；以后同类事故至少能定位到「没被触发」还是「触发后哪一步失败」。
+- `doctor` 的「自启动机制」成为固定检查项；退出码规则不变（警告不阻塞）。
+
+### 不做
+
+不改发布 / 抓取 / 闲鱼 / 交付业务规则；不改 `.env.local`；不删除数据文件；不动用户其它启动项；不重启或关机本机；不开始阶段 6；本次按任务要求提交分支并开 PR，仓库日常「不 push」规则仅由本次任务授权覆盖。
+## ADR-133｜ego 浏览器按平台分 Space，标签页先查重复用、用完关闭
+
+- 状态：已采纳（2026-12-11）
+- 关联：ADR-123（页面登记与复用）、ADR-131（ego 串行队列）、`scripts/media-bridge.mts`、`src/modules/media/logic/ego-tabs.ts`、`data/ops/media-tabs.json`
+
+### 背景
+
+主人实测：每次打开 DeepSeek Platform 看用量，桥接都会新开页面，累计三四十个标签页把浏览器卡死。根因是生成脚本结束统一 `finish({ keep: "all" })` 把页面全留着，`(await task.pages())[0] ?? newPage()` 又不按 URL 查重。另有一条硬性要求：不同平台不要挤在同一个窗口，每个平台一个独立 Space，每平台页面数稳定在 2–3 个。
+
+### 决策
+
+1. **按平台拆 Space。** 发布 / 采集不再共用一个 `media-publish`：小红书用 `media-publish-xiaohongshu`，抖音用 `media-publish-douyin`，公众号 / 视频号 / 模型用量 / 其他只读来源用 `media-publish-wechat_mp`。只有这三个自动空间；主人已有的 `media-publish` 与 `Space` 不碰、不抢。生成脚本先用 `listTaskSpaces()` 按名查找，已存在才 claim / takeover / task；不存在才 `taskSpace(name)` 创建。每个 Space 是独立窗口，不切走主人当前窗口。
+2. **标签页先查重复用。** 新增 `egoTabsSource()`，注入每段 ego 生成脚本。打开页面前先 `task.tabs()`：
+   - 同 canonical URL（忽略 query / hash / 末尾斜杠）且 `openedBy === "agent"` 的标签直接 adopt 复用；
+   - 该平台已打开但 URL 不同（如创作页首页）时，按 host 复用；
+   - 新 Space 自带的空白 `p1` 优先导航，不再每次多开空白页。
+3. **用完关闭。** 只读采集（登录态、用量、花费、评论、作品数据、雷达、结构样本、公众号读取、闲鱼工具页）在 `finish` / `handOff` 前关闭本次用到的只读页；失败路径同样走 `th.handOff()`。发布 / 草稿页（小红书发布页、抖音图文发布页、公众号 `appmsg_edit`、视频号发表页）永远保留给主人。
+4. **每平台上限与清理。** 每个 Space 默认上限 3 个标签页（`MEDIA_BRIDGE_MAX_TABS` 可调）。任务开始前：清理超过 24 小时的只读页、同 URL 重复页、超上限时最旧的非发布页；`openedBy !== "agent"` 的页面一律按用户页面保护，不关、不清。发布页同 URL 只留一个，下次发布会复用留着的页面。
+5. **公众号只留编辑页。** 页面填写流程打开的后台首页按只读页处理，`handOff` 时关闭；保留正在填写的 `appmsg_edit` 草稿页。
+6. **可观测。** 每个任务输出 `MEDIA_TABS` 开始 / 结束记录，包含 Space、页面数、关闭了哪些、复用了哪个；桥接写入 `data/ops/media-tabs.json` 并按 Space 打日志；`/health` 的 `tabs` 字段暴露各 Space 最近一次数量与复用情况。
+7. **运行环境说明。** 自动化全部走 ego lite 自带内核与它自己的 Space 机制，不使用 Edge，也不改 Edge 或用户浏览器配置。空间进入沿用 ADR-085 的 ownership 分支：空闲则 `claimTaskSpace`，代理中则 `taskSpace`，已交给用户则 `takeOverTaskSpace`；未知状态跳过并提示，不强行进入。
+
+### 备选与取舍
+
+- **继续单 Space + 更激进关页**：能减少标签页，但发布页与只读页混在一个窗口，仍会互相抢焦点；不采用。
+- **为 DeepSeek / B 站等再建只读 Space**：会超过「三个自动空间 + 主人一个 = 四个窗口」的约束；统一落 `media-publish-wechat_mp`。
+- **登录检测按平台拆成多次 ego 运行**：多几次进程启动，但每个平台只在自己 Space 开一张页，避免一个 Space 同时堆五个平台页面；采用。
+- **直接关掉所有 `openedBy: unknown` 的旧页面**：旧版本留下的标签页会显示 unknown，无法区分是不是主人自己开的；不采用，只在报告里提示人工清理。
+
+### 后果
+
+- 每个发布 Space 稳定在 1–3 个页面；登录检测 / 费用采集结束后不新增常驻标签页。
+- 旧 `media-publish` Space 里的历史标签页不会被自动关闭，需要主人自行清理或后续单独迁移；新任务不再写入该 Space。
+- 三个 Space 是否共享同一登录态依赖 ego lite 的 profile 行为，尚未真机验证。
+
+### 不做
+
+不关闭主人空间或 `openedBy` 非 agent 的页面；不清理 cookie / 缓存 / 存储；不真正发布内容；不碰闲鱼业务路径；不写账号 / token / cookie 到代码或日志；不改用户浏览器配置。
+
 ## ADR-134｜图文配图重做为可独立读懂的图卡，加内容量门槛与第三者盲评
 
 - 状态：已采纳（2026-12-11）

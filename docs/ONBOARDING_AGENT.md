@@ -4,7 +4,7 @@
 > 目标：30 分钟内判断「这台机器能不能把整个流程跑起来」；跑不起来时，按症状找到原因。
 > 先跑 `npm run doctor`。它是本手册的自动版；每一项的建议都指向下面的章节。
 
-- 手册版本：2026-12-10（ADR-118 / ADR-124）
+- 手册版本：2026-12-11（ADR-118 / ADR-124 / ADR-132）
 - 权威状态：`plan.md` 的「后续工作」、`docs/22_TODO.md`、`docs/03_DECISIONS.md`
 - 事故记录：`docs/INCIDENTS.md`（重大失误只追加、不删历史；平台账号处罚事件见第一条）
 - 工作约束：`AGENTS.md`、`skills/ai-native-philosophy/SKILL.md`
@@ -40,10 +40,12 @@
 | LightRAG | 9621 | 知识图谱服务 | `powershell -ExecutionPolicy Bypass -File infra/lightrag/start.ps1` | 图谱页显示「未连接」，其余功能不受影响 |
 | 本地 embedding | 9381 | RAGFlow / LightRAG 共用的向量服务 | 同上，`infra/lightrag/start.ps1` 会一起拉起 | 向量化与图谱构建不可用 |
 | Logto | 3001（控制台 3002） | 身份登录 | `docker compose -f infra/logto/docker-compose.yml up -d` | `AUTH_MODE=logto` 时无法登录；`mock` 模式不受影响 |
-| 运营循环 | 无端口 | 每 10 分钟一轮：订单、需求、发布、采集、成本 | `npm run ops:loop`，或 `scripts/autostart.ps1` | 自动运营停止；页面手用照常 |
-| 保活看门狗 | 无端口 | 每 10 分钟检查运营循环心跳，连续失败提醒 | `npm run ops:watchdog`，或 `scripts/autostart.ps1` | 循环停了没人提醒 |
+| 运营循环 | 无端口 | 每 10 分钟一轮：订单、需求、发布、采集、成本 | `npm run ops:loop`，或 `npm run ops:autostart`（登录自启） | 自动运营停止；页面手用照常 |
+| 保活看门狗 | 无端口 | 每 10 分钟检查运营循环心跳，连续失败提醒 | `npm run ops:watchdog`，或 `npm run ops:autostart`（登录自启） | 循环停了没人提醒 |
 | 平台自动化暂停开关 | 无端口 | `settings.ops:platform-pause`；全局总开关 + `xianyu` / `media` / `metrics` / `radar` / `news` / `cost` 六个范围。默认只停闲鱼（永久），其余运行 | `npm run ops:pause -- --status` / `--on [--scope]` / `--off [--scope]` | 数据库不可读 / JSON 损坏时按全部范围暂停；只在主人明确同意后恢复对应范围 |
 | SQLite | 无端口 | 全部业务数据 `data/app.db` | 首次访问自动建库并迁移 | 全站不可用 |
+
+开机后三条 ops 服务由 `scripts/ops-autostart.ps1` 幂等拉起：先等 `node.exe` 与仓库就绪，再分别检查 9400、`loop.pid`、`watchdog.pid`，缺哪个才启哪个；启动后自检桥接 `/health`、两个进程和 `status.json` 心跳（启动本轮 5 分钟内），失败每隔 15 秒重试，最多 3 轮。日志写在 `data/ops/autostart.log`。登录触发优先用任务计划程序 `PAKP Ops Autostart`；没有管理员权限时退回 Startup 文件夹里的隐藏 `.vbs` 兜底。
 
 一次拉起本机依赖（不含 9000 闲鱼工具）：
 
@@ -68,6 +70,9 @@ powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
 | `npm run media:login` | 在 ego lite 的 `media-publish` Space 打开小红书 / 公众号登录页 |
 | `npm run ops:loop` | 前台启动运营循环（看日志用） |
 | `npm run ops:watchdog` | 前台启动看门狗 |
+| `npm run ops:autostart` | 幂等启动桥接 / 运营循环 / 看门狗，并自检 `/health`、进程与心跳；失败重试 |
+| `npm run ops:autostart:check` | 只检查三条 ops 服务与 `status.json`，不启动 |
+| `npm run ops:autostart:stop` | 停掉三条 ops 服务（只停命令行匹配 media-bridge / ops-loop / ops-watchdog 的进程） |
 | `npm run ops:pause -- --status` | 查看全局总开关、各范围是否暂停、原因、时间与操作者 |
 | `npm run ops:pause -- --on --reason "..."` | 打开全局总开关，暂停所有平台侧自动化 |
 | `npm run ops:pause -- --off --reason "..."` | 关闭全局总开关；各范围按自己的开关运行，闲鱼仍永久暂停 |
@@ -228,13 +233,43 @@ Copy-Item .env.example .env.local
 
 上面 4–9 步每条命令都会占用当前终端；实际启动时每步单独开一个终端，或者直接用 `scripts/autostart.ps1` 在后台拉起。首次使用 Docker 服务前，先按 `infra/logto/README.md` 与 `infra/ragflow/README.md` 准备各自的 `.env`（含数据库密码），不要提交这些 `.env`。
 
-开机自启：
+开机自启（只负责三条 ops 服务，不碰 Docker / LightRAG / 应用）：
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts/install-autostart.ps1
 ```
 
-换机器后快捷方式要重装，旧的路径不会自动跟着走。
+> **暂停期间不要安装或触发。** 主人暂停平台自动化时（`npm run ops:pause -- --status` 的 `global.active=true`），本机制仍会在登录时拉起 bridge / ops-loop / watchdog。暂停期间应保持三条服务停止；只有主人明确同意恢复自动化后，才安装、触发或复测。2026-12-11 20:47 起本机处于该状态：三条服务已停止，Startup 兜底已撤下，没有注册任务计划。
+
+它会做两件事：
+
+1. **优先注册任务计划程序** `PAKP Ops Autostart`：登录后延迟 30 秒、隐藏窗口运行 `scripts/ops-autostart.ps1`；失败重试 3 次、间隔 1 分钟；单实例；超时 15 分钟。注册任务需要管理员权限；当前 shell 不是管理员时安装器会说明，并继续安装第 2 项。
+2. **Startup 兜底**：在 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 写一个隐藏的 `PAKP Ops Autostart.vbs`，登录时直接拉起同一个脚本；它先在 `data/ops/autostart.log` 记一行 `[VBS] startup launcher fired`，再运行 PowerShell。旧的全量 `pakp-autostart.cmd` 保留，负责 Docker / LightRAG / 应用，两条路径都由同一个幂等脚本收敛。
+
+需要任务计划生效但当前不是管理员时：
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/install-autostart.ps1 -UseScheduledTask
+```
+
+会弹一次 UAC；同意后注册任务。只想要其中一种时用 `-FallbackOnly`（只装 Startup 兜底）或 `-TaskOnly`（只注册任务）；`-Remove` 会移除任务、兜底 `.vbs`、旧的 `pakp-autostart.cmd` 与 `PAKP Autostart.lnk`。换机器后要重新执行安装器，旧路径不会自动跟着走。
+
+手动启动 / 停止 / 检查：
+
+```bash
+npm run ops:autostart          # 幂等启动并做健康自检
+npm run ops:autostart:check    # 只看状态，不启动
+npm run ops:autostart:stop     # 停掉三条服务
+```
+
+日志：`data/ops/autostart.log`（每次运行写 `begin` / `round` / `RESULT=OK|FAIL`；不打印 token）。服务自己的输出仍在 `data/ops/bridge.*.log`、`loop.*.log`、`watchdog.*.log`。
+
+**恢复自动化后的真机复测（待主人同意）**
+
+- 条件：主人明确同意恢复平台自动化；`npm run ops:pause -- --status` 的全局总开关按同意范围恢复；发布 / 采集所需的 ego 与平台登录态已由主人确认；当前没有正在跑的内容发布。
+- 步骤：安装或确认登录触发（任务计划优先，非管理员用 Startup 兜底）→ 跑一次 `npm run ops:autostart:check` 记录基线 → 同时停掉 bridge / ops-loop / watchdog → 立即用任务计划或 Startup 兜底触发（等价于登录）→ 每 0.5 秒轮询 9400、`loop.pid`、`watchdog.pid` 与 `status.json` 的 LastWriteTime。
+- 判定：5 分钟内三条服务全部恢复；bridge `/health` 返回 200 且 `ok=true`；`status.json` 在本轮启动后 5 分钟内刷新；`data/ops/autostart.log` 出现 `RESULT=OK`。任何一项不满足都算失败，保留日志并按 §4.9 排查，不要用重复启动掩盖。
+- 记录：把耗时、PID、日志最后一行写进交接或 `docs/05_CHANGELOG.md`；验证完成后按主人当时的自动化开关决定是否保持运行。
 
 ### 2.5 逐项验证
 
@@ -250,6 +285,8 @@ powershell -ExecutionPolicy Bypass -File scripts/install-autostart.ps1
    powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
    ```
    看每个端口的 up / down；脚本会跳过已在运行的服务，不会起第二份。
+
+   再跑 `npm run ops:autostart:check`，确认桥接 `/health` 能通、运营循环与看门狗进程都在、`status.json` 心跳在 5 分钟内。
 3. **桥接能力自检**
    ```bash
    npm run media:check
@@ -553,23 +590,36 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 
 **原因**
 
-开机后没拉起；`autostart.ps1` 没装或路径变了；运营循环因 owner sub 无效、数据库被锁、端口冲突退出；看门狗单独被杀。
+开机后没拉起；登录自启没装或路径变了；运营循环因 owner sub 无效、数据库被锁、端口冲突退出；看门狗单独被杀。旧版 Startup `.cmd` 没有日志与重试，脚本在 LightRAG 等可选依赖处报错时会整段中止，三条服务一个都起不来。
 
 **修复**
 
+> 主人暂停平台自动化时（`npm run ops:pause -- --status` 的 `global.active=true`）只做诊断，不执行下面第 4 / 5 / 7 步的启动或安装；先确认主人已同意恢复的范围。暂停期间可以看日志、跑 `-CheckOnly`，但不要拉起 bridge / ops-loop / watchdog。
+
 1. 先看日志：
-   `data/ops/loop.err.log`、`data/ops/loop.out.log`、`data/ops/watchdog.err.log`。
+   `data/ops/autostart.log`（自恢复脚本的每次运行与自检结果）、`data/ops/loop.err.log`、`data/ops/loop.out.log`、`data/ops/watchdog.err.log`。
 2. owner sub 错误 → §3.1。
 3. 数据库 locked → 停掉重复进程，只留一个应用与一个循环。
 4. 手动前台跑一次看完整错误：
    ```bash
    npm run ops:loop
    ```
-5. 恢复：
+5. 恢复（幂等，已在跑的不会重复启动）：
    ```bash
-   powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1
+   npm run ops:autostart
+   npm run ops:autostart:check
    ```
-6. 换机器后重装自启：
+   需要全停再起时：
+   ```bash
+   npm run ops:autostart:stop
+   npm run ops:autostart
+   ```
+6. 查登录任务：
+   ```bash
+   powershell -Command "Get-ScheduledTask -TaskName 'PAKP Ops Autostart' | Get-ScheduledTaskInfo"
+   ```
+   没有任务时是权限问题（需管理员一次），用 `scripts/install-autostart.ps1 -UseScheduledTask` 并同意 UAC；非管理员机器仍可由 Startup 的 `PAKP Ops Autostart.vbs` 兜底。
+7. 换机器后重装自启：
    ```bash
    powershell -ExecutionPolicy Bypass -File scripts/install-autostart.ps1
    ```
@@ -646,6 +696,7 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 | 服务 → Logto | `AUTH_MODE=logto` 时不可达为失败 | §3.1 |
 | 服务 → 运营循环 | 未运行或心跳超 30 分钟为警告 | §4.9 |
 | 服务 → 看门狗 | 未运行或状态超 30 分钟为警告 | §4.9 |
+| 服务 → 自启动机制 | 任务计划已注册、动作指向 `ops-autostart.ps1`、上次结果正常且本次开机有运行记录为通过；仅有 Startup 兜底、任务被禁用或结果异常为警告；没有任何自启为失败 | §2.4、§4.9 |
 | 功能 → 闲鱼 `/api/v1/items` | 无登录态、token 过期 / 拒绝、读不到为失败；0 件为警告 | §3.2 |
 | 功能 → DeepSeek 费用汇总 | 超过 24 小时、状态异常、无快照为警告 | §3.4 |
 

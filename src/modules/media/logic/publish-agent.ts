@@ -677,7 +677,13 @@ async function paCapture(page, step) {
   }
   return result;
 }
-async function paGetPlatformPage(task, host) {
+async function paGetPlatformPage(task, host, th) {
+  // ADR-133：优先走标签页治理。同 host 已由本 agent 打开过就 adopt 复用，
+  // 用户自己的标签页（openedBy unknown）不动。
+  if (th && typeof th.acquire === "function") {
+    const target = await th.acquire({ host, role: "publish" });
+    return { page: target.page, reused: target.reused === true, url: target.url || "" };
+  }
   let managed = [];
   try { managed = await task.pages(); } catch (error) {}
   for (const page of managed) {
@@ -686,7 +692,7 @@ async function paGetPlatformPage(task, host) {
   }
   let tabs = [];
   try { tabs = await task.tabs(); } catch (error) {}
-  const tab = tabs.find((item) => (item.url || "").includes(host));
+  const tab = tabs.find((item) => (item.url || "").includes(host) && item.openedBy !== "unknown");
   if (tab) {
     const page = tab.label ? task.page(tab.label) : await task.adopt(tab.page);
     return { page, reused: true, url: tab.url || "" };
