@@ -73,6 +73,10 @@ import {
   publishAgentSource,
   PUBLISH_UNKNOWN_PREFIX,
 } from "../src/modules/media/logic/publish-agent";
+import {
+  createEgoQueue,
+  EgoQueueTimeoutError,
+} from "../src/modules/media/logic/ego-queue";
 
 try {
   process.loadEnvFile(".env.local");
@@ -86,6 +90,26 @@ const PORT = Number(process.env.MEDIA_BRIDGE_PORT || 9400);
 const TOKEN = process.env.MEDIA_BRIDGE_TOKEN || "";
 const EGO = process.env.EGO_BROWSER_BIN || "ego-browser";
 const SPACE = "media-publish";
+/**
+ * 所有 ego lite 调用共用一把串行锁（ADR-131）。
+ *
+ * 2026-12-11 实测：登录态检测与发布工单同时到达时，两个 ego 进程并发操作
+ * 同一个 Space，发布工单以「ego lite 没有返回结果（exit 0）」失败。这里让
+ * 所有浏览器任务排队，一次只跑一个；排队上限可通过环境变量调整。
+ */
+const EGO_QUEUE_TIMEOUT_MS = Math.max(
+  1000,
+  Number(process.env.MEDIA_BRIDGE_QUEUE_TIMEOUT_MS || 10 * 60 * 1000) || 10 * 60 * 1000,
+);
+const egoQueue = createEgoQueue({
+  timeoutMs: EGO_QUEUE_TIMEOUT_MS,
+  onWait: ({ label, ahead }) => {
+    log(`ego 排队：${label}，前面 ${ahead} 个任务`);
+  },
+  onStart: ({ label, ahead, waitedMs }) => {
+    if (ahead > 0) log(`ego 排队结束：${label}，等待 ${waitedMs}ms 后开始`);
+  },
+});
 const XIANYU_BASE = (process.env.XIANYU_BRIDGE_BASE_URL || "http://127.0.0.1:9000").replace(
   /\/+$/,
   "",
@@ -138,6 +162,8 @@ interface PublishJob {
   collectionName: string | null;
   collectionDescription: string | null;
   autoClick: boolean;
+  /** 草稿模式：只填写，停在最终发布按钮前；auto 才允许点最后一下（ADR-131）。 */
+  mode?: "auto" | "draft";
   /** true = 上一次结果未知，重发前先查平台上是否已有同标题作品（ADR-123）。 */
   precheckExisting?: boolean;
 }
@@ -149,6 +175,10 @@ interface PublishResult {
   message?: string;
   /** published = 有成功信号；unknown = 已提交但没信号，平台侧记「结果未知」。 */
   publishState?: "published" | "unknown";
+  /** true = 草稿模式：只填写、停在发布按钮前，未提交（ADR-131）。 */
+  draft?: boolean;
+  /** 草稿模式是否已把最终发布按钮滚到可见处。 */
+  scrollToPublish?: boolean;
   /** 找元素失败时落下的页面快照，写进错误记录便于下次修。 */
   snapshotPath?: string | null;
   /** 这次 ego 调用实际走的网络：system / direct / none / unavailable / unknown。 */
@@ -271,11 +301,30 @@ interface EgoRunResult {
 }
 
 /**
- * 调 ego 前先看系统代理。代理是本机回环但没监听时，prepareEgoProxy 会临时
- * 在同一端口起直连中继，跑完关闭；连不上且兜底不了就不启动浏览器，直接
- * 交回 `proxy: unavailable`，让调用方记 skipped / manual，不跑空一轮。
+ * 所有 ego 调用的唯一入口（ADR-131）。
+ *
+ * 先排队，再检查系统代理，最后起 ego 进程。第三方调用方（登录检测、发布、
+ * 评论、作品数据、雷达、结构样本、公众号读取、费用读取、闲鱼页面登录）
+ * 都经过这里，所以同一时刻只会有一个 ego 进程在动浏览器。
  */
 async function egoRun(scriptPath: string): Promise<EgoRunResult> {
+  try {
+    return await egoQueue.run(scriptPath, () => spawnEgoWithProxy(scriptPath));
+  } catch (error) {
+    if (error instanceof EgoQueueTimeoutError) {
+      log("ego 排队超时：", error.message);
+      return {
+        code: -3,
+        stdout: "",
+        stderr: error.message,
+        proxy: "unknown",
+      };
+    }
+    throw error;
+  }
+}
+
+async function spawnEgoWithProxy(scriptPath: string): Promise<EgoRunResult> {
   const plan = await prepareEgoProxy();
   try {
     if (plan.mode === "unavailable") {
@@ -376,14 +425,21 @@ function parseEgoPages(stdout: string): EgoPageRecord[] {
 /**
  * 把登录检测 / 发布实际用到的页面写进登记表（ADR-123）。
  * 只记录平台、URL、标签页 label 与是否复用；不记录页面正文或登录态。
+ * 草稿模式额外写文案 id 与模式，方便从 `media-pages.json` 找到对应的发布记录。
  */
-function recordEgoPages(pages: EgoPageRecord[], source: string): void {
+function recordEgoPages(
+  pages: EgoPageRecord[],
+  source: string,
+  meta: { copyId?: string | null; mode?: string | null } = {},
+): void {
   if (pages.length === 0) return;
   try {
     mkdirSync(dirname(PAGE_REGISTRY), { recursive: true });
     const payload = {
       updatedAt: new Date().toISOString(),
       source,
+      copyId: meta.copyId ?? null,
+      mode: meta.mode ?? null,
       pages: pages.map((item) => ({
         platform: item.platform ?? null,
         url: typeof item.url === "string" ? item.url.slice(0, 300) : null,
@@ -581,10 +637,20 @@ try {
   }
 
   if (!job.autoClick) {
+    // 草稿模式：把内容全部填好，滚到最终发布按钮可见处，但不点击（ADR-131）。
+    let scrolled = false;
+    try {
+      scrolled = await paEval(
+        page,
+        "(() => { const nodes = [...document.querySelectorAll('button, [role=button]')]; const texts = ['发布', '发布笔记', '发表']; const target = nodes.find((node) => { const text = (node.textContent || '').trim(); return texts.indexOf(text) >= 0 && !node.disabled && node.getBoundingClientRect().width > 0; }); if (target) { target.scrollIntoView({ block: 'center' }); return true; } window.scrollTo(0, document.body.scrollHeight); return false; })()",
+      );
+    } catch (error) {}
     await finish({
       ok: true,
       manual: true,
-      message: "已填写，停在发布按钮前，等你点发布",
+      draft: true,
+      scrollToPublish: scrolled === true,
+      message: "已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接。",
     });
   }
 
@@ -657,7 +723,10 @@ try {
 async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, XHS_SCRIPT(job));
   const result = await egoRun(scriptPath);
-  recordEgoPages(parseEgoPages(result.stdout), "publish:xiaohongshu");
+  recordEgoPages(parseEgoPages(result.stdout), "publish:xiaohongshu", {
+    copyId: job.jobId,
+    mode: job.mode ?? (job.autoClick ? "auto" : "draft"),
+  });
   const parsed = parseEgoResult(result.stdout, result.stderr);
   if (parsed) return { ...parsed, proxy: result.proxy };
   return {
@@ -824,7 +893,21 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
   }
 
   if (!job.autoClick) {
-    await finish({ ok: true, manual: true, message: "已填写，停在发布按钮前，等你点发布" });
+    // 草稿模式：把内容全部填好，滚到最终发布按钮可见处，但不点击（ADR-131）。
+    let scrolled = false;
+    try {
+      scrolled = await paEval(
+        page,
+        "(() => { const nodes = [...document.querySelectorAll('button, [role=button]')]; const texts = ['发布', '发布笔记', '发表']; const target = nodes.find((node) => { const text = (node.textContent || '').trim(); return texts.indexOf(text) >= 0 && !node.disabled && node.getBoundingClientRect().width > 0; }); if (target) { target.scrollIntoView({ block: 'center' }); return true; } window.scrollTo(0, document.body.scrollHeight); return false; })()",
+      );
+    } catch (error) {}
+    await finish({
+      ok: true,
+      manual: true,
+      draft: true,
+      scrollToPublish: scrolled === true,
+      message: "已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接。",
+    });
   }
 
   const clicked = await paClickPublish(page, "douyin");
@@ -897,7 +980,10 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
 async function publishDouyin(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, DOUYIN_SCRIPT(job));
   const result = await egoRun(scriptPath);
-  recordEgoPages(parseEgoPages(result.stdout), "publish:douyin");
+  recordEgoPages(parseEgoPages(result.stdout), "publish:douyin", {
+    copyId: job.jobId,
+    mode: job.mode ?? (job.autoClick ? "auto" : "draft"),
+  });
   const parsed = parseEgoResult(result.stdout, result.stderr);
   if (parsed) return { ...parsed, proxy: result.proxy };
   // ego 或页面本身没返回结果：这条渠道记失败，不冒充成功，也不「等你点发布」。
@@ -2054,6 +2140,11 @@ async function publishWechatMpPage(job: PublishJob): Promise<PublishResult> {
 }
 
 async function publishWechatMp(job: PublishJob): Promise<PublishResult> {
+  // 草稿模式永远只做页面填写，停在「发表」前；即使配了官方 API 凭据，
+  // 也不在 draft 工单里走 freepublish（ADR-131：公众号永远人工发表）。
+  if (job.mode === "draft" || job.autoClick === false) {
+    return publishWechatMpPage(job);
+  }
   const appid = process.env.WECHAT_MP_APPID;
   const secret = process.env.WECHAT_MP_APPSECRET;
   if (!appid || !secret) {
@@ -4485,6 +4576,9 @@ async function main(): Promise<void> {
           publishSelfHealing: true,
           publishPageReuse: true,
           publishUnknownState: true,
+          publishDraftMode: true,
+          publishModes: ["auto", "draft"],
+          egoQueue: egoQueue.snapshot(),
           publishStepTimeoutMs: 60_000,
           publishChannelBudgetMs: 290_000,
           elementStrategies: ["text", "role", "css", "fallback"],
@@ -4685,6 +4779,9 @@ await task.handOff();
           publishSelfHealing: true,
           publishPageReuse: true,
           publishUnknownState: true,
+          publishDraftMode: true,
+          publishModes: ["auto", "draft"],
+          egoQueue: egoQueue.snapshot(),
           publishStepTimeoutMs: 60_000,
           publishChannelBudgetMs: 290_000,
           elementStrategies: ["text", "role", "css", "fallback"],
@@ -4758,6 +4855,10 @@ await task.handOff();
         if (!body.jobId || !body.platform || !body.title || !body.body) {
           return sendJson(res, 400, { ok: false, message: "工单缺字段" });
         }
+        const requestedMode =
+          body.mode === "draft" ? "draft" : body.mode === "auto" ? "auto" : null;
+        const autoClick =
+          requestedMode === null ? body.autoClick !== false : requestedMode === "auto";
         const job: PublishJob = {
           jobId: String(body.jobId),
           platform: body.platform,
@@ -4770,10 +4871,17 @@ await task.handOff();
           collectionId: body.collectionId ?? null,
           collectionName: body.collectionName ?? null,
           collectionDescription: body.collectionDescription ?? null,
-          autoClick: body.autoClick !== false,
+          autoClick,
+          mode: requestedMode ?? (autoClick ? "auto" : "draft"),
           precheckExisting: body.precheckExisting === true,
         };
-        log("收到工单", job.jobId, job.platform, job.autoClick ? "自动点" : "只填写", job.precheckExisting ? "重发先查已发" : "");
+        log(
+          "收到工单",
+          job.jobId,
+          job.platform,
+          job.mode === "draft" ? "草稿模式·不点发布" : job.autoClick ? "自动点" : "只填写",
+          job.precheckExisting ? "重发先查已发" : "",
+        );
         try {
           const result = await handlePublish(job);
           log("工单结果", job.jobId, result.ok, result.publishState ?? "", result.message ?? "");

@@ -9869,6 +9869,13 @@ a.object-main:hover small {
   padding: var(--sp-4) var(--sp-5);
 }
 
+.media-publish-mode-banner {
+  color: var(--text-2);
+  padding: var(--sp-4) var(--sp-5);
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
 .media-asset-publish-form {
   min-width: 0;
 }

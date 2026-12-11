@@ -10,7 +10,11 @@ import {
   type MediaCopyStatus,
   type MediaDivergence,
 } from "@/lib/media";
-import type { AssetRepublishResult, RecentAssetPublish } from "@/modules/media";
+import type {
+  AssetRepublishResult,
+  PublishOutcome,
+  RecentAssetPublish,
+} from "@/modules/media";
 
 /**
  * 最近发布记录（ADR-119）。
@@ -62,6 +66,17 @@ function formatStamp(value: string): string {
 function describeRepublish(result: AssetRepublishResult): string {
   if (result.total === 0) return "没有需要重发的失败记录。";
   return `已重发 ${result.total} 条：成功 ${result.published}，等你点发布 ${result.manual}，失败 ${result.failed}。`;
+}
+
+function describeDraft(outcome: PublishOutcome): string {
+  const manual = outcome.manual ?? 0;
+  const failed = outcome.failed ?? 0;
+  const skipped = outcome.skipped ?? 0;
+  const detail = outcome.reason ? ` ${outcome.reason}` : "";
+  if (outcome.mode === "manual") {
+    return `没有推送：${outcome.reason ?? "本机桥接不可用"}。`;
+  }
+  return `已推送到草稿 ${manual} 条，失败 ${failed} 条，跳过 ${skipped} 条。${detail}`;
 }
 
 function ErrorNote({ text }: { text: string }) {
@@ -202,6 +217,34 @@ export function MediaRecentPublishPanel({
     onChanged?.();
   }
 
+  async function pushDraft(copyId: string) {
+    if (rowBusy || batchBusy) return;
+    setRowBusy(copyId);
+    setError(null);
+    setNote(null);
+    // 草稿要开浏览器，可能排在其他工单后面；先显示进行中，结果以服务端为准。
+    setItems((current) =>
+      current.map((item) =>
+        item.copyId === copyId
+          ? { ...item, status: "publishing", error: null, updatedAt: new Date().toISOString() }
+          : item,
+      ),
+    );
+    const call = await callJson<PublishOutcome>(
+      `/api/admin/media/copies/${encodeURIComponent(copyId)}/draft`,
+      { method: "POST" },
+    );
+    setRowBusy(null);
+    if (!call.ok) {
+      setError(call.message);
+      await refresh();
+      return;
+    }
+    setNote(describeDraft(call.data));
+    await refresh();
+    onChanged?.();
+  }
+
   async function republishAllFailed() {
     if (rowBusy || batchBusy) return;
     setBatchBusy(true);
@@ -245,8 +288,9 @@ export function MediaRecentPublishPanel({
         <div>
           <h2>最近发布记录</h2>
           <p>
-            来自现有发布记录，每条资产在每个平台各一行。状态会自动刷新；失败的渠道
-            可以只重发这一条，复用同一资产、同一文案与同一发散度。
+            来自现有发布记录，每条资产在每个平台各一行。状态会自动刷新；待发的行可以先
+            点「推送到草稿」，把图片、标题、正文、标签和封面填好并停在发布按钮前；
+            失败的渠道可以只重发这一条，复用同一资产、同一文案与同一发散度。
           </p>
         </div>
         <div className="media-publish-toolbar">
@@ -327,18 +371,29 @@ export function MediaRecentPublishPanel({
                     </td>
                     <td className="media-publish-time" data-label="最近更新">{formatStamp(item.updatedAt)}</td>
                     <td className="media-publish-actions" data-label="操作">
-                      {canWrite && item.status === "failed" ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary media-publish-retry"
-                          onClick={() => void republish(item.copyId, item.platform)}
-                          disabled={batchBusy || rowBusy !== null}
-                        >
-                          {busy ? "重发中…" : "重发"}
-                        </button>
-                      ) : (
-                        "—"
-                      )}
+                      <div className="llm-actions">
+                        {canWrite && item.status !== "published" ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary media-publish-draft"
+                            onClick={() => void pushDraft(item.copyId)}
+                            disabled={batchBusy || rowBusy !== null}
+                          >
+                            {busy ? "推送中…" : "推送到草稿"}
+                          </button>
+                        ) : null}
+                        {canWrite && item.status === "failed" ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary media-publish-retry"
+                            onClick={() => void republish(item.copyId, item.platform)}
+                            disabled={batchBusy || rowBusy !== null}
+                          >
+                            {busy ? "重发中…" : "重发"}
+                          </button>
+                        ) : null}
+                        {!canWrite || (item.status === "published" && !busy) ? "—" : null}
+                      </div>
                     </td>
                   </tr>
                 );

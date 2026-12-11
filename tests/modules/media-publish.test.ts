@@ -32,6 +32,8 @@ class FakeBridge implements MediaBridge {
   calls: PublishJob[] = [];
   fail = false;
   unknown = false;
+  manual = false;
+  manualMessage = "已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接。";
 
   async publish(job: PublishJob): Promise<PublishResult> {
     this.calls.push(job);
@@ -43,6 +45,9 @@ class FakeBridge implements MediaBridge {
         publishState: "unknown",
         message: `${PUBLISH_UNKNOWN_PREFIX}：已提交，但 60 秒内没看到成功信号`,
       };
+    }
+    if (this.manual) {
+      return { ok: true, manual: true, draft: true, message: this.manualMessage };
     }
     return { ok: true, externalUrl: `https://example.com/${job.platform}/${job.jobId}` };
   }
@@ -284,5 +289,88 @@ describe("自媒体发布", () => {
     });
     expect(secondOutcome.skipped).toBe(3);
     expect(secondOutcome.reason ?? "").toContain("每日上限");
+  });
+
+  it("发布设置为 manual 时默认走 draft：只填不点，文案停在发布按钮前", async () => {
+    saveMediaSettings(handle.db, actor, { publishMode: "manual", dailyLimit: 20 });
+    const episodeId = await seedEpisode(handle, "默认草稿");
+    const bridge = new FakeBridge();
+    bridge.manual = true;
+
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      bridge,
+      now: new Date("2027-07-01T09:00:00Z"),
+    });
+
+    expect(outcome.mode).toBe("draft");
+    expect(outcome.published).toBe(0);
+    expect(outcome.manual).toBe(3);
+    expect(bridge.calls).toHaveLength(3);
+    expect(bridge.calls.every((job) => job.autoClick === false && job.mode === "draft")).toBe(
+      true,
+    );
+    const copies = listCopies(handle.db, episodeId);
+    expect(copies.every((copy) => copy.status === "manual")).toBe(true);
+    expect(copies.every((copy) => copy.error?.includes("停在发布按钮前"))).toBe(true);
+    expect(copies.every((copy) => copy.externalUrl === null && copy.publishedAt === null)).toBe(
+      true,
+    );
+  });
+
+  it("draft 模式即使桥接回了成功信号也不冒充已发布", async () => {
+    saveMediaSettings(handle.db, actor, { publishMode: "manual", dailyLimit: 20 });
+    const episodeId = await seedEpisode(handle, "草稿成功信号");
+    const bridge = new FakeBridge();
+    // 真实草稿模式不会点发布；这里用假桥接模拟「返回了不该有的成功信号」。
+
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "draft",
+      bridge,
+      now: new Date("2027-07-02T09:00:00Z"),
+    });
+
+    expect(outcome.published).toBe(0);
+    expect(outcome.manual).toBe(3);
+    const copies = listCopies(handle.db, episodeId);
+    expect(copies.every((copy) => copy.status === "manual")).toBe(true);
+    expect(copies.every((copy) => copy.publishedAt === null)).toBe(true);
+  });
+
+  it("draft 但没配桥接时退回 manual，并说明原因", async () => {
+    saveMediaSettings(handle.db, actor, { publishMode: "manual", dailyLimit: 20 });
+    const episodeId = await seedEpisode(handle, "草稿没桥接");
+    const outcome = await publishEpisode(handle.db, actor, episodeId, {
+      mode: "draft",
+      bridge: null,
+    });
+    expect(outcome.mode).toBe("manual");
+    expect(outcome.reason ?? "").toContain("本机桥接");
+  });
+
+  it("manual 设置下运营循环绝不自动调用 auto 模式", async () => {
+    const fresh = openDatabase({ file: ":memory:" });
+    try {
+      saveMediaSettings(fresh.db, actor, { publishMode: "manual", dailyLimit: 20 });
+      const episode = await createEpisode(fresh.db, actor, {
+        sourceKind: "free",
+        title: "手动不调度",
+        topicText: "简历怎么改",
+        bodyMarkdown: "# 手动不调度\n\n先改最近一段经历。",
+        publishAt: "2027-08-01T08:00:00.000Z",
+      });
+      await prepareCopies(fresh.db, actor, episode.id, { deps });
+      const bridge = new FakeBridge();
+      const result = await dispatchDueEpisodes(fresh.db, actor, {
+        bridge,
+        now: new Date("2027-08-01T09:00:00Z"),
+      });
+      expect(result.dispatched).toBe(0);
+      expect(bridge.calls).toHaveLength(0);
+      expect(listCopies(fresh.db, episode.id).every((item) => item.status === "queued")).toBe(
+        true,
+      );
+    } finally {
+      fresh.close();
+    }
   });
 });
