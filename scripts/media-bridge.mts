@@ -38,6 +38,11 @@ import { fileURLToPath } from "node:url";
 import { spaceOwnershipSource } from "../src/modules/media/logic/space-ownership";
 import { prepareEgoProxy, type ProxyMode } from "../src/modules/media/logic/ego-proxy";
 import { bridgePauseDecision } from "../src/modules/media/logic/bridge-pause";
+import {
+  parseEgoPages,
+  writeEgoPageRegistry,
+  type EgoPageRecord,
+} from "../src/modules/media/logic/ego-pages";
 import { openDatabase } from "../src/server/db/client";
 import {
   PLATFORM_SCOPES,
@@ -396,32 +401,6 @@ function parseEgoResult(stdout: string, stderr = ""): PublishResult | null {
   return parseEgoPayload<PublishResult>(stdout, stderr);
 }
 
-interface EgoPageRecord {
-  platform?: string;
-  url?: string;
-  page?: string;
-  reused?: boolean;
-}
-
-/** 生成脚本用 `MEDIA_PAGES:` 行登记这次真正用了哪些页面 / 标签页。 */
-function parseEgoPages(stdout: string): EgoPageRecord[] {
-  const pages: EgoPageRecord[] = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    if (!line.startsWith("MEDIA_PAGES:")) continue;
-    try {
-      const parsed = JSON.parse(line.slice("MEDIA_PAGES:".length)) as unknown;
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && typeof item === "object") pages.push(item as EgoPageRecord);
-        }
-      }
-    } catch {
-      // 页面登记失败不影响发布主流程。
-    }
-  }
-  return pages;
-}
-
 /**
  * 把登录检测 / 发布实际用到的页面写进登记表（ADR-123）。
  * 只记录平台、URL、标签页 label 与是否复用；不记录页面正文或登录态。
@@ -434,20 +413,7 @@ function recordEgoPages(
 ): void {
   if (pages.length === 0) return;
   try {
-    mkdirSync(dirname(PAGE_REGISTRY), { recursive: true });
-    const payload = {
-      updatedAt: new Date().toISOString(),
-      source,
-      copyId: meta.copyId ?? null,
-      mode: meta.mode ?? null,
-      pages: pages.map((item) => ({
-        platform: item.platform ?? null,
-        url: typeof item.url === "string" ? item.url.slice(0, 300) : null,
-        page: item.page ?? null,
-        reused: item.reused === true,
-      })),
-    };
-    writeFileSync(PAGE_REGISTRY, JSON.stringify(payload, null, 2), "utf8");
+    writeEgoPageRegistry(PAGE_REGISTRY, pages, source, meta);
   } catch (error) {
     log("页面登记写入失败：", String(error).slice(0, 160));
   }
@@ -723,7 +689,7 @@ try {
 async function publishXiaohongshu(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, XHS_SCRIPT(job));
   const result = await egoRun(scriptPath);
-  recordEgoPages(parseEgoPages(result.stdout), "publish:xiaohongshu", {
+  recordEgoPages(parseEgoPages(result.stdout, result.stderr), "publish:xiaohongshu", {
     copyId: job.jobId,
     mode: job.mode ?? (job.autoClick ? "auto" : "draft"),
   });
@@ -980,7 +946,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
 async function publishDouyin(job: PublishJob): Promise<PublishResult> {
   const scriptPath = writeJobScript(job, DOUYIN_SCRIPT(job));
   const result = await egoRun(scriptPath);
-  recordEgoPages(parseEgoPages(result.stdout), "publish:douyin", {
+  recordEgoPages(parseEgoPages(result.stdout, result.stderr), "publish:douyin", {
     copyId: job.jobId,
     mode: job.mode ?? (job.autoClick ? "auto" : "draft"),
   });
