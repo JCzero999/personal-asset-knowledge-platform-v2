@@ -37,18 +37,34 @@ import { mediaCopies, mediaEpisodes } from "@/server/db/schema";
 import { writeAudit } from "@/server/services/audit-service";
 
 import {
+  planVisualDeck,
   planVisuals,
+  VISUAL_SIZES,
   VISUAL_TEMPLATE_VERSION,
+  visualCardProblems,
   visualHtmlProblems,
   type VisualContent,
   type VisualKind,
   type VisualSpec,
 } from "./visual-templates";
+import {
+  createVisualDeckReviewer,
+  reviewVisualDeckBlind,
+  type VisualDeckReview,
+  type VisualDeckReviewer,
+} from "./visual-review";
 import { ensureWechatImageDirectives } from "./wechat-html";
 
 const execFileAsync = promisify(execFile);
 
-export type VisualStatus = "built" | "unchanged" | "manual" | "failed" | "skipped";
+export type VisualStatus =
+  | "built"
+  | "unchanged"
+  | "manual"
+  | "failed"
+  | "skipped"
+  | "needs-source"
+  | "needs-review";
 
 export interface VisualAsset {
   kind: VisualKind;
@@ -56,6 +72,18 @@ export interface VisualAsset {
   path: string;
   /** 本机绝对路径，给 Chrome / 桥接用。 */
   absolutePath: string;
+  width: number;
+  height: number;
+}
+
+/** 一张图卡的自检报告：尺寸、标题、要点与文字量，预览和发布门都用它。 */
+export interface VisualCardReport {
+  kind: VisualKind;
+  title: string;
+  lines: string[];
+  closing: string;
+  textChars: number;
+  lineCount: number;
   width: number;
   height: number;
 }
@@ -72,6 +100,14 @@ export interface VisualBuildResult {
   secondaryPath: string | null;
   /** 本次真正调用渲染器的图片数量；命中缓存时为 0。 */
   rendered: number;
+  /** 每张卡的文字摘要与尺寸；空壳图检查与预览都读它。 */
+  cards: VisualCardReport[];
+  /** 正文里识别出的可读要点数量。 */
+  pointCount: number;
+  /** 第三者盲评结果；没有通过时发布流程会停在 needs-review。 */
+  review: VisualDeckReview | null;
+  /** 可以发到图文的竖图，按封面、观点、论据、应用、总结排序。 */
+  contentPaths: string[];
 }
 
 interface VisualManifest {
@@ -81,6 +117,10 @@ interface VisualManifest {
   builtAt: string;
   chromeVersion: string | null;
   assets: VisualAsset[];
+  /** 每张卡的文字摘要与尺寸；旧版清单没有这一项。 */
+  cards?: VisualCardReport[];
+  pointCount?: number;
+  review?: VisualDeckReview;
   /** 上次自动写入各平台文案的值，用来判断「这张图是不是我们放的」。 */
   applied: Record<string, { images: string[]; coverPath: string | null }>;
 }
@@ -101,6 +141,8 @@ export interface VisualBuildOptions {
   runner?: VisualRenderer;
   force?: boolean;
   now?: Date;
+  /** 第三者盲评；不传时用确定性盲评。生产路径会注入可选的模型复核。 */
+  reviewer?: VisualDeckReviewer;
 }
 
 export type VisualGenerateOptions = VisualBuildOptions;
@@ -296,17 +338,49 @@ function assetsFromSpecs(
   });
 }
 
+export function contentAssets(assets: VisualAsset[]): VisualAsset[] {
+  return assets.filter((asset) => asset.kind !== "cover-wechat");
+}
+
 function pickAssets(assets: VisualAsset[]): Pick<
   VisualBuildResult,
-  "coverPath" | "wechatCoverPath" | "flowPath" | "secondaryPath"
+  "coverPath" | "wechatCoverPath" | "flowPath" | "secondaryPath" | "contentPaths"
 > {
   const find = (kind: VisualKind) => assets.find((asset) => asset.kind === kind)?.path ?? null;
+  const content = contentAssets(assets).map((asset) => asset.path);
+  const contentWithoutCover = content.filter((item) => item !== find("cover"));
   return {
     coverPath: find("cover"),
     wechatCoverPath: find("cover-wechat") ?? find("cover"),
-    flowPath: find("flow"),
-    secondaryPath: find("data") ?? find("quote"),
+    // 旧字段保留给公众号占位和外部调用：第一张内容卡当「流程图」，第二张当「数据卡」。
+    flowPath: contentWithoutCover[0] ?? null,
+    secondaryPath: contentWithoutCover[1] ?? null,
+    contentPaths: content,
   };
+}
+
+/** 由规划好的卡片与渲染后的实际尺寸生成自检报告。 */
+function cardReports(
+  specs: VisualSpec[],
+  sizes: Map<string, { width: number; height: number }>,
+): VisualCardReport[] {
+  return specs.map((spec) => {
+    const actual = sizes.get(spec.kind);
+    const lines = spec.card.lines.slice();
+    return {
+      kind: spec.kind,
+      title: spec.card.title,
+      lines,
+      closing: spec.card.closing,
+      textChars:
+        spec.card.title.length +
+        lines.reduce((sum, line) => sum + line.length, 0) +
+        spec.card.closing.length,
+      lineCount: lines.length,
+      width: actual?.width ?? spec.width,
+      height: actual?.height ?? spec.height,
+    };
+  });
 }
 
 function resultWith(
@@ -316,6 +390,11 @@ function resultWith(
   contentHash: string,
   assets: VisualAsset[],
   rendered: number,
+  options: {
+    cards?: VisualCardReport[];
+    pointCount?: number;
+    review?: VisualDeckReview | null;
+  } = {},
 ): VisualBuildResult {
   return {
     status,
@@ -324,7 +403,144 @@ function resultWith(
     contentHash,
     assets,
     rendered,
+    cards: options.cards ?? [],
+    pointCount: options.pointCount ?? 0,
+    review: options.review ?? null,
     ...pickAssets(assets),
+  };
+}
+
+/**
+ * 发布前的最后一道图卡门：没有预览、空壳、没有通过第三者复核、
+ * 或者文件缺失，都不允许进入发布流程。
+ */
+export function visualPreviewProblems(result: VisualBuildResult): string[] {
+  const problems: string[] = [];
+  if (result.status === "needs-source") {
+    return [result.reason ?? "正文要点不足，不能出图"];
+  }
+  if (result.status === "needs-review") {
+    return [result.reason ?? "图卡没有通过第三者复核"];
+  }
+  if (result.status === "manual" || result.status === "failed") {
+    return [result.reason ?? "配图没有生成成功"];
+  }
+  if (result.status !== "built" && result.status !== "unchanged") {
+    return ["配图状态不是可发布的 built / unchanged"];
+  }
+  if (result.cards.length === 0) {
+    problems.push("配图没有预览记录，不能发布");
+  }
+  if (!result.review || result.review.status !== "passed") {
+    problems.push("图卡没有通过第三者盲评，不能发布");
+  }
+  const contentCards = result.cards.filter(
+    (card) => card.kind !== "cover-wechat" && card.kind !== "cover",
+  );
+  if (contentCards.length < 4) {
+    problems.push(`内容卡只有 ${contentCards.length} 张，少于 4 张`);
+  }
+  for (const card of result.cards) {
+    if (card.kind === "cover-wechat") continue;
+    if (card.lineCount < 2) {
+      problems.push(`${card.kind} 只有 ${card.lineCount} 行要点，可能是空壳图`);
+    }
+    if (card.textChars < 28) {
+      problems.push(`${card.kind} 只有 ${card.textChars} 字，可能是空壳图`);
+    }
+    if (card.height > 1440) {
+      problems.push(`${card.kind} 高度 ${card.height}px，超过 1440px 上限`);
+    }
+  }
+  if (result.contentPaths.length < 5) {
+    problems.push(`竖图只有 ${result.contentPaths.length} 张，封面加四张内容卡应为 5 张`);
+  }
+  for (const asset of result.assets) {
+    if (!visualFileExists(asset.path)) {
+      problems.push(`配图文件不存在：${asset.path}`);
+    }
+  }
+  return problems;
+}
+
+export interface EpisodeVisualPreviewAsset {
+  kind: VisualKind;
+  /** 文件名，配合预览接口使用。 */
+  name: string;
+  path: string;
+  url: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * 页面预览用：读这一期的 manifest，返回缩略图地址与对应要点。
+ * 没有预览记录的旧图不返回 ready，发布门会拦住。
+ */
+export interface EpisodeVisualPreview {
+  episodeId: string;
+  status: "ready" | "needs-review" | "needs-source" | "none";
+  reason: string | null;
+  cards: VisualCardReport[];
+  review: VisualDeckReview | null;
+  assets: EpisodeVisualPreviewAsset[];
+}
+
+export function readEpisodeVisualPreview(
+  episodeId: string,
+  outputRoot = defaultVisualsRoot(),
+): EpisodeVisualPreview {
+  const dir = episodeVisualDir(episodeId, outputRoot);
+  const manifest = readManifest(path.join(dir, "manifest.json"));
+  if (!manifest || manifest.assets.length === 0) {
+    return {
+      episodeId,
+      status: "none",
+      reason: "还没有配图。生成文案或点重新生成后，这里会出现缩略图和要点。",
+      cards: [],
+      review: null,
+      assets: [],
+    };
+  }
+  const cards = manifest.cards ?? [];
+  const review = manifest.review ?? null;
+  const assets: EpisodeVisualPreviewAsset[] = manifest.assets.map((asset) => ({
+    kind: asset.kind,
+    name: path.basename(asset.path),
+    path: asset.path,
+    url: `/api/admin/media/episodes/${encodeURIComponent(episodeId)}/visuals/${encodeURIComponent(
+      path.basename(asset.path),
+    )}`,
+    width: asset.width,
+    height: asset.height,
+  }));
+  if (cards.length === 0 || !review) {
+    return {
+      episodeId,
+      status: "none",
+      reason: "这组图是旧版生成的，没有预览记录；重新生成后才能发布。",
+      cards,
+      review,
+      assets,
+    };
+  }
+  if (review.status !== "passed") {
+    return {
+      episodeId,
+      status: "needs-review",
+      reason: review.reason,
+      cards,
+      review,
+      assets,
+    };
+  }
+  return {
+    episodeId,
+    status: "ready",
+    reason: null,
+    cards,
+    review,
+    assets,
   };
 }
 
@@ -349,9 +565,43 @@ export async function buildEpisodeVisuals(
     existing.contentHash === contentHash &&
     existing.templateVersion === VISUAL_TEMPLATE_VERSION &&
     existing.assets.length > 0 &&
-    existing.assets.every((asset) => visualFileExists(asset.path))
+    existing.assets.every((asset) => visualFileExists(asset.path)) &&
+    (existing.cards?.length ?? 0) > 0 &&
+    existing.review?.status === "passed"
   ) {
-    return resultWith("unchanged", null, dir, contentHash, existing.assets, 0);
+    return resultWith("unchanged", null, dir, contentHash, existing.assets, 0, {
+      cards: existing.cards,
+      pointCount: existing.pointCount ?? 0,
+      review: existing.review,
+    });
+  }
+
+  // 先看正文够不够画图卡。要点不足时直接 needs-source，不启动 Chrome，
+  // 也不写出任何只有标题的图。
+  const deck = planVisualDeck(input.content);
+  if (deck.status !== "ready") {
+    return resultWith("needs-source", deck.reason, dir, contentHash, [], 0, {
+      pointCount: deck.pointCount,
+    });
+  }
+
+  const specs = planVisuals(input.content, deck);
+  for (const spec of specs) {
+    const problems = [
+      ...visualHtmlProblems(spec.html),
+      ...visualCardProblems(spec.card),
+    ];
+    if (problems.length > 0) {
+      return resultWith(
+        "failed",
+        `模板自检没通过：${problems.join("；")}`,
+        dir,
+        contentHash,
+        [],
+        0,
+        { pointCount: deck.pointCount },
+      );
+    }
   }
 
   const runner = options.runner;
@@ -362,7 +612,9 @@ export async function buildEpisodeVisuals(
     const resolution = resolveChromePath();
     chromePath = resolution.path;
     if (!chromePath) {
-      return resultWith("manual", resolution.reason, dir, contentHash, [], 0);
+      return resultWith("manual", resolution.reason, dir, contentHash, [], 0, {
+        pointCount: deck.pointCount,
+      });
     }
   }
   if (!runner && !chromePath) {
@@ -373,22 +625,8 @@ export async function buildEpisodeVisuals(
       contentHash,
       [],
       0,
+      { pointCount: deck.pointCount },
     );
-  }
-
-  const specs = planVisuals(input.content);
-  for (const spec of specs) {
-    const problems = visualHtmlProblems(spec.html);
-    if (problems.length > 0) {
-      return resultWith(
-        "failed",
-        `模板自检没通过：${problems.join("；")}`,
-        dir,
-        contentHash,
-        [],
-        0,
-      );
-    }
   }
 
   try {
@@ -410,10 +648,42 @@ export async function buildEpisodeVisuals(
       });
       const size = readPngSize(readFileSync(pngPath));
       if (!size) throw new Error(`${fileName} 不是有效的 PNG`);
+      const allowed = VISUAL_SIZES[spec.kind];
+      if (size.width !== allowed.width || size.height !== allowed.height) {
+        throw new Error(
+          `${fileName} 实际尺寸 ${size.width}×${size.height}，不是 ${allowed.width}×${allowed.height}`,
+        );
+      }
+      if (spec.kind !== "cover-wechat" && size.height > 1440) {
+        throw new Error(`${fileName} 高度 ${size.height}px，超过 1440px 上限`);
+      }
       sizes.set(spec.kind, size);
     }
 
     const assets = assetsFromSpecs(dir, specs, sizes, contentHash);
+    const cards = cardReports(specs, sizes);
+    for (const report of cards) {
+      const card = specs.find((spec) => spec.kind === report.kind)?.card;
+      if (!card) continue;
+      const problems = visualCardProblems(card);
+      if (problems.length > 0) {
+        throw new Error(`${report.kind} 自检没通过：${problems.join("；")}`);
+      }
+    }
+
+    // 第三者盲评：只把最终图卡文字交给复核器，不看原正文。
+    const reviewer = options.reviewer ?? reviewVisualDeckBlind;
+    let review: VisualDeckReview;
+    try {
+      review = await reviewer(deck.cards);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      review = {
+        ...reviewVisualDeckBlind(deck.cards),
+        reason: `复核器异常，已退回规则盲评：${message}`.slice(0, 240),
+      };
+    }
+
     const manifest: VisualManifest = {
       episodeId: input.episodeId,
       contentHash,
@@ -421,13 +691,43 @@ export async function buildEpisodeVisuals(
       builtAt: (options.now ?? new Date()).toISOString(),
       chromeVersion: process.env.CHROME_VERSION?.trim() || null,
       assets,
+      cards,
+      pointCount: deck.pointCount,
+      review,
       applied: existing?.applied ?? {},
     };
+    // 复核没过也写清单：预览里要能看到「生成了什么、为什么没过」；
+    // 状态是 needs-review，发布流程不会放行。
     writeManifest(manifestPath, manifest);
-    return resultWith("built", null, dir, contentHash, assets, specs.length);
+
+    if (review.status !== "passed") {
+      return resultWith(
+        "needs-review",
+        review.reason,
+        dir,
+        contentHash,
+        assets,
+        specs.length,
+        { cards, pointCount: deck.pointCount, review },
+      );
+    }
+
+    return resultWith("built", null, dir, contentHash, assets, specs.length, {
+      cards,
+      pointCount: deck.pointCount,
+      review,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return resultWith("failed", `渲染失败：${message}`.slice(0, 300), dir, contentHash, [], 0);
+    return resultWith(
+      "failed",
+      `渲染失败：${message}`.slice(0, 300),
+      dir,
+      contentHash,
+      [],
+      0,
+      { pointCount: deck.pointCount },
+    );
   }
 }
 
@@ -494,10 +794,9 @@ export interface ApplyVisualsResult {
 /**
  * 把生成结果写进各平台文案。
  *
- * - 小红书：`images = [封面, 流程图, 数据/金句]`，第一张同时做封面；
- * - 抖音图文：与小红书同一组 3:4 封面与正文图（ADR-082）；
- * - 公众号：`images = [流程图, 数据/金句]`，封面单独用 2.35:1 的 `cover-wechat.png`；
- * - 正文里的图片占位替换成真实路径，不留 `{{flow}}` / `{{data}}`；
+ * - 小红书 / 抖音图文：`images = [封面, 观点, 论据, 应用, 总结]`，第一张同时做封面；
+ * - 公众号：`images = [观点, 论据, 应用, 总结]`，封面单独用 2.35:1 的
+ *   `cover-wechat.png`；正文 `{{flow}}` / `{{data}}` 占位分别落到前两张内容卡；
  * - 人工换成自己图片的文案保留原来的 images / coverPath，不硬覆盖。
  */
 export function applyVisualsToCopies(
@@ -511,6 +810,8 @@ export function applyVisualsToCopies(
   const dirPrefix = `${relativeDir || posixPath(result.dir).replace(/\/$/, "")}/`;
   const manifestPath = path.join(result.dir, "manifest.json");
   const manifest = readManifest(manifestPath);
+  const postCards = result.contentPaths.filter(Boolean);
+  const contentCardsWithoutCover = postCards.filter((item) => item !== result.coverPath);
 
   const rows = db
     .select()
@@ -541,15 +842,11 @@ export function applyVisualsToCopies(
     let nextBody = row.body;
 
     if (row.platform === "xiaohongshu" || row.platform === "douyin") {
-      // 抖音图文复用同一组 1080×1440 3:4 封面与正文图（ADR-082）。
-      desiredImages = [result.coverPath, result.flowPath, result.secondaryPath].filter(
-        (item): item is string => Boolean(item),
-      );
+      // 抖音图文复用同一组 1080×1440 3:4 封面与四张内容卡（ADR-082）。
+      desiredImages = postCards;
       desiredCover = result.coverPath;
     } else if (row.platform === "wechat_mp") {
-      desiredImages = [result.flowPath, result.secondaryPath].filter(
-        (item): item is string => Boolean(item),
-      );
+      desiredImages = contentCardsWithoutCover;
       desiredCover = result.wechatCoverPath ?? result.coverPath;
       nextBody = replaceVisualPlaceholders(
         ensureWechatImageDirectives(row.body),
@@ -627,14 +924,23 @@ export async function generateEpisodeVisuals(
         bodyMarkdown: episode.bodyMarkdown,
       },
     },
-    options,
+    {
+      ...options,
+      // 生产路径默认把最终图卡交给第三者盲评；没配模型时复核器内部退回规则盲评。
+      reviewer: options.reviewer ?? createVisualDeckReviewer(db),
+    },
   );
 
   if (result.status === "built" || result.status === "unchanged") {
     applyVisualsToCopies(db, episodeId, result, options.now);
   }
 
-  if (result.status === "built" || result.status === "failed") {
+  if (
+    result.status === "built" ||
+    result.status === "failed" ||
+    result.status === "needs-source" ||
+    result.status === "needs-review"
+  ) {
     const nowIso = (options.now ?? new Date()).toISOString();
     writeAudit(db, {
       actor,
@@ -645,6 +951,23 @@ export async function generateEpisodeVisuals(
         status: result.status,
         rendered: result.rendered,
         reason: result.reason,
+        pointCount: result.pointCount,
+        cards: result.cards.map((card) => ({
+          kind: card.kind,
+          title: card.title,
+          lineCount: card.lineCount,
+          textChars: card.textChars,
+          width: card.width,
+          height: card.height,
+        })),
+        review: result.review
+          ? {
+              status: result.review.status,
+              score: result.review.score,
+              reviewer: result.review.reviewer,
+              missing: result.review.missing,
+            }
+          : null,
         assets: result.assets.map((asset) => asset.path),
       },
       createdAt: nowIso,

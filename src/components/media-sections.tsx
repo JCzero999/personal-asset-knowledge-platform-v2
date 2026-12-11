@@ -11,6 +11,7 @@ import {
   type ListFilterState,
 } from "./filter-cloud";
 import { LoginStatusRefresh } from "./login-status-refresh";
+import { EpisodeVisualPreview } from "./episode-visual-preview";
 import { MediaAssetPublishForm } from "./media-asset-publish-form";
 import { MediaRecentPublishPanel } from "./media-recent-publish";
 import {
@@ -514,71 +515,75 @@ export function MediaEpisodesSection({
       { label: "状态", value: episodeStatusLabel(episode.status), tone: "status" },
       { label: "文案", value: `${episode.copies.length} 条` },
     ],
-    detail:
-      episode.copies.length === 0 ? (
-        <p>还没有各平台文案。点「生成文案」。</p>
-      ) : (
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">平台</th>
-                <th scope="col">标题</th>
-                <th scope="col">标签</th>
-                <th scope="col">图片 / 合集</th>
-                <th scope="col">状态</th>
-                <th scope="col">链接</th>
-                <th scope="col">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {episode.copies.map((copy) => (
-                <tr key={copy.id}>
-                  <td>{MEDIA_PLATFORM_LABEL[copy.platform]}</td>
-                  <td>{copy.title}</td>
-                  <td>{copy.tags.length > 0 ? copy.tags.join(" / ") : "—"}</td>
-                  <td>
-                    {copy.images.length > 0
-                      ? `${copy.images.length} 张`
-                      : copy.coverPath
-                        ? "1 张"
-                        : "—"}
-                    {copy.collectionId
-                      ? ` · ${
-                          collections.find((item) => item.id === copy.collectionId)?.name ?? "合集"
-                        }`
-                      : ""}
-                  </td>
-                  <td>
-                    {copyStatusLabel(copy.status)}
-                    {copy.error ? <span className="form-error"> {copy.error}</span> : null}
-                  </td>
-                  <td>
-                    {copy.externalUrl ? (
-                      <a href={copy.externalUrl} target="_blank" rel="noreferrer">
-                        打开
-                      </a>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>
-                    {canWrite ? (
-                      <MediaCopyActions
-                        copy={copy}
-                        collections={collections}
-                        onChanged={onChanged}
-                      />
-                    ) : (
-                      "—"
-                    )}
-                  </td>
+    detail: (
+      <div>
+        {episode.copies.length === 0 ? (
+          <p>还没有各平台文案。点「生成文案」。</p>
+        ) : (
+          <div className="admin-table-scroll">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">平台</th>
+                  <th scope="col">标题</th>
+                  <th scope="col">标签</th>
+                  <th scope="col">图片 / 合集</th>
+                  <th scope="col">状态</th>
+                  <th scope="col">链接</th>
+                  <th scope="col">操作</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ),
+              </thead>
+              <tbody>
+                {episode.copies.map((copy) => (
+                  <tr key={copy.id}>
+                    <td>{MEDIA_PLATFORM_LABEL[copy.platform]}</td>
+                    <td>{copy.title}</td>
+                    <td>{copy.tags.length > 0 ? copy.tags.join(" / ") : "—"}</td>
+                    <td>
+                      {copy.images.length > 0
+                        ? `${copy.images.length} 张`
+                        : copy.coverPath
+                          ? "1 张"
+                          : "—"}
+                      {copy.collectionId
+                        ? ` · ${
+                            collections.find((item) => item.id === copy.collectionId)?.name ?? "合集"
+                          }`
+                        : ""}
+                    </td>
+                    <td>
+                      {copyStatusLabel(copy.status)}
+                      {copy.error ? <span className="form-error"> {copy.error}</span> : null}
+                    </td>
+                    <td>
+                      {copy.externalUrl ? (
+                        <a href={copy.externalUrl} target="_blank" rel="noreferrer">
+                          打开
+                        </a>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {canWrite ? (
+                        <MediaCopyActions
+                          copy={copy}
+                          collections={collections}
+                          onChanged={onChanged}
+                        />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <EpisodeVisualPreview episodeId={episode.id} />
+      </div>
+    ),
     actions: canWrite ? (
       <MediaEpisodeActions
         episodeId={episode.id}

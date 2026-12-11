@@ -605,7 +605,33 @@ export function MediaEpisodeActions({
     }
     if (kind === "prepare") {
       const count = Array.isArray(call.data.copies) ? call.data.copies.length : 0;
-      setMessage(`已按目标平台生成 ${count} 条文案。改一改再点发布。`);
+      const visual = call.data.visual as
+        | {
+            status?: string;
+            reason?: string | null;
+            pointCount?: number;
+            cardCount?: number;
+            review?: { status?: string; score?: number; reason?: string } | null;
+          }
+        | null
+        | undefined;
+      if (visual?.status === "needs-source") {
+        setMessage(
+          `文案已生成 ${count} 条，但配图没出：${visual.reason ?? "正文要点不足"}。先补正文要点再重新生成，别发只有标题的图。`,
+        );
+      } else if (visual?.status === "needs-review") {
+        setMessage(
+          `文案已生成 ${count} 条；配图没通过第三者复核（${visual.review?.score ?? "?"}/100）：${visual.reason ?? "读完得不到完整信息"}。改文案或图卡后再生成，复核通过前不会进发布流程。`,
+        );
+      } else if (visual?.status === "failed" || visual?.status === "manual") {
+        setMessage(
+          `文案已生成 ${count} 条；配图没生成：${visual.reason ?? "本机渲染不可用"}。发布前会再试一次。`,
+        );
+      } else {
+        setMessage(
+          `已按目标平台生成 ${count} 条文案，配图 ${visual?.cardCount ?? 0} 张。先看缩略图，改一改再点发布。`,
+        );
+      }
     } else {
       const mode = String(call.data.mode ?? "");
       setMessage(

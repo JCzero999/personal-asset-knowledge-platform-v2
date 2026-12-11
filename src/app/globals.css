@@ -18995,3 +18995,110 @@ a.import-extract-item-name:hover {
     opacity: 1;
   }
 }
+
+/* ===== 一期配图预览（图卡 + 第三者盲评） ===== */
+.episode-visual-preview {
+  border-top: 1px solid var(--line-soft);
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+}
+
+.episode-visual-head {
+  align-items: center;
+  display: flex;
+  gap: var(--sp-3);
+  justify-content: space-between;
+  margin-bottom: var(--sp-2);
+}
+
+.episode-visual-head h3 {
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  margin: 0;
+}
+
+.visual-status {
+  border-radius: var(--r-pill);
+  font-size: var(--fs-12);
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.visual-status--ready {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.visual-status--needs-review,
+.visual-status--needs-source {
+  background: color-mix(in srgb, var(--danger, #d9534f) 14%, transparent);
+  color: var(--danger, #d9534f);
+}
+
+.visual-status--none {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.visual-review {
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+  margin: var(--sp-2) 0 var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.visual-review p {
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  margin: 0 0 4px;
+}
+
+.visual-review p:last-child {
+  margin-bottom: 0;
+}
+
+.visual-card-grid {
+  display: grid;
+  gap: var(--sp-4);
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.visual-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  margin: 0;
+  overflow: hidden;
+}
+
+.visual-card img {
+  display: block;
+  height: auto;
+  width: 100%;
+}
+
+.visual-card figcaption {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--sp-3);
+}
+
+.visual-card figcaption strong {
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.visual-card figcaption ul {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  margin: 0;
+  padding-left: 1.1em;
+}
+
+.visual-card-closing {
+  color: var(--accent-text);
+  list-style: none;
+  margin-left: -1.1em;
+}
