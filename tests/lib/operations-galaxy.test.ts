@@ -428,14 +428,14 @@ describe("现有接口摘要提取", () => {
 });
 
 describe("河系 2.3：词云随盘转 + 六颗发光星球（ADR-116）", () => {
-  it("黑洞在桌面与移动端都回到视口上下居中", () => {
-    expect(OPERATIONS_COMPOSITION.desktop.centerY).toBe(0.5);
-    expect(OPERATIONS_COMPOSITION.mobile.centerY).toBe(0.5);
+  it("河系构图整体上移：中心从 0.5 抬到 0.42（ADR-130）", () => {
+    expect(OPERATIONS_COMPOSITION.desktop.centerY).toBe(0.42);
+    expect(OPERATIONS_COMPOSITION.mobile.centerY).toBe(0.42);
     for (const mobile of [false, true]) {
       const composition = resolveOperationsComposition({ aspect: 1.5, mobile });
-      // 构图偏移为 0，黑洞中心与画布中心重合；六个节点对称分布在轨道上。
-      expect(composition.offsetY).toBeCloseTo(0, 6);
+      // 世界偏移 = (0.5 - 0.42) × 可视高度；场景再换算成投影窗口偏移。
       expect(composition.offsetX).toBeCloseTo(0, 6);
+      expect(composition.offsetY / composition.visibleHeight).toBeCloseTo(0.08, 5);
     }
   });
 
@@ -628,7 +628,7 @@ describe("星系 / 地月 3D 层（ADR-112）", () => {
       .toBeGreaterThan(1);
   });
 
-  it("相机距离随宽高比与轨道尺寸变化，并且真的把轨道装进画面", () => {
+  it("相机距离随宽高比与轨道尺寸变化，落点恒星占视口高度约 30%（ADR-130）", () => {
     const desktop = resolveSystemCameraDistance(1.6, 5);
     const portrait = resolveSystemCameraDistance(0.55, 5);
     expect(portrait).toBeGreaterThan(desktop);
@@ -638,11 +638,20 @@ describe("星系 / 地月 3D 层（ADR-112）", () => {
 
     const fovTan = Math.tan((34 * Math.PI) / 180 / 2);
     const scale = 5;
+    // 恒星直径占视口高度的比例 = starRadius × scale / (distance × tan(fov/2))。
+    const starFill = (OPERATIONS_SYSTEM.starRadius * scale) / (desktop * fovTan);
+    expect(starFill).toBeCloseTo(OPERATIONS_SYSTEM.starScreenFill, 2);
+    expect(starFill).toBeGreaterThanOrEqual(0.26);
+    expect(starFill).toBeLessThanOrEqual(0.32);
+
+    // 拉近有上限：最外圈轨道的横向溢出不超过 1 / closeness。
     const horizontal =
       (OPERATIONS_SYSTEM.planetOrbitMax
         + OPERATIONS_SYSTEM.planetRadiusMax * 1.3) * scale;
     const halfWidth = desktop * fovTan * 1.6;
-    expect(horizontal).toBeLessThanOrEqual(halfWidth);
+    expect(horizontal / halfWidth).toBeLessThanOrEqual(
+      1 / OPERATIONS_SYSTEM.landingMaxCloseness + 0.001,
+    );
 
     expect(
       sceneCameraDistance({

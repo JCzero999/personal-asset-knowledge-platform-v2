@@ -1254,15 +1254,29 @@ export function isMobileOperationsViewport(width: number): boolean {
 
 /**
  * 河系在容器里的构图。与首页共用相机参数（fov / distance / tilt），
- * 只把中心放回画面正中央，盘面略小一点，给六个节点与雷达留边。
+ * 只把中心放回画面中央，盘面略小一点，给六个节点与雷达留边。
  *
  * ADR-116：中心从 0.53 抬到 0.5，黑洞在视口上下居中；节点改小球后
  * 占位比原来的悬浮卡片小，底部不再被裁切。
+ *
+ * ADR-130（条目 72）：记忆缩放 127% 时，最下方的节点星球仍会探出画布
+ * 下缘。把中心抬到 0.42，并把纵向构图余量从 0.49 收到 0.47；镜头仍
+ * 追着星系中心，屏幕上的整体上移由场景的 `setViewOffset` 完成。
  */
 export const OPERATIONS_COMPOSITION = {
-  desktop: { centerX: 0.5, centerY: 0.5, fill: 0.47, rollDeg: -12 },
-  mobile: { centerX: 0.5, centerY: 0.5, fill: 0.62, rollDeg: -18 },
+  desktop: { centerX: 0.5, centerY: 0.42, fill: 0.47, rollDeg: -12 },
+  mobile: { centerX: 0.5, centerY: 0.42, fill: 0.62, rollDeg: -18 },
 } as const;
+
+/**
+ * 高度约束时，节点轨道占「整个视口高度」的比例上限（ADR-130）。
+ *
+ * 0.49 是 ADR-116 的取值：盘面纵向半高 49% 视口高，上下各留 1%。
+ * 条目 72 实测记忆缩放 127% 时底部节点仍探出 16–68px，收到 0.47 后
+ * 再配合 centerY 0.42 的上移，1440×900 / 1440×1000 / 1920×1080 的
+ * 最下方星球与标签都在画布内。
+ */
+export const RIVER_VERTICAL_FILL = 0.47;
 
 /** 河系盘面局部坐标里，六个节点所在轨道半径、星球尺寸与词云环带。 */
 export const OPERATIONS_ORBIT = {
@@ -1514,7 +1528,9 @@ export function resolveOperationsComposition(input: {
   const verticalExtent =
     OPERATIONS_ORBIT.nodeRadius * tiltSin + OPERATIONS_ORBIT.nodePlanetRadius * 1.2;
   const widthScale = preset.fill * visibleWidth;
-  const heightScale = (visibleHeight * 0.49) / verticalExtent;
+  // ADR-130：0.49 → 0.47。127% 记忆缩放下，最下方节点星球在 16:9 / 16:10
+  // 视口仍会探出底边约 0.5–1.5%；收 4% 纵向余量后，上移构图留出安全边。
+  const heightScale = (visibleHeight * RIVER_VERTICAL_FILL) / verticalExtent;
 
   return {
     visibleHeight,
@@ -1798,6 +1814,22 @@ export const OPERATIONS_SYSTEM = {
   /** 相机把外圈轨道放进画面的比例；余量留给外侧标签。 */
   cameraFill: 0.68,
   moonCameraFill: 0.8,
+  /**
+   * 星系落点：恒星直径占视口高度的目标比例（ADR-130，条目 72）。
+   *
+   * 旧默认机位只占约 14–20%，点进去像「退后看了一眼」。0.30 让恒星
+   * 在稳定后约占总高的 30%（100% 缩放），记忆 87% 缩放时约 26%。
+   */
+  starScreenFill: 0.3,
+  /**
+   * 落点最多比「装下最外圈轨道」的机位再拉近多少（1 = 不拉近）。
+   *
+   * 桌面 0.62：星系数值按 127% 缩放约放大 1.6 倍，最外圈行星仍留在
+   * 画布内（横向构图余量约 92%）。手机竖屏受宽度限制，轨道本身已很
+   * 窄，取 0.8 避免把行星推出画布。
+   */
+  landingMaxCloseness: 0.62,
+  mobileLandingMaxCloseness: 0.8,
   /** 轨道面在屏幕上的纵向投影系数：星系盘面 64° 倾角 + 层内附加倾角。 */
   orbitVerticalSquash: 0.55,
   moonVerticalSquash: 0.78,
@@ -1947,13 +1979,24 @@ export function sceneCameraDistance(input: {
   );
 }
 
-/** 星系视角：装下最外圈行星轨道。`fill` 可放宽手机上的留白。 */
+/**
+ * 星系视角：装下最外圈行星轨道，同时把恒星拉到「稳定后占视口高度约
+ * 30%」的落点（ADR-130，条目 72）。
+ *
+ * 两个约束取较远者：
+ * - `starDistance`：让 `starRadius` 正好占 `starScreenFill` 视口高的距离；
+ * - `fitDistance × maxCloseness`：拉近的上限，避免最外圈行星与标签被
+ *   大幅裁掉。手机竖屏用更保守的 0.8。
+ *
+ * 落点与「无动画进入」共用本函数，所以两条路径的姿态始终一致。
+ */
 export function resolveSystemCameraDistance(
   aspect: number,
   scale: number,
   fill?: number,
+  maxCloseness: number = OPERATIONS_SYSTEM.landingMaxCloseness,
 ): number {
-  return sceneCameraDistance({
+  const fitDistance = sceneCameraDistance({
     aspect,
     scale,
     orbitRadius: OPERATIONS_SYSTEM.planetOrbitMax,
@@ -1962,6 +2005,19 @@ export function resolveSystemCameraDistance(
     fill: fill ?? OPERATIONS_SYSTEM.cameraFill,
     minDistance: OPERATIONS_SYSTEM.cameraMinDistance,
   });
+  const tanHalf = Math.tan((GALAXY_CONFIG.camera.fovDeg * DEG) / 2);
+  const starDistance =
+    (OPERATIONS_SYSTEM.starRadius * Math.max(0.0001, scale))
+    / Math.max(0.0001, OPERATIONS_SYSTEM.starScreenFill * tanHalf);
+  const closeness = Number.isFinite(maxCloseness)
+    ? Math.min(1, Math.max(0.2, maxCloseness))
+    : OPERATIONS_SYSTEM.landingMaxCloseness;
+
+  return Math.max(
+    OPERATIONS_SYSTEM.cameraMinDistance,
+    starDistance,
+    fitDistance * closeness,
+  );
 }
 
 /** 地月视角：装下最外圈卫星，同时让行星占据足够大的画面。 */

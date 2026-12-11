@@ -789,6 +789,12 @@ export function createOperationsScene(options: {
   renderer.setSize(width, height, false);
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.setClearColor(new THREE.Color(palette.voidDeep), 1);
+  // 生产环境不在每次 program 链接后同步读编译日志（条目 72：冷启动
+  // 预热时 getProgramInfoLog/getShaderInfoLog 约 35ms）。开发环境保留，
+  // 着色器写错时仍能在控制台看到原因。
+  if (process.env.NODE_ENV === "production") {
+    renderer.debug.checkShaderErrors = false;
+  }
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
@@ -805,6 +811,16 @@ export function createOperationsScene(options: {
     mobile: quality.mobile,
   });
   let compositionScale = composition.scale;
+  /**
+   * 河系构图在屏幕上的整体上移（CSS 像素，ADR-130）。
+   *
+   * 相机会追着 `root.position` 走，所以只改 `centerY` 不会让画面移动；
+   * 这里把「中心从 0.5 抬到 0.42」换算成投影窗口的纵向偏移，再在
+   * `applyCamera` 里用 `setViewOffset` 应用。星系层 / 地月层归零，
+   * 转场期间按缓动淡入淡出，落点仍然是居中的恒星。
+   */
+  let riverLiftPx = 0;
+  let screenLiftPx = 0;
 
   const pivot = new THREE.Group();
   const root = new THREE.Group();
@@ -816,6 +832,7 @@ export function createOperationsScene(options: {
   const blackHole = new THREE.Group();
   const accretionSpin = new THREE.Group();
 
+  riverLiftPx = (composition.offsetY / Math.max(0.0001, composition.visibleHeight)) * height;
   root.position.set(composition.offsetX, composition.offsetY, 0);
   root.rotation.z = composition.rollRad;
   root.scale.setScalar(composition.scale);
@@ -838,6 +855,22 @@ export function createOperationsScene(options: {
   const fillLight = new THREE.DirectionalLight(rawColor(palette.coreWarm), 1.25);
   fillLight.position.set(0.6, 0.8, 1);
   scene.add(fillLight);
+  /**
+   * 恒星点光源常驻场景（ADR-130，条目 72）。
+   *
+   * 旧实现把 PointLight 挂在星系根节点上，进入星系时灯光数量从
+   * 0 变 1，Three 会为河系节点与行星 PBR 材质重编一组 program；
+   * 冷启动点击时实测一次 ~174ms 的 program 编译长任务。常驻一盏
+   * 强度为 0 的点光源，材质从首帧起就按「1 盏点光」编译，预热
+   * 只需处理新几何与自有着色器。
+   */
+  const starLight = new THREE.PointLight(
+    rawColor(palette.coreWarm),
+    0,
+    18,
+    1.6,
+  );
+  scene.add(starLight);
 
   /* ---------- 与首页同一套粒子层 ---------- */
   const arms = buildSpiralArms(quality.arms, palette);
@@ -1331,8 +1364,8 @@ export function createOperationsScene(options: {
     haloOuter.renderOrder = 7;
     starGroup.add(haloOuter);
 
-    const light = new THREE.PointLight(rawColor(nodeColors.accent), 7, 18, 1.6);
-    starGroup.add(light);
+    const light = starLight;
+    light.color.copy(rawColor(nodeColors.accent));
 
     const planets: PlanetVisual[] = [];
     for (let index = 0; index < count; index += 1) {
@@ -1568,6 +1601,7 @@ export function createOperationsScene(options: {
           viewWidth / Math.max(1, viewHeight),
           compositionScale,
           quality.mobile ? 0.78 : undefined,
+          quality.mobile ? OPERATIONS_SYSTEM.mobileLandingMaxCloseness : undefined,
         ),
         zoom: systemRig.zoom,
         yaw: systemRig.yaw,
@@ -1915,6 +1949,13 @@ export function createOperationsScene(options: {
   }
 
   function applyCamera(): void {
+    // 河系构图整体上移：等价的投影窗口往下裁一点，画面内容就往上走。
+    // 星系 / 地月层必须归零，恒星落点保持画布正中（ADR-130）。
+    if (screenLiftPx > 0.1) {
+      camera.setViewOffset(viewWidth, viewHeight, 0, screenLiftPx, viewWidth, viewHeight);
+    } else if (camera.view?.enabled) {
+      camera.clearViewOffset();
+    }
     camera.position.copy(cameraState.position);
     camera.lookAt(cameraState.look);
     camera.updateMatrixWorld(true);
@@ -1956,6 +1997,7 @@ export function createOperationsScene(options: {
           viewWidth / Math.max(1, viewHeight),
           compositionScale,
           quality.mobile ? 0.78 : undefined,
+          quality.mobile ? OPERATIONS_SYSTEM.mobileLandingMaxCloseness : undefined,
         ),
         zoom: systemRig.zoom,
         yaw: systemRig.yaw,
@@ -2045,8 +2087,7 @@ export function createOperationsScene(options: {
 
     const starScale = 1 - moonFocus * 0.985;
     system.starGroup.scale.setScalar(Math.max(0.012, starScale));
-    // 恒星变成远处小光点后，点光源仍留在原位给中心行星照明。
-    system.starLight.intensity = 7 * (1 - moonFocus * 0.2);
+    // 点光源常驻场景，强度在 render 里按「系统是否可见 / 地月聚焦」统一写。
 
     for (const entry of system.orbitFades) {
       entry.material.opacity = entry.base * (1 - moonFocus * 0.97);
@@ -2288,6 +2329,14 @@ export function createOperationsScene(options: {
 
     // 星系层在转场开始前就已建好：这里只决定它此刻可不可见。
     if (system) system.root.visible = systemShouldBeVisible();
+    // 常驻点光跟到恒星世界坐标；星系隐藏时强度归零，河系灯光数量不变。
+    if (system && system.root.visible) {
+      system.root.getWorldPosition(starWorld);
+      starLight.position.copy(starWorld);
+      starLight.intensity = 7 * (1 - moonFocus * 0.2);
+    } else {
+      starLight.intensity = 0;
+    }
 
     // 河系也要每帧跟目标：缩放 / 拖拽只改目标机位，由这里的阻尼平滑过渡。
     updateCameraTarget(false);
@@ -2299,6 +2348,11 @@ export function createOperationsScene(options: {
         Math.max(0, (performance.now() - levelFlight.startedAt) / levelFlight.durationMs),
       );
       const eased = easeInOutCubic(progress);
+      // 河系上移随转场淡出 / 淡入：进入星系时归零（恒星落点居中），
+      // 返回河系时在飞行过程中逐渐抬回 0.42 的构图。
+      screenLiftPx = levelFlight.target === "system"
+        ? riverLiftPx * (1 - eased)
+        : riverLiftPx * eased;
       const pose = resolveLevelPose(levelFlight.target, levelFlight.nodeIndex);
       flightToPosition.set(pose.position.x, pose.position.y, pose.position.z);
       flightToLook.set(pose.look.x, pose.look.y, pose.look.z);
@@ -2318,6 +2372,8 @@ export function createOperationsScene(options: {
         if (view.level === levelFlight.target) levelFlight = null;
       }
     } else if (animate) {
+      // 没有转场时，河系保持上移构图；星系 / 地月归零。
+      screenLiftPx = view.level === "river" ? riverLiftPx : 0;
       const halfLife = 240;
       cameraState.position.x = dampValue(
         cameraState.position.x,
@@ -2343,6 +2399,7 @@ export function createOperationsScene(options: {
       applyCamera();
     } else {
       // 静止帧（reduced-motion 交互 / 切层）直接落到目标：否则点了缩放画面不动。
+      screenLiftPx = view.level === "river" ? riverLiftPx : 0;
       cameraState.position.copy(cameraState.targetPosition);
       cameraState.look.copy(cameraState.targetLook);
       applyCamera();
@@ -2359,6 +2416,8 @@ export function createOperationsScene(options: {
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
     compositionScale = next.scale;
+    riverLiftPx = (next.offsetY / Math.max(0.0001, next.visibleHeight)) * nextHeight;
+    if (view.level !== "river") screenLiftPx = 0;
     root.position.set(next.offsetX, next.offsetY, 0);
     root.rotation.z = next.rollRad;
     root.scale.setScalar(next.scale);
@@ -2512,6 +2571,7 @@ export function createOperationsScene(options: {
     },
     dispose() {
       disposeSystem();
+      scene.remove(starLight);
       for (const layer of galaxyLayers) {
         layer.points.geometry.dispose();
         layer.material.dispose();

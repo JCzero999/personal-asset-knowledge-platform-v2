@@ -700,6 +700,8 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const [level, setLevel] = useState<Level>("river");
   /** 河系 ⇄ 星系相机的飞行方向；为 null 表示不在转场中（ADR-128）。 */
   const [flight, setFlight] = useState<{ dir: "in" | "out" } | null>(null);
+  /** 落点后的 200ms 覆层淡入：避免词云 / 标签整块瞬现被看成掉帧（ADR-130）。 */
+  const [settling, setSettling] = useState(false);
   const [nodeId, setNodeId] = useState<OperationsNodeId | null>(null);
   const [planetId, setPlanetId] = useState<string | null>(null);
   const [drawerSatelliteId, setDrawerSatelliteId] = useState<string | null>(null);
@@ -769,6 +771,8 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
   const flightRef = useRef(false);
   /** 悬停预热：指针在节点上停一下就把目标星系建好（条目 71）。 */
   const warmTimerRef = useRef<number | null>(null);
+  /** 落点覆层淡入计时；新一轮转场开始前必须清掉，避免两套动画打架。 */
+  const settleTimerRef = useRef<number | null>(null);
   /**
    * 转场刚结束的那一下，静止指针可能正好压在某个词上；先不弹 tooltip，
    * 等指针真的动过再恢复悬停，避免返回瞬间莫名多一个浮层（条目 71）。
@@ -935,7 +939,29 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   useEffect(() => () => {
     if (warmTimerRef.current) window.clearTimeout(warmTimerRef.current);
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
   }, []);
+
+  /**
+   * 冷启动兜底（ADR-130）：首帧之后先编译一个星系。PBR program 跨星系
+   * 共享，pointerdown 再预热目标星系时只剩几何与贴图上传，冷首进不会
+   * 偶尔顶到 33ms。用户点得比预编译更快时由 pointerdown 自己兜底。
+   */
+  useEffect(() => {
+    if (!hasFrame || stageMode !== "webgl" || prefersReducedMotion()) return;
+    const first = nodeById(OPERATIONS_NODE_IDS[0]);
+    if (!first) return;
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled || flightRef.current) return;
+      sceneRef.current?.warmSystem(0, first.planets.length);
+    };
+    const raf = window.requestAnimationFrame(() => window.requestAnimationFrame(warm));
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf);
+    };
+  }, [hasFrame, stageMode]);
 
   /** 指针真的动过之后才恢复词云悬停，转场结束那一下不弹旧 tooltip。 */
   useEffect(() => {
@@ -971,6 +997,24 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     }
   }, []);
 
+  /** 飞行落点后让新一层的覆层淡入，而不是整块瞬现。 */
+  const beginSettle = useCallback(() => {
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
+    setSettling(true);
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null;
+      setSettling(false);
+    }, 260);
+  }, []);
+
+  const cancelSettle = useCallback(() => {
+    if (settleTimerRef.current) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    setSettling(false);
+  }, []);
+
   const goRiver = useCallback(() => {
     if (flightRef.current) return;
     // 只在星系 → 河系这一层做转场；地月返回星系仍立即切。
@@ -984,15 +1028,17 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       return;
     }
     cancelWarm();
+    cancelSettle();
     clearHover();
     flightRef.current = true;
     setFlight({ dir: "out" });
     scene.startFlight("river", null, OPERATIONS_LEVEL_FLIGHT_MS, () => {
       flightRef.current = false;
       setFlight(null);
+      beginSettle();
       commitRiver();
     });
-  }, [canAnimateLevelChange, cancelWarm, clearHover, commitRiver, level]);
+  }, [beginSettle, canAnimateLevelChange, cancelSettle, cancelWarm, clearHover, commitRiver, level]);
 
   const openNode = useCallback((id: OperationsNodeId) => {
     if (flightRef.current) return;
@@ -1009,6 +1055,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
       return;
     }
     cancelWarm();
+    cancelSettle();
     clearHover();
     // 预热必须在动画开始前：建场景、编译材质、上传贴图都在这里完成。
     scene.warmSystem(nodeIndex, targetNode.planets.length);
@@ -1017,9 +1064,10 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
     scene.startFlight("system", nodeIndex, OPERATIONS_LEVEL_FLIGHT_MS, () => {
       flightRef.current = false;
       setFlight(null);
+      beginSettle();
       commitNode(id);
     });
-  }, [canAnimateLevelChange, cancelWarm, clearHover, commitNode, level]);
+  }, [beginSettle, canAnimateLevelChange, cancelSettle, cancelWarm, clearHover, commitNode, level]);
 
   const openPlanet = useCallback((id: string) => {
     if (flightRef.current) return;
@@ -1329,7 +1377,7 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
 
   return (
     <div
-      className={`og-galaxy is-${level}${flight ? ` is-flight is-flight-${flight.dir}` : ""}`}
+      className={`og-galaxy is-${level}${flight ? ` is-flight is-flight-${flight.dir}` : ""}${settling ? " is-settling" : ""}`}
       data-mobile-query={MOBILE_QUERY}
       data-level={level}
       data-flight={flight?.dir ?? ""}
@@ -1550,6 +1598,16 @@ export function OperationsGalaxy({ canWrite }: { canWrite: boolean }) {
                     "--og-node-glow": colors.accent,
                   } as CSSProperties}
                   aria-label={`${item.label}，${item.planets.length} 个星系`}
+                  onPointerDown={() => {
+                    // 冷启动直接点击时没有 hover 预热：按下就先同步建好
+                    // 目标星系，click 开始时飞行可以立刻起步（ADR-130）。
+                    if (flightRef.current) return;
+                    cancelWarm();
+                    const targetIndex = OPERATIONS_NODE_IDS.indexOf(item.id);
+                    if (targetIndex >= 0) {
+                      sceneRef.current?.warmSystem(targetIndex, item.planets.length);
+                    }
+                  }}
                   onPointerEnter={() => {
                     // 转场结束时指针可能正好停在节点上，浏览器会补一次
                     // pointerenter；和词云一样等到真正移动后再弹。

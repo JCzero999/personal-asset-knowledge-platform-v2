@@ -16799,6 +16799,46 @@ a.import-extract-item-name:hover {
   position: relative;
 }
 
+/* 飞行落点后覆层淡入（ADR-130）：词云 / 标签 / 工具栏在落点一次性挂载，
+   直接瞬现会被看成掉帧；用 200ms 淡入把这一下摊开。飞行期间 is-flight
+   的规则声明在后面，同优先级下优先于 is-settling。 */
+@keyframes og-settle-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.og-galaxy.is-settling .og-wordcloud,
+.og-galaxy.is-settling .og-word-tip,
+.og-galaxy.is-settling .og-wordcloud-caption,
+.og-galaxy.is-settling .og-river-hint,
+.og-galaxy.is-settling .og-toolbar,
+.og-galaxy.is-settling .og-bodies,
+.og-galaxy.is-settling .og-stage,
+.og-galaxy.is-settling .og-radar,
+.og-galaxy.is-settling .og-river-controls,
+.og-galaxy.is-settling .og-float-switch,
+.og-galaxy.is-settling .og-focus-scrim,
+.og-galaxy.is-settling .og-node {
+  animation: og-settle-in 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .og-galaxy.is-settling .og-wordcloud,
+  .og-galaxy.is-settling .og-word-tip,
+  .og-galaxy.is-settling .og-wordcloud-caption,
+  .og-galaxy.is-settling .og-river-hint,
+  .og-galaxy.is-settling .og-toolbar,
+  .og-galaxy.is-settling .og-bodies,
+  .og-galaxy.is-settling .og-stage,
+  .og-galaxy.is-settling .og-radar,
+  .og-galaxy.is-settling .og-river-controls,
+  .og-galaxy.is-settling .og-float-switch,
+  .og-galaxy.is-settling .og-focus-scrim,
+  .og-galaxy.is-settling .og-node {
+    animation: none;
+  }
+}
+
 /* 河系 ⇄ 星系连续转场（ADR-128，条目 70）：
    3D 画布由相机飞入 / 飞出，DOM 覆层先淡出，避免文字先瞬切。
    节点按钮的 opacity 由每帧投影内联写入，用动画盖住内联值。 */
