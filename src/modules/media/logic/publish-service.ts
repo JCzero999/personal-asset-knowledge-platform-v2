@@ -37,6 +37,7 @@ import { publishedToday, readMediaSettings } from "./settings-service";
 import {
   runEpisodeVisuals,
   visualFileExists,
+  visualPreviewProblems,
   type EpisodeVisualGenerator,
 } from "./visuals";
 
@@ -316,7 +317,11 @@ export async function publishEpisode(
     ? copies.filter((copy) => copyFilter.has(copy.id))
     : copies;
   const visualReason =
-    visual && (visual.status === "manual" || visual.status === "failed")
+    visual &&
+    (visual.status === "manual" ||
+      visual.status === "failed" ||
+      visual.status === "needs-source" ||
+      visual.status === "needs-review")
       ? visual.reason
       : null;
 
@@ -442,17 +447,26 @@ export async function publishEpisode(
         copy.platform === "wechat_mp" ||
         copy.platform === "douyin")
     ) {
+      const previewProblems =
+        visual.status === "built" || visual.status === "unchanged"
+          ? visualPreviewProblems(visual)
+          : [];
       const missingVisual =
-        visual.status === "manual" || visual.status === "failed"
-          ? visual.reason ?? "自动配图没有产出封面"
-          : !copy.coverPath || !visualFileExists(copy.coverPath)
-            ? `缺封面图：${platform.name}没有可用的 coverPath`
-            : copy.images.length < platform.imageMin
-              ? `缺正文图：${platform.name}至少需要 ${platform.imageMin} 张图`
-              : copy.platform === "wechat_mp" &&
-                  /\{\{(?:visual:)?(flow|data|quote)\}\}/.test(copy.body)
-                ? "正文还有未解析的图片占位"
-                : null;
+        visual.status === "manual" ||
+        visual.status === "failed" ||
+        visual.status === "needs-source" ||
+        visual.status === "needs-review"
+          ? visual.reason ?? "自动配图没有通过复核"
+          : previewProblems.length > 0
+            ? `配图预览自检没通过：${previewProblems[0]}`
+            : !copy.coverPath || !visualFileExists(copy.coverPath)
+              ? `缺封面图：${platform.name}没有可用的 coverPath`
+              : copy.images.length < platform.imageMin
+                ? `缺正文图：${platform.name}至少需要 ${platform.imageMin} 张图`
+                : copy.platform === "wechat_mp" &&
+                    /\{\{(?:visual:)?(flow|data|quote)\}\}/.test(copy.body)
+                  ? "正文还有未解析的图片占位"
+                  : null;
       if (missingVisual) {
         setCopyStatus(db, copy.id, {
           status: "manual",

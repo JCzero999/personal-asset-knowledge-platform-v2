@@ -9,7 +9,8 @@ import { mediaEpisodes } from "@/server/db/schema";
 /**
  * 知识包在自媒体运营里生成过的视觉图（ADR-077 产物）。
  *
- * 视频合成只读这些 PNG：cover / flow / data。文件缺失、清单损坏或路径越界
+ * 视频合成只读这些 PNG：cover / viewpoint / evidence / application / summary
+ *（旧清单里的 flow / data 也兼容）。文件缺失、清单损坏或路径越界
  * 时返回空数组，由合成链路改用渐变占位，不影响其它内容。
  *
  * 这是 media 模块对外的只读能力，经 `src/shared/contracts/media-visuals.ts`
@@ -28,8 +29,14 @@ export interface EpisodeVisualAsset {
 const VISUAL_ROOT = path.posix.join("data", "ops", "media-assets", "episodes");
 const KIND_PRIORITY: Record<string, number> = {
   cover: 0,
-  flow: 1,
-  data: 2,
+  viewpoint: 1,
+  evidence: 2,
+  application: 3,
+  summary: 4,
+  // 旧版清单的图型仍可读，保证历史知识包的视频合成不因升级断掉。
+  flow: 5,
+  data: 6,
+  quote: 7,
 };
 
 interface ManifestAsset {

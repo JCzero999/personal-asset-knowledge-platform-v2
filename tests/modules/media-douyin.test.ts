@@ -176,6 +176,10 @@ describe("抖音图文平台", () => {
           flowPath: null,
           secondaryPath: null,
           rendered: 0,
+          cards: [],
+          pointCount: 0,
+          review: null,
+          contentPaths: [],
         }),
       });
       expect(outcome.published).toBe(0);

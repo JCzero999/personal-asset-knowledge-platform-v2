@@ -293,6 +293,17 @@ export interface PrepareResult {
   refreshed: number;
   /** 本次生成文案的目标平台。页面用它说明「发到哪几个平台」。 */
   platforms: MediaPlatformId[];
+  /**
+   * 配图结果摘要。`needs-source` / `needs-review` 时页面要提示补素材或等复核，
+   * 不把没有通过复核的图放进发布流程。
+   */
+  visual: {
+    status: string;
+    reason: string | null;
+    pointCount: number;
+    cardCount: number;
+    review: { status: string; score: number; reviewer: string; reason: string } | null;
+  } | null;
 }
 
 /**
@@ -717,7 +728,8 @@ export async function prepareCopies(
 
   // 文案落库后再生成配图：Chrome 截图可能要几秒，不占用写事务。
   // 找不到 Chrome 只记 manual，不影响文案本身；页面刷新后仍能看到文案。
-  await runEpisodeVisuals(options.deps?.visuals, db, actor, episodeId, { now });
+  // 正文要点不足或图卡复核没过时，把状态和原因带回页面，供下一步补素材。
+  const visual = await runEpisodeVisuals(options.deps?.visuals, db, actor, episodeId, { now });
 
   return {
     episodeId,
@@ -725,6 +737,22 @@ export async function prepareCopies(
     created,
     refreshed,
     platforms: platforms.map((item) => item.id),
+    visual: visual
+      ? {
+          status: visual.status,
+          reason: visual.reason,
+          pointCount: visual.pointCount,
+          cardCount: visual.cards.length,
+          review: visual.review
+            ? {
+                status: visual.review.status,
+                score: visual.review.score,
+                reviewer: visual.review.reviewer,
+                reason: visual.review.reason,
+              }
+            : null,
+        }
+      : null,
   };
 }
 
