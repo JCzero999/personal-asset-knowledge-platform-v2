@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ValidationError } from "../../src/domain/errors";
 import {
+  createCollection,
   listCopies,
   listEpisodes,
   listPublishableAssets,
@@ -42,7 +43,34 @@ class FakeBridge implements MediaBridge {
   async publish(job: PublishJob): Promise<PublishResult> {
     this.calls.push(job);
     if (this.fail) throw new Error("桥接挂了");
-    return { ok: true, externalUrl: `https://example.com/${job.platform}/${job.jobId}` };
+    return {
+      ok: true,
+      externalUrl: `https://example.com/${job.platform}/${job.jobId}`,
+      contentManagement: {
+        collectionName: job.collectionName,
+        collectionId: job.collectionId,
+        collectionSelected: Boolean(job.collectionName),
+        filledFields: job.collectionName ? ["合集"] : [],
+        missingFields: [],
+        notes: [],
+      },
+    };
+  }
+}
+
+/** 这些用例关注发布链路，不关注合集匹配；给三个平台各登记能覆盖测试主题的合集。 */
+function seedCollections(db: DatabaseHandle["db"]): void {
+  for (const platform of ["xiaohongshu", "wechat_mp", "douyin"] as const) {
+    createCollection(db, actor, {
+      platform,
+      name: "简历与求职",
+      description: "简历写法与求职记录",
+    });
+    createCollection(db, actor, {
+      platform,
+      name: "资产",
+      description: "资产直接发布",
+    });
   }
 }
 
@@ -65,6 +93,7 @@ function withDb(run: (handle: DatabaseHandle) => Promise<void>): () => Promise<v
   return async () => {
     const handle = openDatabase({ file: ":memory:" });
     try {
+      seedCollections(handle.db);
       await run(handle);
     } finally {
       handle.close();

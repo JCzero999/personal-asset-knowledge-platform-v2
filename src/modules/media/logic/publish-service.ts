@@ -4,6 +4,16 @@ import { ValidationError } from "@/domain/errors";
 import { localDateKey } from "@/lib/commerce";
 import type { MediaPlatformId, MediaPublishMode } from "@/lib/media";
 import {
+  buildContentManagementResult,
+  collectionMissingNote,
+  formatContentManagementHint,
+  matchCollectionForCopy,
+  mergeContentManagement,
+  type CollectionMatchReason,
+  type ContentCollection,
+  type ContentManagementResult,
+} from "./content-management";
+import {
   sanitizeOutboundList,
   sanitizeOutboundText,
   type OutboundRemovalCategory,
@@ -101,6 +111,8 @@ export interface PublishResult {
   scrollToPublish?: boolean;
   /** 找元素失败时的页面快照路径，写进错误记录。 */
   snapshotPath?: string | null;
+  /** 发布前内容管理：合集、补齐字段与留空项（ADR-135）。 */
+  contentManagement?: ContentManagementResult;
 }
 
 export interface MediaBridge {
@@ -251,24 +263,79 @@ function setCopyStatus(
 }
 
 /**
- * 发布时确定合集：文案已有链接就用它；公众号还没链接时，
- * 若该平台只有一个合集就默认用它，保证「每篇公众号默认归入对应合集」。
- * 有多个合集又没有链接时不猜，留给人在页面上选。
+ * 发布前的内容管理（ADR-135）：先定合集，再算这次能用素材补齐哪些字段。
+ *
+ * 文案已经手动挂过合集就直接用；没有就按标题 / 主题 / 话题在已登记合集里匹配。
+ * 匹配不到、同分或平台一个合集都没有时返回 null，并在记录里写清怎么补，
+ * 不拿唯一合集硬顶，也不自动创建平台合集。
  */
-function resolvePublishCollection(
+function resolveContentManagement(
   db: AppDatabase,
   ownerSub: string,
   copy: CopyView,
-): { id: string; name: string; description: string | null } | null {
+  episode: { title: string; topicText: string | null },
+): {
+  collection: { id: string; name: string; description: string | null } | null;
+  result: ContentManagementResult;
+  reason: CollectionMatchReason;
+} {
+  const candidates: ContentCollection[] = listCollections(db, ownerSub, copy.platform).map(
+    (item) => ({ id: item.id, name: item.name, description: item.description }),
+  );
+  let collection: ContentCollection | null = null;
+  let reason: CollectionMatchReason = "no-collections";
+  let score = 0;
+
   if (copy.collectionId) {
-    const found = getCollectionOwned(db, ownerSub, copy.collectionId);
-    return { id: found.id, name: found.name, description: found.description };
+    try {
+      const found = getCollectionOwned(db, ownerSub, copy.collectionId);
+      if (found.platform === copy.platform) {
+        collection = { id: found.id, name: found.name, description: found.description };
+        reason = "existing";
+        score = 1;
+      }
+    } catch {
+      // 合集被删了：当作没挂，继续按本期内容匹配。
+    }
   }
-  if (copy.platform !== "wechat_mp") return null;
-  const all = listCollections(db, ownerSub, copy.platform);
-  return all.length === 1
-    ? { id: all[0].id, name: all[0].name, description: all[0].description }
-    : null;
+  if (!collection) {
+    const matched = matchCollectionForCopy(candidates, {
+      title: copy.title,
+      topicText: episode.topicText ?? episode.title,
+      tags: copy.tags,
+    });
+    collection = matched.collection;
+    reason = matched.reason;
+    score = matched.score;
+  }
+
+  const result = buildContentManagementResult(
+    {
+      platform: copy.platform,
+      title: copy.title,
+      body: copy.body,
+      tags: copy.tags,
+      hasMedia: copy.images.length > 0 || Boolean(copy.coverPath),
+      collectionName: collection?.name ?? null,
+      collectionSelected: false,
+    },
+    {
+      plannedCollection: Boolean(collection),
+      notes:
+        collection || reason === "existing"
+          ? []
+          : [
+              collectionMissingNote(copy.platform, {
+                candidates: candidates.map((item) => item.name),
+                title: copy.title,
+                reason,
+                score,
+              }),
+            ],
+    },
+  );
+  result.collectionId = collection?.id ?? null;
+  return { collection, result, reason };
 }
 
 export async function publishEpisode(
@@ -295,7 +362,7 @@ export async function publishEpisode(
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   // 先校验这一期归当前使用者；没有文案时 prepareCopies 还会再取一次。
-  getEpisode(db, actor.sub, episodeId);
+  const episode = getEpisode(db, actor.sub, episodeId);
   let copies = listCopies(db, episodeId);
   if (copies.length === 0) {
     await prepareCopies(db, actor, episodeId, { now });
@@ -542,11 +609,19 @@ export async function publishEpisode(
       updatedAt: nowIso,
     });
 
-    // 公众号默认归入对应合集；缺链接时补上，发布登记里才有合集名可查。
-    const collection = resolvePublishCollection(db, actor.sub, copy);
-    if (collection && copy.collectionId !== collection.id) {
-      setCopyStatus(db, copy.id, { collectionId: collection.id });
+    // 内容管理（ADR-135）：先按本期标题 / 主题 / 话题选合集，再补齐页面字段。
+    // 选不到合集就停在发布按钮前，不提交、不编造；文案上补写合集链接便于复查。
+    const contentPlan = resolveContentManagement(db, actor.sub, copy, episode);
+    const holdForContentManagement = contentPlan.collection === null;
+    if (contentPlan.collection && copy.collectionId !== contentPlan.collection.id) {
+      setCopyStatus(db, copy.id, { collectionId: contentPlan.collection.id });
     }
+
+    setCopyStatus(db, copy.id, {
+      status: "publishing",
+      error: null,
+      updatedAt: nowIso,
+    });
 
     try {
       const images = copy.images.length > 0
@@ -563,13 +638,29 @@ export async function publishEpisode(
         images,
         coverPath: copy.coverPath ?? images[0] ?? null,
         mediaPath: copy.mediaPath,
-        collectionId: collection?.id ?? null,
-        collectionName: collection?.name ?? null,
-        collectionDescription: collection?.description ?? null,
-        autoClick: effectiveMode === "auto",
-        mode: effectiveMode === "auto" ? "auto" : "draft",
+        collectionId: contentPlan.collection?.id ?? null,
+        collectionName: contentPlan.collection?.name ?? null,
+        collectionDescription: contentPlan.collection?.description ?? null,
+        // 合集没匹配上时即使策略是 auto 也只推到草稿，停在发布按钮前等人处理。
+        autoClick: effectiveMode === "auto" && !holdForContentManagement,
+        mode: effectiveMode === "auto" && !holdForContentManagement ? "auto" : "draft",
         precheckExisting,
       });
+      const contentManagement = mergeContentManagement(
+        contentPlan.result,
+        result.contentManagement,
+      );
+      const missingNote =
+        contentPlan.result.notes.find(
+          (note) => note.startsWith("合集缺失") || note.startsWith("合集未自动选择"),
+        ) ?? "合集缺失，请先在平台创建并登记合集";
+      const withHint = (base: string | null): string => {
+        const hint = formatContentManagementHint(contentManagement);
+        if (!base) return hint.slice(0, 300);
+        // 桥接已经带了「合集已选…已补…」时不再重复；其余情况补一句可核对的状态。
+        if (/合集已选：.*已补：/.test(base)) return base.slice(0, 300);
+        return `${base} ${hint}`.slice(0, 300);
+      };
 
       if (result.publishState === "unknown") {
         // 已提交但平台没给可判定信号：记「结果未知」，不冒充成功或失败。
@@ -577,9 +668,11 @@ export async function publishEpisode(
         setCopyStatus(db, copy.id, {
           status: "manual",
           externalUrl: result.externalUrl ?? copy.externalUrl,
-          error: isPublishUnknownNote(unknownMessage)
+          error: (isPublishUnknownNote(unknownMessage)
             ? unknownMessage
-            : `${PUBLISH_UNKNOWN_PREFIX}：${unknownMessage}`,
+            : `${PUBLISH_UNKNOWN_PREFIX}：${unknownMessage}`
+          ).slice(0, 300),
+          contentManagement: JSON.stringify(contentManagement),
           updatedAt: nowIso,
         });
         manual += 1;
@@ -592,19 +685,23 @@ export async function publishEpisode(
             platform: copy.platform,
             message: unknownMessage.slice(0, 300),
             snapshotPath: result.snapshotPath ?? null,
+            contentManagement,
           },
           createdAt: nowIso,
         });
-      } else if (result.manual || effectiveMode === "draft") {
-        // 草稿模式下即使桥接回了别的形态，也只记「等你点发布」，绝不写
+      } else if (result.manual || effectiveMode === "draft" || holdForContentManagement) {
+        // 草稿模式 / 合集缺失 / 桥接只填写：都只记「等你点发布」，绝不写
         // published / publishedAt，避免把「填好」误记成「已发」。
-        const message = result.manual
-          ? result.message ?? null
-          : "已推送到草稿，但桥接没有返回明确状态，请到页面确认后再点发布";
+        const message = holdForContentManagement
+          ? `${missingNote} 内容已填好，停在发布按钮前，本次未提交。`
+          : result.manual
+            ? result.message ?? null
+            : "已推送到草稿，但桥接没有返回明确状态，请到页面确认后再点发布";
         setCopyStatus(db, copy.id, {
           status: "manual",
           externalUrl: result.externalUrl ?? copy.externalUrl,
-          error: message,
+          error: withHint(message),
+          contentManagement: JSON.stringify(contentManagement),
           updatedAt: nowIso,
         });
         manual += 1;
@@ -614,15 +711,21 @@ export async function publishEpisode(
           externalUrl: result.externalUrl ?? null,
           error: null,
           publishedAt: nowIso,
+          contentManagement: JSON.stringify(contentManagement),
           updatedAt: nowIso,
         });
         published += 1;
       }
     } catch (error) {
       const message = safeError(error);
+      const failedContent = mergeContentManagement(contentPlan.result, null);
+      failedContent.notes = [
+        ...new Set([...failedContent.notes, "页面执行异常，内容管理未完成"]),
+      ];
       setCopyStatus(db, copy.id, {
         status: "failed",
         error: message,
+        contentManagement: JSON.stringify(failedContent),
         updatedAt: nowIso,
       });
       failed += 1;

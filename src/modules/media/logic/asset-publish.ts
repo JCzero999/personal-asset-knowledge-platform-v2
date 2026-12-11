@@ -20,6 +20,10 @@ import { readDivergence } from "./divergence";
 import { createEpisode, getEpisode } from "./episode-service";
 import { isRecord, readOptionalIso } from "./fields";
 import { isPublishUnknownNote } from "./publish-agent";
+import {
+  parseContentManagement,
+  type ContentManagementResult,
+} from "./content-management";
 import { publishEpisode, type MediaBridge, type PublishOutcome } from "./publish-service";
 
 /**
@@ -362,6 +366,8 @@ export interface RecentAssetPublish {
   divergence: MediaDivergence | null;
   externalUrl: string | null;
   error: string | null;
+  /** 发布前内容管理：合集、补齐字段与留空项（ADR-135）。 */
+  contentManagement: ContentManagementResult | null;
   publishAt: string | null;
   updatedAt: string;
 }
@@ -386,6 +392,7 @@ export function listRecentAssetPublishes(
       divergence: mediaCopies.divergence,
       externalUrl: mediaCopies.externalUrl,
       error: mediaCopies.error,
+      contentManagement: mediaCopies.contentManagement,
       publishAt: mediaEpisodes.publishAt,
       updatedAt: mediaCopies.updatedAt,
     })
@@ -409,6 +416,7 @@ export function listRecentAssetPublishes(
     status: row.status as MediaCopyStatus,
     divergence: (row.divergence ?? null) as MediaDivergence | null,
     assetId: row.assetId,
+    contentManagement: parseContentManagement(row.contentManagement),
   }));
 }
 

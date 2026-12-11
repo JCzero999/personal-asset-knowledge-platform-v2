@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  createCollection,
   createEpisode,
   latestLoginStatuses,
   listCopies,
@@ -230,7 +231,18 @@ class FakeBridge implements MediaBridge {
 
   async publish(job: PublishJob): Promise<PublishResult> {
     this.calls.push(job);
-    return { ok: true, externalUrl: `https://example.com/${job.platform}/${job.jobId}` };
+    return {
+      ok: true,
+      externalUrl: `https://example.com/${job.platform}/${job.jobId}`,
+      contentManagement: {
+        collectionName: job.collectionName,
+        collectionId: job.collectionId,
+        collectionSelected: Boolean(job.collectionName),
+        filledFields: job.collectionName ? ["合集"] : [],
+        missingFields: [],
+        notes: [],
+      },
+    };
   }
 }
 
@@ -248,6 +260,14 @@ describe("发布前登录预检", () => {
 
   beforeAll(() => {
     handle = openDatabase({ file: ":memory:" });
+    // 内容管理会先选合集；这些用例只关心登录拦截，先登记能覆盖标题的合集。
+    for (const platform of ["xiaohongshu", "douyin", "wechat_mp"] as const) {
+      createCollection(handle.db, actor, {
+        platform,
+        name: "拦截",
+        description: "发布前拦截与账号状态",
+      });
+    }
   });
 
   afterAll(() => {

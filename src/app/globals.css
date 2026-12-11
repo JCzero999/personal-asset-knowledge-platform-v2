@@ -9765,6 +9765,20 @@ a.object-main:hover small {
   margin-top: 2px;
 }
 
+.media-publish-cm {
+  display: grid;
+  gap: 1px;
+  margin-top: 4px;
+}
+
+.media-publish-cm .media-publish-sub.is-warn {
+  color: var(--warn-fg);
+}
+
+.media-publish-cm-cell {
+  min-width: 150px;
+}
+
 .media-publish-platform {
   min-width: 74px;
   white-space: nowrap;

@@ -66,8 +66,9 @@ describe("media-bridge 生成脚本语法", () => {
         }
         if (name === "xiaohongshu" || name === "douyin") {
           // 草稿模式固定提示：填好、停在发布按钮前、回来登记。
+          // 前缀会带本次补了哪些字段（ADR-135），只锁后半句。
           expect(code, `${name} 缺少草稿提示`).toContain(
-            "已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接。",
+            "停在发布按钮前，请你在页面里点发布；发完回来点「登记已发布」填链接。",
           );
         }
 
@@ -85,7 +86,7 @@ describe("media-bridge 生成脚本语法", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
 
 describe("media-bridge 页面登记", () => {

@@ -6,6 +6,7 @@ import {
   saveAutoReviewSettings,
 } from "../../src/modules/demand";
 import {
+  createCollection,
   createEpisode,
   dispatchDueEpisodes,
   listCopies,
@@ -39,7 +40,29 @@ class FakeBridge implements MediaBridge {
 
   async publish(job: PublishJob): Promise<PublishResult> {
     this.calls.push(job);
-    return { ok: true, externalUrl: `https://example.com/${job.platform}/${job.jobId}` };
+    return {
+      ok: true,
+      externalUrl: `https://example.com/${job.platform}/${job.jobId}`,
+      contentManagement: {
+        collectionName: job.collectionName,
+        collectionId: job.collectionId,
+        collectionSelected: Boolean(job.collectionName),
+        filledFields: job.collectionName ? ["合集"] : [],
+        missingFields: [],
+        notes: [],
+      },
+    };
+  }
+}
+
+/** 这些用例关注运营循环；给三个平台登记能覆盖测试主题的合集，避免内容管理拦发布。 */
+function seedCollections(db: DatabaseHandle["db"]): void {
+  for (const platform of ["xiaohongshu", "wechat_mp", "douyin"] as const) {
+    createCollection(db, actor, {
+      platform,
+      name: "简历与求职",
+      description: "简历写法与求职记录",
+    });
   }
 }
 
@@ -58,6 +81,7 @@ async function seedEpisode(
   title: string,
   publishAt?: string,
 ): Promise<string> {
+  seedCollections(handle.db);
   const episode = await createEpisode(handle.db, actor, {
     sourceKind: "free",
     title,

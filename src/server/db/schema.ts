@@ -1366,6 +1366,8 @@ export const mediaCopies = sqliteTable(
      */
     divergence: text("divergence"),
     collectionId: text("collection_id"),
+    /** 发布前内容管理结果（ADR-135）：合集、补齐字段与留空项的 JSON。 */
+    contentManagement: text("content_management"),
     coverPath: text("cover_path"),
     mediaPath: text("media_path"),
     status: text("status").notNull().default("draft"),

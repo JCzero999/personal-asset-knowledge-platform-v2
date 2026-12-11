@@ -95,7 +95,7 @@ describe("0049 内容抓取迁移", () => {
     const count = upgraded.sqlite
       .prepare("select count(*) as n from __drizzle_migrations")
       .get() as { n: number };
-    expect(count.n).toBe(53);
+    expect(count.n).toBe(54);
 
     insertContentItem(upgraded.sqlite);
     expect(
@@ -156,7 +156,7 @@ describe("0049 内容抓取迁移", () => {
     const count = again.sqlite
       .prepare("select count(*) as n from __drizzle_migrations")
       .get() as { n: number };
-    expect(count.n).toBe(53);
+    expect(count.n).toBe(54);
     again.close();
   });
 });
@@ -173,6 +173,6 @@ describe("0049 迁移文件存在", () => {
       tags.indexOf("0050_login_status"),
     );
     expect(tags).toContain("0051_cost_usage_single_source");
-    expect(journal.entries).toHaveLength(53);
+    expect(journal.entries).toHaveLength(54);
   });
 });

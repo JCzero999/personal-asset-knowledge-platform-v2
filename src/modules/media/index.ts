@@ -61,6 +61,7 @@ import {
   updateCollection,
   type CollectionView,
 } from "./logic/collection-service";
+import type { ContentManagementResult } from "./logic/content-management";
 import {
   createEpisode,
   getEpisode,
@@ -672,6 +673,7 @@ export type {
   CommentCollectResult,
   CommentSyncStatus,
   CommentSyncView,
+  ContentManagementResult,
   CopyView,
   DemandAssemblyDeps,
   DemandAssemblyOptions,
