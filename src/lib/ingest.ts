@@ -104,11 +104,32 @@ export const INGEST_DEFAULT_MAX_ASSESS = 20;
 /** 每次运行最多转多少条草稿。 */
 export const INGEST_DEFAULT_MAX_DRAFTS = 20;
 
-/** 标签新增上限：本流水线一次运行最多新建 3 个标签。 */
+/** 标签新增上限：每个草稿最多新建 3 个标签。 */
 export const INGEST_MAX_NEW_TAGS = 3;
+
+/** 标签新增的整轮安全上限：一次运行最多新建 12 个，避免标签爆炸。 */
+export const INGEST_MAX_NEW_TAGS_PER_RUN = 12;
 
 /** 分类新增上限：一次运行最多新建 1 个分类，先复用/合并相近词条。 */
 export const INGEST_MAX_NEW_CATEGORIES = 1;
+
+/**
+ * 不作为入库大类的旧内容形态 / 系统分类。
+ *
+ * `article`（文章）、`script`（音视频脚本）等是旧的作品形态；`github` 是
+ * 早期工具来源分类。入库应按工作台图谱里的大类（知识库 / 工具 / 项目 /
+ * 简历求职…）归类，不能再把内容形态当大类写进草稿。
+ */
+export const INGEST_EXCLUDED_CATEGORY_CODES = [
+  "article",
+  "script",
+  "course",
+  "live",
+  "consult",
+  "flomo",
+  "uncategorized",
+  "github",
+] as const;
 
 /** 同一来源同标题的去重窗口：7 天。 */
 export const INGEST_TITLE_DEDUPE_DAYS = 7;

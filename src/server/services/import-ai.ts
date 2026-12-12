@@ -212,6 +212,8 @@ export interface VocabularyBudget {
   newCategories: number;
   /** 覆盖默认标签上限（指定大类的作业放宽，见 ADR-036）。 */
   maxNewTags?: number;
+  /** 单个文件最多新建几个标签；不传 = 只受 maxNewTags 约束。 */
+  maxNewTagsPerItem?: number;
   /** 覆盖默认分类上限；入库流水线一次运行只允许新建 1 个。 */
   maxNewCategories?: number;
 }
@@ -296,6 +298,7 @@ export function planImportVocabulary(
   const existingTagLabels: string[] = [];
   const newTagLabels: string[] = [];
   const maxNewTags = budget.maxNewTags ?? IMPORT_MAX_NEW_TAGS;
+  const maxNewTagsPerItem = budget.maxNewTagsPerItem ?? Number.POSITIVE_INFINITY;
   const tagByNormalized = new Map(existing.tags.map((tag) => [tag.normalized, tag]));
 
   for (const rawTag of classification.tags) {
@@ -310,6 +313,11 @@ export function planImportVocabulary(
 
     if (classification.confidence < IMPORT_VOCABULARY_MIN_CONFIDENCE) {
       notes.push(`标签「${rawTag}」置信度不足，未新建`);
+      continue;
+    }
+
+    if (newTagLabels.length >= maxNewTagsPerItem) {
+      notes.push(`本篇已新建 ${maxNewTagsPerItem} 个标签，不再新建「${rawTag}」`);
       continue;
     }
 

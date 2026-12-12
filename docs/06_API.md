@@ -3738,7 +3738,7 @@ curl -s -X PUT $BASE/api/settings/import \
 
 ### 18.3 桥接 `POST /ingest/collect`（127.0.0.1，Bearer `MEDIA_BRIDGE_TOKEN`）
 
-只接受 `github_trending` 或 `hf_papers`，body `{ "source": "...", "limit": 1–30 }`。在独立只读 Space `read-ingest` 打开公开页，返回 `{ ok, items[], skipped?, reason?, proxy? }`；每项含 `title / url / summary / author / publishedAt / signals`。桥接未启动、页面要求登录或改版时返回 `skipped` 与原因，不伪造数据。该路径在平台暂停映射里归入 `radar` 范围。
+只接受 `github_trending` 或 `hf_papers`，body `{ "source": "...", "limit": 1–30 }`。在独立只读 Space `read-ingest` 打开公开页，返回 `{ ok, items[], skipped?, reason?, proxy? }`；每项含 `title / url / summary / author / publishedAt / signals`。GitHub Trending 的 `title` 固定为 `owner/repo` 全名，`/sponsors/...` 等非仓库链接会被跳过。桥接未启动、页面要求登录或改版时返回 `skipped` 与原因，不伪造数据。该路径在平台暂停映射里归入 `radar` 范围。
 
 ### 18.4 手工与调度
 
