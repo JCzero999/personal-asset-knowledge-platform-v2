@@ -20,8 +20,11 @@ export {
 } from "./logic/collect";
 export {
   buildIngestDraftDescription,
+  classifyIngestItemForDraft,
   convertIngestItemToDraft,
   type ConvertIngestResult,
+  type IngestDraftClassification,
+  type ResolvedCategory,
 } from "./logic/convert";
 export {
   capIngestChars,
@@ -70,6 +73,17 @@ export {
   runIngest,
   type RunIngestOptions,
 } from "./logic/pipeline";
+export {
+  IngestRepairError,
+  pickSponsorRepo,
+  repairIngestDrafts,
+  sponsorOwnerFromUrl,
+  type IngestDraftFields,
+  type RepairIngestDraftItemView,
+  type RepairIngestDraftsOptions,
+  type RepairIngestDraftsReport,
+  type SponsorRepoCandidate,
+} from "./logic/repair";
 export {
   ingestCollectTriggerLabel,
   parseIngestCollectTime,
