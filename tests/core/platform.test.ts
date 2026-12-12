@@ -58,6 +58,7 @@ describe("平台壳", () => {
       "model-cost",
       "ai-news",
       "capture",
+      "ingest",
     ]);
     expect(seen).toEqual([
       "content",
@@ -74,6 +75,7 @@ describe("平台壳", () => {
       "model-cost",
       "ai-news",
       "capture",
+      "ingest",
     ]);
   });
 
@@ -115,6 +117,8 @@ describe("平台壳", () => {
       "ai-news.latest",
       "capture.fetch",
       "capture.convert",
+      "ingest.daily",
+      "ingest.run",
     ]);
 
     const tools = collectModuleTools(listModules());

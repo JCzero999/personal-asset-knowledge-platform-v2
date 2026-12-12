@@ -379,6 +379,13 @@
       "when": 1798081200000,
       "tag": "0053_content_management",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1798167600000,
+      "tag": "0054_ingest_pipeline",
+      "breakpoints": true
     }
   ]
 }

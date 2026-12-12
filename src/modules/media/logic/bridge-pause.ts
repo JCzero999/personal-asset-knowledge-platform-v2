@@ -45,6 +45,7 @@ export function bridgeScopeForRoute(url: string | undefined): PlatformScope | nu
       return "metrics";
     case "/radar/collect":
     case "/capture/wechat":
+    case "/ingest/collect":
       return "radar";
     case "/model-cost/usage":
       return "cost";

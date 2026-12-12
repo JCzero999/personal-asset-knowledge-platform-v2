@@ -2,7 +2,7 @@ import {
   IMPORT_MAX_NEW_TAGS,
   IMPORT_VOCABULARY_MIN_CONFIDENCE,
 } from "../../domain/import";
-import { normalizeTag } from "../../domain/vocabulary";
+import { normalizeCategory, normalizeTag } from "../../domain/vocabulary";
 import type { ActorContext } from "../authz";
 import type { AppDatabase } from "../db/client";
 import type { AssetAiDeps } from "./asset-ai";
@@ -52,6 +52,8 @@ export interface TaggingOptions {
   allowNewTags?: boolean;
   /** 覆盖单次允许新建的标签上限；缺省 IMPORT_MAX_NEW_TAGS。 */
   maxNewTags?: number;
+  /** 覆盖单次允许新建的分类上限；缺省 IMPORT_MAX_NEW_CATEGORIES。 */
+  maxNewCategories?: number;
   /** 词表预算里已经用掉的标签 / 分类数（批量导入的作业级累计）。 */
   usedNewTags?: number;
   usedNewCategories?: number;
@@ -67,6 +69,11 @@ export interface TaggingOptions {
    * 不做词表删除；生成知识包用它挡掉「批量导入」这类流程 / 系统标签。
    */
   excludedTagLabels?: readonly string[];
+  /**
+   * 模型建议的新分类 / 标签与现有词条相近时，先复用/合并到现有词条，
+   * 再走新建流程。默认关闭，保持批量导入原有语义。
+   */
+  mergeSimilarVocabulary?: boolean;
 }
 
 export interface TaggingResult {
@@ -90,6 +97,8 @@ export interface TaggingResult {
   needsManualConfirm: boolean;
   createdCategories: Array<{ code: string; label: string }>;
   createdTags: string[];
+  /** 相近词条复用记录：from=模型建议，to=实际使用的词条；不删除旧词条。 */
+  similarityMerges: Array<{ kind: "category" | "tag"; from: string; to: string }>;
 }
 
 function degradedResult(reason: string, classification: ImportClassification | null = null): TaggingResult {
@@ -107,6 +116,7 @@ function degradedResult(reason: string, classification: ImportClassification | n
     needsManualConfirm: false,
     createdCategories: [],
     createdTags: [],
+    similarityMerges: [],
   };
 }
 
@@ -184,6 +194,43 @@ export async function classifyAndTag(
     normalized: row.normalized,
   }));
 
+  const similarityMerges: TaggingResult["similarityMerges"] = [];
+  const similarityNotes: string[] = [];
+
+  if (options.mergeSimilarVocabulary === true) {
+    const activeCategoryOptions = categoryOptions.filter((row) => row.state === "active");
+    const categoryHit = classification.category
+      ? findSimilarLabel(classification.category, activeCategoryOptions, 0.8)
+      : null;
+    if (categoryHit) {
+      const from = classification.category!;
+      if (normalizeCategory(from) !== categoryHit.normalized) {
+        similarityMerges.push({ kind: "category", from, to: categoryHit.label });
+        similarityNotes.push(`分类「${from}」与现有「${categoryHit.label}」相近，复用现有分类`);
+      }
+      classification = { ...classification, category: categoryHit.label };
+    }
+
+    const mergedTags: string[] = [];
+    for (const rawTag of classification.tags) {
+      const normalized = normalizeTag(rawTag);
+      const exact = tagOptions.find((row) => row.normalized === normalized);
+      if (exact) {
+        mergedTags.push(exact.label);
+        continue;
+      }
+      const similar = findSimilarLabel(rawTag, tagOptions, 0.6);
+      if (similar) {
+        similarityMerges.push({ kind: "tag", from: rawTag, to: similar.label });
+        similarityNotes.push(`标签「${rawTag}」与现有「${similar.label}」相近，复用现有标签`);
+        mergedTags.push(similar.label);
+      } else {
+        mergedTags.push(rawTag);
+      }
+    }
+    classification = { ...classification, tags: dedupeByNormalized(mergedTags) };
+  }
+
   const plan = planImportVocabulary(
     classification,
     { categories: categoryOptions, tags: tagOptions },
@@ -191,10 +238,13 @@ export async function classifyAndTag(
       newTags: options.usedNewTags ?? 0,
       newCategories: options.usedNewCategories ?? 0,
       ...(options.maxNewTags !== undefined ? { maxNewTags: options.maxNewTags } : {}),
+      ...(options.maxNewCategories !== undefined
+        ? { maxNewCategories: options.maxNewCategories }
+        : {}),
     },
   );
 
-  const notes = [...plan.notes];
+  const notes = [...similarityNotes, ...plan.notes];
 
   // 分类：允许新建才建；不允许时把模型建议的新分类降级为「没命中」。
   let categoryCode = plan.categoryCode;
@@ -284,7 +334,65 @@ export async function classifyAndTag(
     needsManualConfirm: plan.needsManualConfirm,
     createdCategories,
     createdTags,
+    similarityMerges,
   };
+}
+
+function compactLabel(label: string): string {
+  return normalizeTag(label).replace(/[\s\-_·/（）()【】\[\]「」]+/g, "");
+}
+
+function bigramDice(a: string, b: string): number {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const grams = (value: string) => {
+    const out: string[] = [];
+    for (let index = 0; index < value.length - 1; index += 1) {
+      out.push(value.slice(index, index + 2));
+    }
+    return out;
+  };
+  const left = grams(a);
+  const right = new Set(grams(b));
+  let overlap = 0;
+  for (const gram of left) if (right.has(gram)) overlap += 1;
+  return (2 * overlap) / (left.length + right.size);
+}
+
+/**
+ * 词条相似度：完全一致 / 包含关系 / 中文按字 Jaccard / 其它按二元组 Dice。
+ * 只用于「新建前先看能不能复用」，不删除或改写已有词条。
+ */
+function labelSimilarity(left: string, right: string): number {
+  const a = compactLabel(left);
+  const b = compactLabel(right);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))) return 0.9;
+
+  if (/[\u4e00-\u9fff]/.test(a + b) && a.length >= 2 && b.length >= 2) {
+    const leftChars = new Set(Array.from(a));
+    const rightChars = new Set(Array.from(b));
+    let overlap = 0;
+    for (const char of leftChars) if (rightChars.has(char)) overlap += 1;
+    const jaccard = overlap / (leftChars.size + rightChars.size - overlap);
+    if (jaccard >= 0.6) return jaccard;
+  }
+
+  return bigramDice(a, b);
+}
+
+function findSimilarLabel<T extends { label: string }>(
+  raw: string,
+  options: readonly T[],
+  threshold: number,
+): T | null {
+  let best: { row: T; score: number } | null = null;
+  for (const row of options) {
+    const score = labelSimilarity(raw, row.label);
+    if (score >= threshold && (!best || score > best.score)) best = { row, score };
+  }
+  return best?.row ?? null;
 }
 
 function dedupeByNormalized(labels: readonly string[]): string[] {

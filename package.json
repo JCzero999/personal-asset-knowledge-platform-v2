@@ -18,6 +18,7 @@
     "media:check": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts --check",
     "media:login": "node node_modules/tsx/dist/cli.mjs scripts/media-bridge.mts --login",
     "ops:loop": "node node_modules/tsx/dist/cli.mjs scripts/ops-loop.mts",
+    "ingest:run": "node node_modules/tsx/dist/cli.mjs scripts/ingest-run.mts",
     "ops:pause": "node node_modules/tsx/dist/cli.mjs scripts/ops-pause.mts",
     "ops:autostart": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops-autostart.ps1",
     "ops:autostart:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops-autostart.ps1 -CheckOnly",

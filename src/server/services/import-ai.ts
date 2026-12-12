@@ -212,6 +212,8 @@ export interface VocabularyBudget {
   newCategories: number;
   /** 覆盖默认标签上限（指定大类的作业放宽，见 ADR-036）。 */
   maxNewTags?: number;
+  /** 覆盖默认分类上限；入库流水线一次运行只允许新建 1 个。 */
+  maxNewCategories?: number;
 }
 
 export interface ImportVocabularyPlan {
@@ -275,9 +277,10 @@ export function planImportVocabulary(
         `分类「${rawCategory}」需要 ${percent(IMPORT_CATEGORY_MIN_CONFIDENCE)} 以上置信度才能新建（当前 ${percent(classification.confidence)}）`,
       );
       needsManualConfirm = true;
-    } else if (budget.newCategories >= IMPORT_MAX_NEW_CATEGORIES) {
+    } else if (budget.newCategories >= (budget.maxNewCategories ?? IMPORT_MAX_NEW_CATEGORIES)) {
+      const maxNewCategories = budget.maxNewCategories ?? IMPORT_MAX_NEW_CATEGORIES;
       notes.push(
-        `本次已新建 ${IMPORT_MAX_NEW_CATEGORIES} 个分类，不再新建「${rawCategory}」`,
+        `本次已新建 ${maxNewCategories} 个分类，不再新建「${rawCategory}」`,
       );
     } else {
       const problem = categoryLabelProblem(rawCategory);

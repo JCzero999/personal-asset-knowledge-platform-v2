@@ -8,6 +8,7 @@ import { contentManifest } from "@/modules/content/manifest";
 import { deliveryManifest } from "@/modules/delivery/manifest";
 import { demandManifest } from "@/modules/demand/manifest";
 import { graphManifest } from "@/modules/graph/manifest";
+import { ingestManifest } from "@/modules/ingest/manifest";
 import { mediaManifest } from "@/modules/media/manifest";
 import { modelCostManifest } from "@/modules/model-cost/manifest";
 import { radarManifest } from "@/modules/radar/manifest";
@@ -15,7 +16,7 @@ import { studioManifest } from "@/modules/studio/manifest";
 import { structureManifest } from "@/modules/structure/manifest";
 import { videoManifest } from "@/modules/video/manifest";
 
-/** 阶段 3 的四个模块，加上阶段 5 之后的需求、生成、交付、自媒体运营、选题雷达、结构模板、AI 热点与内容抓取。顺序不是运行时依赖。 */
+/** 阶段 3 的四个模块，加上阶段 5 之后的需求、生成、交付、自媒体运营、选题雷达、结构模板、AI 热点、内容抓取与内容入库。顺序不是运行时依赖。 */
 export const PLATFORM_MODULES = [
   contentManifest,
   assetManifest,
@@ -31,6 +32,7 @@ export const PLATFORM_MODULES = [
   modelCostManifest,
   aiNewsManifest,
   captureManifest,
+  ingestManifest,
 ] as const;
 
 let registered = false;

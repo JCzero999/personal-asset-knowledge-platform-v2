@@ -19,6 +19,7 @@ import { runDemandCollectTick } from "../src/modules/demand";
 import { runKeywordCloudTick, runRadarCollectTick } from "../src/modules/radar";
 import { runAiNewsCollectTick } from "../src/modules/ai-news";
 import { runCaptureCollectTick } from "../src/modules/capture";
+import { readIngestEnabled, runIngestTick } from "../src/modules/ingest";
 import {
   collectOwnComments,
   createLoginProbe,
@@ -520,6 +521,49 @@ async function tickOnce(): Promise<void> {
       }
     }
 
+    // 内容入库（ADR-136）：每天本地 07:00 后抓 AI Hot / GitHub Trending /
+    // HF Papers 各一次，去重、AI 初判、转外库资产草稿并接入既有评分队列。
+    // AI Hot 跟 news 范围，GitHub / HF 走桥接跟 radar 范围；都暂停时整轮跳过。
+    let ingest: unknown = null;
+    const ingestEnabled = readIngestEnabled(handle.db);
+    if (!ingestEnabled) {
+      ingest = { status: "skipped", reason: "内容入库每日开关关闭" };
+      console.log(stamp(), "内容入库每日开关关闭，跳过");
+    } else if (newsPaused && radarPaused) {
+      ingest = { status: "skipped", reason: "AI 热点与内容采集范围均已暂停" };
+      console.log(stamp(), "AI 热点与内容采集范围均已暂停，跳过内容入库");
+    } else {
+      try {
+        const result = await runIngestTick(handle.db, ownerActor, {
+          allowAihot: !newsPaused,
+          allowBrowser: !radarPaused,
+        });
+        if (result) {
+          ingest = {
+            status: result.status,
+            fetched: result.fetched,
+            inserted: result.inserted,
+            duplicates: result.duplicates,
+            passed: result.passed,
+            rejected: result.rejected,
+            news: result.news,
+            drafted: result.drafted,
+            failed: result.failed,
+            reason: result.reason,
+          };
+          console.log(
+            stamp(),
+            "内容入库：",
+            result.status,
+            `抓取 ${result.fetched} / 新增 ${result.inserted} / 去重 ${result.duplicates} / 通过 ${result.passed} / 新闻池 ${result.news} / 转草稿 ${result.drafted}`,
+          );
+        }
+      } catch (error) {
+        console.log(stamp(), "内容入库失败：", error);
+        ingest = { status: "failed", reason: String(error).slice(0, 200) };
+      }
+    }
+
     let media: unknown = null;
     if (mediaPaused) {
       media = {
@@ -880,6 +924,7 @@ async function tickOnce(): Promise<void> {
       aiNews,
       keywordCloud,
       capture,
+      ingest,
       media,
       assembly,
       comments,

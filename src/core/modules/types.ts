@@ -33,7 +33,8 @@ export interface ModuleManifest {
     | "video"
     | "model-cost"
     | "ai-news"
-    | "capture";
+    | "capture"
+    | "ingest";
   title: string;
   summary: string;
   /** 没有首页导航的模块（需求主题）省略。首页四项不从这里自动增长。 */
