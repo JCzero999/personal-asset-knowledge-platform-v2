@@ -9,7 +9,7 @@ import {
 import { sanitizeOutboundText } from "@/lib/outbound-sanitizer";
 import type { ActorContext } from "@/server/authz";
 import type { AppDatabase } from "@/server/db/client";
-import { objectTags, objects, tags } from "@/server/db/schema";
+import { ingestItems, objectTags, objects, tags } from "@/server/db/schema";
 import { SqliteObjectRepository } from "@/server/repositories/sqlite-object-repository";
 import { writeAudit } from "@/server/services/audit-service";
 import type { AssetAiDeps } from "@/shared/contracts/asset-ai";
@@ -249,7 +249,7 @@ interface CategorySyncInput {
   nowIso: string;
 }
 
-/** 只同步本流水线创建的外库草稿；返回旧分类，审计里可据此改回。 */
+/** 只同步 `ingest_items.draft_object_id` 指向的本流水线草稿；返回旧分类，审计里可据此改回。 */
 function syncIngestDraftCategory(
   db: AppDatabase,
   actor: ActorContext,
@@ -265,11 +265,13 @@ function syncIngestDraftCategory(
       shared: sql<number>`count(distinct ${tags.id})`,
     })
     .from(objects)
+    .innerJoin(ingestItems, eq(ingestItems.draftObjectId, objects.id))
     .innerJoin(objectTags, eq(objectTags.objectId, objects.id))
     .innerJoin(tags, eq(tags.id, objectTags.tagId))
     .where(
       and(
         eq(objects.ownerSub, actor.sub),
+        eq(ingestItems.ownerSub, actor.sub),
         eq(objects.type, "asset"),
         eq(objects.library, "external"),
         eq(objects.source, "imported"),

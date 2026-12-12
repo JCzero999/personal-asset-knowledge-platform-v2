@@ -514,6 +514,22 @@ describe("内容入库：转草稿与生命周期接入", () => {
     handle.sqlite
       .prepare("insert into object_tags (object_id, tag_id) values (?, ?), (?, ?)")
       .run("obj-prior", tagOne, "obj-prior", tagTwo);
+    handle.sqlite
+      .prepare(
+        `insert into ingest_items (id, owner_sub, source, url, url_key, title, title_hash,
+           summary, body_text, fetched_at, status, destination, ai_status, draft_object_id,
+           created_at, updated_at)
+         values ('ingest-prior', ?, 'aihot', 'https://example.com/prior',
+           'https://example.com/prior', '一篇旧草稿', ?, '', '', ?, 'draft', 'asset',
+           'passed', 'obj-prior', ?, ?)`,
+      )
+      .run(
+        actor.sub,
+        "c".repeat(64),
+        NOW.toISOString(),
+        NOW.toISOString(),
+        NOW.toISOString(),
+      );
 
     await runIngest(handle.db, actor, {
       trigger: "manual",
