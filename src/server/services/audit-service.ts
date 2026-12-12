@@ -194,6 +194,7 @@ export const AUDIT_ACTIONS = [
   "ingest.run",
   "ingest.settings",
   "ingest.item.draft",
+  "ingest.repair",
   "ingest.vocabulary",
   "ingest.category.sync",
   "authz.denied",

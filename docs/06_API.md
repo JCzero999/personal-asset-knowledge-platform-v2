@@ -3744,4 +3744,5 @@ curl -s -X PUT $BASE/api/settings/import \
 
 - `npm run ingest:run -- --dry-run`：只抓取与统计，不写库、不调模型；`--limit N` 控制每源条数。
 - `npm run ingest:run`：真实入库、AI 初判、转草稿、入评分队列；需要主人 sub（`OPS_OWNER_SUB` 或 `--owner`）与本机桥接 / 已绑定大模型。
+- `npm run ingest:run -- --repair-drafts --owner SUB [--repo owner/repo]`：只修复该 owner 下历史 `status=draft / destination=asset` 的入库草稿——赞助位标题 `Sponsor`（或尚非 `owner/repo`）、旧形态分类、空标签。分类与标签走与新建草稿相同的规则；每条写 `ingest.repair` 审计，整轮写 `trigger=manual` 的 `ingest_runs` 与 `ingest.run` 审计。目标仓库 URL 已被独立条目占用时保留原赞助 URL 并在审计记 `duplicateOf`，不抢唯一键、不改其他资产。`--repo` 只用于赞助位解析失败时的显式兜底；不能与 `--dry-run` 同用。
 - 自动调度在既有 `ops-loop` 内：本地时间过 `INGEST_COLLECT_TIME`（默认 `07:00`）且当天没跑过才跑一次；开关 `settings.ingest:daily_enabled` 默认开。不新增常驻进程。

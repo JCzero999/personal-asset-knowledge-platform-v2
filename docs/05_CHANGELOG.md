@@ -1,3 +1,12 @@
+## 2026-12-13（内容入库：历史草稿受审计修复 `--repair-drafts`）
+
+- 问题：新分类 / 标签规则上线前已落库的草稿留有旧值——GitHub 赞助位标题仍是 `Sponsor`、HF 论文分类仍是 `article`、部分标签为空。直接改库不可回溯，也不符合「只动入库草稿」的边界。
+- 新增 `npm run ingest:run -- --repair-drafts --owner SUB [--repo owner/repo]`：只扫描该 owner 下 `status=draft / destination=asset / draft_object_id` 非空的入库记录；只修标题是 `Sponsor` 或不是 `owner/repo` 的赞助位、分类命中旧形态、对象或条目标签为空这三类；其余只计未变。分类与标签复用与新建草稿完全相同的 `classifyIngestItemForDraft`（真实大类、复用优先、每篇最多 3 个新标签）。
+- 赞助位通过 GitHub Trending 公开源按摘要解析真实仓库；解析不唯一时失败并保留原值，`--repo` 可显式兜底。目标仓库 URL 已被另一条独立入库记录占用时，不抢占唯一键、不改那条记录：旧草稿保留原赞助 URL，只改标题 / 分类 / 标签，审计记 `duplicateOf`；标题已是 `owner/repo` 后不再重复解析。
+- 每条修复写 `ingest.repair` 审计（before / after、变更字段、`undo` 撤销值），整轮写 `trigger=manual` 的 `ingest_runs` 与 `ingest.run` 审计，状态与检查 / 修复 / 未变 / 失败计数可见；不删行、不碰非草稿资产、词表或生命周期任务。
+- 真实库验证：备份 `data/app.db.bak-2026-12-12T17-49-05-201Z-repair`。第一轮 `partial`，修复 HF「Preserving Task Principles in Recursive Self-Play」：分类 `article` → `c-pjnm64qj`（知识库），标签 `[]` → 强化学习 / 模型训练 / 多智能体协作；Sponsor 因目标仓库已有独立条目失败。第二轮 `ok`：检查 7、修复 1、未变 6、失败 0，Sponsor 对象与入库条目标题 `Sponsor` → `mksglu/context-mode`、分类 `github` → `c-qz1mn23n`（工具）、标签重判后仍为编码代理 / 上下文优化 / 本地插件（顺序归一），URL 保留 `https://github.com/sponsors/mksglu`，审计 `duplicateOf=01M9NNPA8N7WMX7PJX7KS6NHJ1`。前后快照对比：objects / ingest_items 各只变这两条对应行，object_tags、tags、categories、sync_jobs、lifecycle_jobs 无变化，新增 1 条 ingest_runs 与 2 条审计。
+- 验证：`tsc --noEmit` 通过；`tests/modules/ingest-repair.test.ts` 3 条通过（含 URL 冲突与二次幂等）；全量 Vitest 167 文件 / 1827 条通过（3 文件 / 6 条 skipped），lint 0 error（21 条既有 warning）。不发布、不碰闲鱼、不删数据、不新增常驻进程、不开始阶段 6。
+
 ## 2026-12-13（内容入库 P1：三源只读采集 → 新闻 / 常青分流 → 资产草稿 / ADR-136）
 
 - 新增独立模块 `src/modules/ingest/` 与迁移 `0054_ingest_pipeline.sql`：`ingest_items` 存三个固定源的公开条目、初判结果与去向（`asset / news / archive`），`ingest_runs` 存每源抓取 / 去重 / 通过 / 新闻池 / 转草稿计数；只增不删，不存 HTML、Cookie、登录态或账号编号。

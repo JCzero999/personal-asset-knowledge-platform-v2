@@ -19,6 +19,7 @@ import {
   TAGGING_MIN_CONFIDENCE,
   classifyAndTag,
   findSimilarLabel,
+  type TaggingResult,
 } from "@/server/services/tagging-service";
 import { listCategories, listVocabulary } from "@/server/services/vocabulary-service";
 
@@ -48,7 +49,7 @@ const INGEST_TAG_EXTRA_RULES = [
 
 const EXCLUDED_CATEGORY_CODES = new Set<string>(INGEST_EXCLUDED_CATEGORY_CODES);
 
-interface ResolvedCategory {
+export interface ResolvedCategory {
   code: string;
   label: string;
   /** 模型/旧逻辑给出了旧形态分类，这里改到了真实大类或兜底分类。 */
@@ -199,29 +200,41 @@ export interface ConvertIngestResult {
   syncedObjects: Array<{ objectId: string; previousCategoryCode: string | null }>;
 }
 
-export async function convertIngestItemToDraft(
+export interface IngestDraftClassification {
+  tagging: TaggingResult;
+  category: ResolvedCategory;
+  tagLabels: string[];
+  /** 模型没给标签时，从正文命中的现有标签兜底结果。 */
+  fallbackTags: string[];
+  notes: string[];
+}
+
+/**
+ * 分类 + 标签决策，转草稿与历史修复共用。
+ *
+ * 只把真实大类交给模型；标签优先复用现有词条；模型不可用时仍返回结果，
+ * 由调用方决定是否接受兜底分类。
+ */
+export async function classifyIngestItemForDraft(
   db: AppDatabase,
   actor: ActorContext,
   item: PassedIngestItem,
   deps: AssetAiDeps = {},
-  now: Date = new Date(),
   options: ConvertIngestOptions = {},
-): Promise<ConvertIngestResult> {
-  const nowIso = now.toISOString();
+): Promise<IngestDraftClassification> {
   const pointsText = item.aiKeyPoints.map((point) => `- ${point}`).join("\n");
   const eligible = eligibleCategories(db);
   // 没有真实大类时给一个不可能命中的占位，让模型按内容新建；
   // 不能传空数组（会被 classifyAndTag 当成「全部分类」而放回旧形态）。
-  const categoryScope = eligible.length > 0 ? eligible.map((row) => row.label) : ["（暂无可复用大类）"];
+  const categoryScope =
+    eligible.length > 0 ? eligible.map((row) => row.label) : ["（暂无可复用大类）"];
 
   const tagging = await classifyAndTag(
     db,
     actor,
     {
       filename: item.title,
-      text: preview(
-        [item.title, item.summary, pointsText].filter(Boolean).join("\n"),
-      ),
+      text: preview([item.title, item.summary, pointsText].filter(Boolean).join("\n")),
       // 只把真实大类交给模型；旧内容形态不再参与选择。
       categoryScope,
       topicTags: false,
@@ -250,10 +263,25 @@ export async function convertIngestItemToDraft(
       ? fallbackTagLabels(db, item, EXCLUDED_PROCESS_TAG_LABELS)
       : [];
   const tagLabels = tagging.tagLabels.length > 0 ? tagging.tagLabels : fallbackTags;
-  const vocabularyNotes = [...tagging.notes];
+  const notes = [...tagging.notes];
   if (fallbackTags.length > 0) {
-    vocabularyNotes.push(`模型未给可用标签，按正文复用现有标签：${fallbackTags.join("、")}`);
+    notes.push(`模型未给可用标签，按正文复用现有标签：${fallbackTags.join("、")}`);
   }
+
+  return { tagging, category, tagLabels, fallbackTags, notes };
+}
+
+export async function convertIngestItemToDraft(
+  db: AppDatabase,
+  actor: ActorContext,
+  item: PassedIngestItem,
+  deps: AssetAiDeps = {},
+  now: Date = new Date(),
+  options: ConvertIngestOptions = {},
+): Promise<ConvertIngestResult> {
+  const nowIso = now.toISOString();
+  const { tagging, category, tagLabels, fallbackTags, notes: vocabularyNotes } =
+    await classifyIngestItemForDraft(db, actor, item, deps, options);
 
   const description = buildIngestDraftDescription(item);
   const object = await new SqliteObjectRepository(db).create({

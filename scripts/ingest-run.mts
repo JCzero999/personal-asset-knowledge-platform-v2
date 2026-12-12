@@ -7,12 +7,14 @@
  *   npm run ingest:run -- --limit 5         每个源最多取 5 条
  *   npm run ingest:run -- --min-score 70    初判通过线
  *   npm run ingest:run -- --owner <sub>     指定主人 sub（默认读 OPS_OWNER_SUB）
+ *   npm run ingest:run -- --repair-drafts --owner <sub>
+ *                                            只修复历史 status=draft 草稿
  *
  * 不新增常驻进程；真实运行需要本机桥接（9400）与已绑定大模型。
  */
 import { openDatabase } from "../src/server/db/client";
 import { resolveOwnerActor } from "../src/modules/media";
-import { runIngest } from "../src/modules/ingest";
+import { repairIngestDrafts, runIngest } from "../src/modules/ingest";
 import type { ActorContext } from "../src/server/authz";
 
 try {
@@ -23,17 +25,36 @@ try {
 
 interface CliOptions {
   dryRun: boolean;
+  repairDrafts: boolean;
   owner: string | null;
   limit: number | null;
   minScore: number | null;
+  repoOverrides: string[];
 }
 
 function parseArgs(argv: string[]): CliOptions {
-  const options: CliOptions = { dryRun: false, owner: null, limit: null, minScore: null };
+  const options: CliOptions = {
+    dryRun: false,
+    repairDrafts: false,
+    owner: null,
+    limit: null,
+    minScore: null,
+    repoOverrides: [],
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--dry-run") {
       options.dryRun = true;
+      continue;
+    }
+    if (arg === "--repair-drafts") {
+      options.repairDrafts = true;
+      continue;
+    }
+    if (arg === "--repo") {
+      const value = argv[index + 1]?.trim();
+      if (value) options.repoOverrides.push(value);
+      index += 1;
       continue;
     }
     if (arg === "--owner") {
@@ -57,8 +78,11 @@ function parseArgs(argv: string[]): CliOptions {
       console.log(
         [
           "npm run ingest:run -- [--dry-run] [--limit N] [--min-score N] [--owner SUB]",
+          "npm run ingest:run -- --repair-drafts --owner SUB [--repo owner/repo]",
           "  --dry-run   只抓取与统计，不写库、不调模型",
-          "  --limit N   每个源最多取多少条（默认 10）",
+          "  --repair-drafts  修复历史 status=draft 草稿（写 ingest.repair 审计与 ingest_runs）",
+          "  --repo owner/repo  赞助位解析失败时的显式仓库兜底",
+          "  --limit N   每个源最多取多少条（默认 10）；修复时最多处理 N 条草稿",
           "  --min-score N  初判通过线（默认 60）",
           "  --owner SUB 主人 sub；默认读 OPS_OWNER_SUB",
         ].join("\n"),
@@ -90,6 +114,34 @@ async function main(): Promise<void> {
         throw new Error("没有指定主人：设置 OPS_OWNER_SUB 或加 --owner <sub>");
       }
       actor = resolveOwnerActor(handle.db, owner);
+    }
+
+    if (options.repairDrafts) {
+      if (options.dryRun) {
+        throw new Error("--repair-drafts 不支持 --dry-run；它本来就会写审计与修复记录");
+      }
+      const report = await repairIngestDrafts(handle.db, actor, {
+        limit: options.limit ?? undefined,
+        repoOverrides: options.repoOverrides,
+      });
+      console.log("");
+      console.log(
+        `历史草稿修复：${report.status} · 检查 ${report.checked} · 修复 ${report.repaired} · 未变 ${report.unchanged} · 失败 ${report.failed}`,
+      );
+      for (const item of report.items) {
+        if (item.status === "repaired" && item.after) {
+          console.log(
+            `- 修复 ${item.itemId} → ${item.objectId}：标题「${item.before.title}」→「${item.after.title}」，分类 ${item.before.categoryCode ?? "null"} → ${item.after.categoryCode}，标签 [${item.before.tags.join("、")}] → [${item.after.tags.join("、")}]`,
+          );
+        } else if (item.status === "failed") {
+          console.log(`- 失败 ${item.itemId}：${item.reason ?? "未知原因"}`);
+        } else {
+          console.log(`- 未变 ${item.itemId}：${item.objectId}`);
+        }
+      }
+      console.log(`运行记录：${report.runId}`);
+      process.exitCode = report.failed > 0 ? 1 : 0;
+      return;
     }
 
     const report = await runIngest(handle.db, actor, {
