@@ -101,17 +101,37 @@ function classificationJson(): string {
 function fakeChat(
   score = 80,
   resolveKind?: (userPrompt: string) => "news" | "evergreen",
+  classify?: (userPrompt: string) => string,
 ) {
   return async ({ system, user }: { system: string; user: string }) => {
     if (system.includes("内容筛选员")) {
       const kind = resolveKind?.(user) ?? "evergreen";
       return assessmentJson(score, kind);
     }
-    return classificationJson();
+    return classify ? classify(user) : classificationJson();
   };
 }
 
+const DEFAULT_AI_NEWS_ITEMS: Array<Record<string, unknown>> = [
+  {
+    id: "ai-1",
+    title: "AI 产品发布与工作方法",
+    summary: "一条 AI 热点摘要",
+    source: { name: "示例来源" },
+    links: {
+      aihot: "https://aihot.news/items/ai-1",
+      original: "https://example.com/ai-1",
+    },
+    publishedAt: "2026-12-13T01:00:00.000Z",
+    discoveredAt: "2026-12-13T01:05:00.000Z",
+    category: "ai-products",
+    score: 90,
+  },
+];
+
 class FakeAiNewsClient implements AiNewsHttpClient {
+  constructor(private readonly items: Array<Record<string, unknown>> = DEFAULT_AI_NEWS_ITEMS) {}
+
   async get(url: string): Promise<AiNewsHttpResponse> {
     if (url.includes("hot-topics") || url === AI_NEWS_HOT_URL) {
       return { status: 200, etag: null, json: { items: [] } };
@@ -119,24 +139,7 @@ class FakeAiNewsClient implements AiNewsHttpClient {
     return {
       status: 200,
       etag: null,
-      json: {
-        items: [
-          {
-            id: "ai-1",
-            title: "AI 产品发布与工作方法",
-            summary: "一条 AI 热点摘要",
-            source: { name: "示例来源" },
-            links: {
-              aihot: "https://aihot.news/items/ai-1",
-              original: "https://example.com/ai-1",
-            },
-            publishedAt: "2026-12-13T01:00:00.000Z",
-            discoveredAt: "2026-12-13T01:05:00.000Z",
-            category: "ai-products",
-            score: 90,
-          },
-        ],
-      },
+      json: { items: this.items },
     };
   }
 }
@@ -500,6 +503,167 @@ describe("内容入库：转草稿与生命周期接入", () => {
     expect(vocabAudit?.detail).toContain("求职面试");
   });
 
+  it("大类只从真实工作台分类里选，旧内容形态不进入模型范围", async () => {
+    handle.sqlite.prepare("delete from categories").run();
+    const legacyCode = seedCategory(handle, "旧文章形态", "article");
+    const toolsCode = seedCategory(handle, "工具");
+    seedTag(handle, "AI Agent");
+    let classifyPrompt = "";
+
+    await runIngest(handle.db, actor, {
+      trigger: "manual",
+      now: NOW,
+      aihotClient: new FakeAiNewsClient(),
+      bridgeClient: null,
+      deps: {
+        chat: async ({ system, user }: { system: string; user: string }) => {
+          if (system.includes("内容筛选员")) return assessmentJson(90);
+          classifyPrompt = user;
+          return JSON.stringify({
+            title: "",
+            category: "工具",
+            tags: ["AI Agent"],
+            confidence: 0.95,
+            summary: "分类范围测试。",
+          });
+        },
+        model: "fake",
+      },
+      perSource: 10,
+      maxAssess: 10,
+      maxDrafts: 10,
+      minScore: 60,
+    });
+
+    expect(classifyPrompt).toContain("工具");
+    expect(classifyPrompt).not.toContain("旧文章形态");
+    const asset = handle.db.select().from(objects).all()[0];
+    expect(asset?.categoryCode).toBe(toolsCode);
+    expect(asset?.categoryCode).not.toBe(legacyCode);
+  });
+
+  it("两条草稿各自都有标签，前一条不会耗尽整轮新标签预算", async () => {
+    const report = await runIngest(handle.db, actor, {
+      trigger: "manual",
+      now: NOW,
+      aihotClient: new FakeAiNewsClient([
+        {
+          id: "ai-a",
+          title: "第一篇：可复用的 Agent 工作系统",
+          summary: "第一篇摘要",
+          source: { name: "示例来源" },
+          links: {
+            aihot: "https://aihot.news/items/ai-a",
+            original: "https://example.com/ai-a",
+          },
+          publishedAt: "2026-12-13T01:00:00.000Z",
+          category: "ai-products",
+          score: 90,
+        },
+        {
+          id: "ai-b",
+          title: "第二篇：可复用的个人知识库方法",
+          summary: "第二篇摘要",
+          source: { name: "示例来源" },
+          links: {
+            aihot: "https://aihot.news/items/ai-b",
+            original: "https://example.com/ai-b",
+          },
+          publishedAt: "2026-12-13T02:00:00.000Z",
+          category: "ai-products",
+          score: 90,
+        },
+      ]),
+      bridgeClient: null,
+      deps: {
+        chat: fakeChat(90, undefined, (user) =>
+          JSON.stringify({
+            title: "",
+            category: "求职",
+            tags: user.includes("第一篇")
+              ? ["甲一", "甲二", "甲三"]
+              : ["乙一", "乙二", "乙三"],
+            confidence: 0.95,
+            summary: "标签预算测试。",
+          }),
+        ),
+        model: "fake",
+      },
+      perSource: 10,
+      maxAssess: 10,
+      maxDrafts: 10,
+      minScore: 60,
+    });
+
+    expect(report.drafted).toBe(2);
+    const rows = listIngestItems(handle.db, actor.sub, { limit: 10 });
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.tags).toHaveLength(3);
+    expect(handle.db.select().from(tags).all()).toHaveLength(6);
+  });
+
+  it("已有标签按 normalized 匹配复用，不重复新建", async () => {
+    seedTag(handle, "Resume Screening");
+
+    await runIngest(handle.db, actor, {
+      trigger: "manual",
+      now: NOW,
+      aihotClient: new FakeAiNewsClient(),
+      bridgeClient: null,
+      deps: {
+        chat: fakeChat(90, undefined, () =>
+          JSON.stringify({
+            title: "",
+            category: "求职",
+            tags: ["resume screening"],
+            confidence: 0.95,
+            summary: "标签复用测试。",
+          }),
+        ),
+        model: "fake",
+      },
+      perSource: 10,
+      maxAssess: 10,
+      maxDrafts: 10,
+      minScore: 60,
+    });
+
+    const row = listIngestItems(handle.db, actor.sub, { limit: 10 })[0];
+    expect(row?.tags).toEqual(["Resume Screening"]);
+    expect(handle.db.select().from(tags).all()).toHaveLength(1);
+  });
+
+  it("模型没给标签时按正文复用现有标签，保证回写", async () => {
+    seedTag(handle, "产品");
+
+    await runIngest(handle.db, actor, {
+      trigger: "manual",
+      now: NOW,
+      aihotClient: new FakeAiNewsClient(),
+      bridgeClient: null,
+      deps: {
+        chat: fakeChat(90, undefined, () =>
+          JSON.stringify({
+            title: "",
+            category: "求职",
+            tags: [],
+            confidence: 0.95,
+            summary: "标签兜底测试。",
+          }),
+        ),
+        model: "fake",
+      },
+      perSource: 10,
+      maxAssess: 10,
+      maxDrafts: 10,
+      minScore: 60,
+    });
+
+    const row = listIngestItems(handle.db, actor.sub, { limit: 10 })[0];
+    expect(row?.tags).toContain("产品");
+    expect(handle.db.select().from(tags).all()).toHaveLength(1);
+  });
+
   it("新建分类后按共同标签回溯已有入库草稿，并保留旧分类", async () => {
     const tagOne = seedTag(handle, "resume-screening");
     const tagTwo = seedTag(handle, "interview-method");
@@ -514,6 +678,22 @@ describe("内容入库：转草稿与生命周期接入", () => {
     handle.sqlite
       .prepare("insert into object_tags (object_id, tag_id) values (?, ?), (?, ?)")
       .run("obj-prior", tagOne, "obj-prior", tagTwo);
+    handle.sqlite
+      .prepare(
+        `insert into ingest_items (id, owner_sub, source, url, url_key, title, title_hash,
+           summary, body_text, fetched_at, status, destination, ai_status, draft_object_id,
+           created_at, updated_at)
+         values ('ingest-prior', ?, 'aihot', 'https://example.com/prior',
+           'https://example.com/prior', '一篇旧草稿', ?, '', '', ?, 'draft', 'asset',
+           'passed', 'obj-prior', ?, ?)`,
+      )
+      .run(
+        actor.sub,
+        "c".repeat(64),
+        NOW.toISOString(),
+        NOW.toISOString(),
+        NOW.toISOString(),
+      );
 
     await runIngest(handle.db, actor, {
       trigger: "manual",

@@ -52,6 +52,8 @@ export interface TaggingOptions {
   allowNewTags?: boolean;
   /** 覆盖单次允许新建的标签上限；缺省 IMPORT_MAX_NEW_TAGS。 */
   maxNewTags?: number;
+  /** 单个文件/草稿最多新建几个标签；入库流水线用它把 3 个上限落到每篇。 */
+  maxNewTagsPerItem?: number;
   /** 覆盖单次允许新建的分类上限；缺省 IMPORT_MAX_NEW_CATEGORIES。 */
   maxNewCategories?: number;
   /** 词表预算里已经用掉的标签 / 分类数（批量导入的作业级累计）。 */
@@ -238,6 +240,9 @@ export async function classifyAndTag(
       newTags: options.usedNewTags ?? 0,
       newCategories: options.usedNewCategories ?? 0,
       ...(options.maxNewTags !== undefined ? { maxNewTags: options.maxNewTags } : {}),
+      ...(options.maxNewTagsPerItem !== undefined
+        ? { maxNewTagsPerItem: options.maxNewTagsPerItem }
+        : {}),
       ...(options.maxNewCategories !== undefined
         ? { maxNewCategories: options.maxNewCategories }
         : {}),
@@ -382,7 +387,7 @@ function labelSimilarity(left: string, right: string): number {
   return bigramDice(a, b);
 }
 
-function findSimilarLabel<T extends { label: string }>(
+export function findSimilarLabel<T extends { label: string }>(
   raw: string,
   options: readonly T[],
   threshold: number,

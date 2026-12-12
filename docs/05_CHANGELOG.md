@@ -3,9 +3,9 @@
 - 新增独立模块 `src/modules/ingest/` 与迁移 `0054_ingest_pipeline.sql`：`ingest_items` 存三个固定源的公开条目、初判结果与去向（`asset / news / archive`），`ingest_runs` 存每源抓取 / 去重 / 通过 / 新闻池 / 转草稿计数；只增不删，不存 HTML、Cookie、登录态或账号编号。
 - AI Hot 复用现有公开 JSON 接口；GitHub Trending 与 HF Papers 走本机桥接新增的 `POST /ingest/collect`，在独立只读 Space `read-ingest` 用 ego 浏览器打开公开页，不登录、不互动、不发布。桥接不可用时如实跳过并写原因。
 - AI 初判增加 `contentKind`（`news / evergreen`）与判断依据：新闻只进新闻池，分数再高也不转资产；只有 evergreen 且达到阈值才转外库资产草稿，再进入既有生命周期评分队列。
-- 大类与标签可新增：先按相似度复用 / 合并现有词条，一次运行最多新建 1 个分类、3 个标签；新建分类后按共同标签回溯仍为未分类的入库草稿；`ingest.vocabulary` / `ingest.category.sync` 审计保留旧值，`/admin/ingest` 可查词表变更。
+- 大类与标签可新增：分类只从工作台真实大类里选，排除 `article` / `github` 等旧内容形态；标签先按 normalized / 相似度复用现有词条，模型没给标签时从正文命中的现有标签兜底回写。新建上限为一次运行最多 1 个分类、每个草稿最多 3 个新标签（整轮安全上限 12 个）；新建分类后按共同标签回溯仍为未分类的入库草稿；`ingest.vocabulary` / `ingest.category.sync` 审计保留旧值，`/admin/ingest` 可查词表变更。GitHub Trending 解析跳过 `/sponsors/...` 赞助位，标题统一用 `owner/repo`。
 - `ops-loop` 每天默认 07:00 后跑一次，开关在 `settings.ingest:daily_enabled`；手工 `npm run ingest:run -- --dry-run` 只抓取与统计。新增 `/admin/ingest` 页与 `GET/POST /api/admin/ingest`，不改首页入口。
-- 真实验证：用临时桥接 9401（不复用主桥接进程）跑一次只读 dry-run，AI Hot / GitHub Trending / HF Papers 各取到 3 条；`tests/modules/ingest.test.ts` 13 条通过；全量 166 文件 / 1820 条通过（6 skipped），lint 0 error，typecheck 通过。
+- 真实验证：用临时桥接 9401（不复用主桥接进程）跑一次只读 dry-run，AI Hot / GitHub Trending / HF Papers 各取到 3 条；主人用主桥接 9400 跑 `--limit 3 --owner gdv8t04dw4ca`，抓取 9、新增 7、去重 2、新闻池 5、草稿 2。复核修复后 `tests/modules/ingest.test.ts` 17 条通过（新增旧分类排除、两篇标签预算、normalized 复用、正文标签兜底）；全量 166 文件 / 1824 条通过（6 skipped），lint 0 error，typecheck 通过。
 - 不发布、不操作发布页、不碰闲鱼、不改 media 发布逻辑、不新增常驻进程。
 
 ## 2026-12-11（发布前统一内容管理：选对合集、补齐字段、小红书真选话题）

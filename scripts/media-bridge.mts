@@ -3578,19 +3578,41 @@ ${egoTabsSource({
       const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
       const nodes = [...document.querySelectorAll("article.Box-row")];
       const out = [];
+      // 赞助位链接是 /sponsors/xxx，不是仓库；只认 h2/h1 里的 /owner/repo，
+      // 标题直接用 owner/repo，不再从链接文字取（赞助位文字就是 "Sponsor"）。
+      const reservedOwners = new Set([
+        "sponsors",
+        "topics",
+        "collections",
+        "login",
+        "orgs",
+        "settings",
+        "marketplace",
+      ]);
       for (const node of nodes) {
         if (out.length >= maxItems) break;
-        const link = node.querySelector("h2 a, h1 a, a[href^='/']");
-        const href = link ? link.getAttribute("href") || "" : "";
-        if (!href || href.split("/").filter(Boolean).length < 2) continue;
-        let url = "";
+        const link = node.querySelector("h2 a[href], h1 a[href]");
+        if (!link) continue;
+        const href = link.getAttribute("href") || "";
+        if (!href) continue;
+        let pathname = "";
         try {
-          url = new URL(href, location.origin).toString();
+          pathname = new URL(href, location.origin).pathname;
         } catch {
           continue;
         }
-        const title = clean(link.textContent).replace(/\\s*\\/\\s*/g, " / ");
-        if (title.length < 2) continue;
+        const parts = pathname.split("/").filter(Boolean);
+        if (parts.length !== 2) continue;
+        const [owner, repo] = parts;
+        if (!owner || !repo || reservedOwners.has(owner.toLowerCase())) continue;
+        let title = "";
+        let url = "";
+        try {
+          title = decodeURIComponent(owner) + "/" + decodeURIComponent(repo);
+          url = new URL("/" + owner + "/" + repo, location.origin).toString();
+        } catch {
+          continue;
+        }
         const summaryEl = node.querySelector("p");
         const summary = clean(summaryEl ? summaryEl.textContent : "").slice(0, 4000);
         const languageEl = node.querySelector('[itemprop="programmingLanguage"]');
