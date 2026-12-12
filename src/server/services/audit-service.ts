@@ -191,5 +191,10 @@ export const AUDIT_ACTIONS = [
   "demand.topic.create",
   "demand.topic.review",
   "demand.topic.collect",
+  "ingest.run",
+  "ingest.settings",
+  "ingest.item.draft",
+  "ingest.vocabulary",
+  "ingest.category.sync",
   "authz.denied",
 ] as const;

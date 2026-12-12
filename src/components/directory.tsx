@@ -262,18 +262,19 @@ export const OPERATIONS_HOME = {
   href: "/admin/operations",
 } as const;
 
-/** 六个运营列表入口的顺序（ADR-128）：素材类入口在前，
+/** 运营列表入口的顺序（ADR-128 / ADR-136）：素材类入口在前，
  * 河系视图单独放在最上面；只改顺序，路径与页面内容不动。 */
 export const ADMIN_OPERATIONS = [
   { label: "AI 热点", href: "/admin/ai-news" },
   { label: "内容抓取", href: "/admin/capture" },
+  { label: "内容入库", href: "/admin/ingest" },
   { label: "需求主题", href: "/admin/demand-topics" },
   { label: "生成知识包", href: "/admin/generated-packs" },
   { label: "交付与经营", href: "/admin/delivery" },
   { label: "自媒体运营", href: "/admin/media" },
 ] as const;
 
-/** 当前路径是否属于「运营」（河系首页 + 六项，含生成知识包详情）。 */
+/** 当前路径是否属于「运营」（河系首页 + 七个列表入口，含生成知识包详情）。 */
 export function isAdminOperationsPath(path: string): boolean {
   return (
     path === OPERATIONS_HOME.href
@@ -284,7 +285,7 @@ export function isAdminOperationsPath(path: string): boolean {
 }
 
 /**
- * 第二列「运营」目录：只在六个运营页使用。
+ * 第二列「运营」目录：只在七个运营列表页使用。
  * 仍是 `.directory` 版式，但不再重复页头大标题、描述与分组头（ADR-128），
  * 只保留菜单项与当前项高亮；系统目录同样处理。
  */

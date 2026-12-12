@@ -73,6 +73,7 @@ import {
   resolveRadarTarget,
   type RadarSourceConfig,
 } from "../src/modules/radar/logic/adapters";
+import type { IngestCollectResult } from "../src/lib/ingest";
 import { structureExtractSource } from "../src/modules/structure/logic/features";
 import {
   publishAgentSource,
@@ -104,8 +105,10 @@ const EGO = process.env.EGO_BROWSER_BIN || "ego-browser";
 const SPACE_XIAOHONGSHU = "media-publish-xiaohongshu";
 const SPACE_DOUYIN = "media-publish-douyin";
 const SPACE_WECHAT_MP = "media-publish-wechat_mp";
+/** 公开内容只读采集专用 Space（ADR-136）；不放发布页，读完备注关闭。 */
+const SPACE_INGEST = "read-ingest";
 const SPACE = SPACE_WECHAT_MP;
-const MEDIA_SPACES = [SPACE_XIAOHONGSHU, SPACE_DOUYIN, SPACE_WECHAT_MP] as const;
+const MEDIA_SPACES = [SPACE_XIAOHONGSHU, SPACE_DOUYIN, SPACE_WECHAT_MP, SPACE_INGEST] as const;
 
 /** 平台 → Space。不属于小红书 / 抖音的只读任务统一落 media-publish-wechat_mp。 */
 function mediaSpaceFor(platform: string | null | undefined): string {
@@ -3509,11 +3512,210 @@ ${egoTabsSource({
     emit({ ok: true, items });
   }
 } catch (error) {
-  if (task) await th.handOff().catch(() => {});
+  if (task && th) await th.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取公开页面失败：" + String(error).slice(0, 200) });
   process.exit(0);
 }
 `;
+
+/* ---------------- 内容入库：三个 AI 源只读采集（ADR-136） ---------------- */
+
+interface IngestSourceConfig {
+  source: "github_trending" | "hf_papers";
+  entryUrl: string;
+}
+
+const INGEST_SOURCES: Record<"github_trending" | "hf_papers", IngestSourceConfig> = {
+  github_trending: {
+    source: "github_trending",
+    entryUrl: "https://github.com/trending?since=daily",
+  },
+  hf_papers: {
+    source: "hf_papers",
+    entryUrl: "https://huggingface.co/papers",
+  },
+};
+
+/**
+ * 在只读 Space 里打开公开页面，取回条目。
+ *
+ * GitHub 读 trending 列表的 article.Box-row；HF 先在同一页面里读公开
+ * `/api/daily_papers` JSON（标题 / 摘要 / 点赞 / 作者），读不到再退回
+ * 页面上的论文链接。不登录、不点赞、不关注、不点任何按钮。
+ */
+const INGEST_SCRIPT = (config: IngestSourceConfig, limit: number) => `
+const cfg = ${JSON.stringify(config)};
+const limit = ${JSON.stringify(limit)};
+const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
+// tsx 的 keepNames 会给序列化函数加上 __name 包装；ego 脚本里补一个空实现。
+const __name = (fn) => fn;
+let task;
+try {
+${spaceOwnershipSource({
+  space: SPACE_INGEST,
+  emit: "emit",
+  actionLabel: "采集公开内容",
+  skipKind: "skipped",
+  field: "reason",
+  declareTask: false,
+})}
+${egoTabsSource({
+  space: SPACE_INGEST,
+  role: "readonly",
+  source: "ingest:" + config.source,
+  registryFile: tabRegistryFor(SPACE_INGEST),
+  maxTabs: TAB_LIMIT,
+})}
+
+  const page = (await th.acquire({ url: cfg.entryUrl, role: "readonly" })).page;
+  await page.goto(cfg.entryUrl, { timeout: 60000 });
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(1500);
+
+  let items = [];
+  if (cfg.source === "github_trending") {
+    items = await page.evaluate((maxItems) => {
+      const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+      const nodes = [...document.querySelectorAll("article.Box-row")];
+      const out = [];
+      for (const node of nodes) {
+        if (out.length >= maxItems) break;
+        const link = node.querySelector("h2 a, h1 a, a[href^='/']");
+        const href = link ? link.getAttribute("href") || "" : "";
+        if (!href || href.split("/").filter(Boolean).length < 2) continue;
+        let url = "";
+        try {
+          url = new URL(href, location.origin).toString();
+        } catch {
+          continue;
+        }
+        const title = clean(link.textContent).replace(/\\s*\\/\\s*/g, " / ");
+        if (title.length < 2) continue;
+        const summaryEl = node.querySelector("p");
+        const summary = clean(summaryEl ? summaryEl.textContent : "").slice(0, 4000);
+        const languageEl = node.querySelector('[itemprop="programmingLanguage"]');
+        const starsTodayEl = node.querySelector("span.d-inline-block.float-sm-right, span[class*='float-sm-right']");
+        const starLink = [...node.querySelectorAll("a")].find((a) => /\\/stargazers$/.test(a.getAttribute("href") || ""));
+        const signals = {};
+        const language = clean(languageEl ? languageEl.textContent : "");
+        if (language) signals["语言"] = language.slice(0, 60);
+        const starsToday = clean(starsTodayEl ? starsTodayEl.textContent : "");
+        if (starsToday) signals["今日新增 star"] = starsToday.replace(/[^0-9]/g, "") ? Number(starsToday.replace(/[^0-9]/g, "")) : starsToday.slice(0, 40);
+        const totalStars = clean(starLink ? starLink.textContent : "");
+        if (totalStars) signals["总 star"] = totalStars.replace(/[^0-9]/g, "") ? Number(totalStars.replace(/[^0-9]/g, "")) : totalStars.slice(0, 40);
+        out.push({ title, url, summary, author: null, publishedAt: null, signals });
+      }
+      return out;
+    }, limit);
+  } else {
+    const payload = await page.evaluate(async (maxItems) => {
+      try {
+        const response = await fetch("/api/daily_papers?limit=" + maxItems, {
+          headers: { accept: "application/json" },
+        });
+        if (!response.ok) return { error: "HTTP " + response.status };
+        return { json: await response.json() };
+      } catch (error) {
+        return { error: String(error).slice(0, 200) };
+      }
+    }, limit);
+
+    if (payload && Array.isArray(payload.json)) {
+      for (const entry of payload.json) {
+        if (items.length >= limit) break;
+        const paper = entry && entry.paper ? entry.paper : entry;
+        if (!paper || !paper.id || !paper.title) continue;
+        const authors = Array.isArray(paper.authors)
+          ? paper.authors.map((author) => (author && author.name ? author.name : "")).filter(Boolean)
+          : [];
+        const signals = {};
+        if (typeof paper.upvotes === "number") {
+          signals["点赞"] = paper.upvotes;
+          signals["趋势"] = paper.upvotes;
+        }
+        if (typeof paper.numComments === "number") signals["评论"] = paper.numComments;
+        items.push({
+          title: String(paper.title),
+          url: "https://huggingface.co/papers/" + encodeURIComponent(String(paper.id)),
+          summary: String(paper.summary || "").slice(0, 4000),
+          author: authors.slice(0, 3).join(", ") || null,
+          publishedAt: paper.publishedAt || entry.publishedAt || null,
+          signals,
+        });
+      }
+    } else {
+      // API 读不到时退回公开列表里的论文链接；没有摘要也不编。
+      items = await page.evaluate((maxItems) => {
+        const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+        const seen = new Set();
+        const out = [];
+        for (const link of document.querySelectorAll("a[href^='/papers/']")) {
+          if (out.length >= maxItems) break;
+          const href = link.getAttribute("href") || "";
+          if (!/^\\/papers\\/[0-9]/.test(href)) continue;
+          if (seen.has(href)) continue;
+          seen.add(href);
+          const title = clean(link.textContent);
+          if (title.length < 4) continue;
+          let url = "";
+          try {
+            url = new URL(href, location.origin).toString();
+          } catch {
+            continue;
+          }
+          out.push({ title, url, summary: "", author: null, publishedAt: null, signals: {} });
+        }
+        return out;
+      }, limit);
+    }
+  }
+
+  const bodyText = await page.evaluate(() => (document.body.innerText || "").slice(0, 4000));
+  const loginHint = /扫码登录|请登录|请先登录|登录后|登录查看更多|安全验证|验证码|访问异常|滑动验证|人机验证/.test(bodyText);
+  await th.finish({ keep: "all" });
+
+  if (!Array.isArray(items) || items.length === 0) {
+    emit({
+      ok: false,
+      skipped: true,
+      reason: loginHint
+        ? "页面要求登录或验证，先完成验证后再抓"
+        : "页面没有读到公开条目（可能改版或需要登录）",
+    });
+  } else {
+    emit({ ok: true, items });
+  }
+} catch (error) {
+  if (task && th) await th.handOff().catch(() => {});
+  emit({ ok: false, skipped: true, reason: "读取公开页面失败：" + String(error).slice(0, 200) });
+  process.exit(0);
+}
+`;
+
+async function collectIngestSource(
+  source: "github_trending" | "hf_papers",
+  limit: number,
+): Promise<IngestCollectResult> {
+  const config = INGEST_SOURCES[source];
+  if (!config) {
+    return { ok: false, skipped: true, reason: "不认识的内容源" };
+  }
+  const scriptPath = writeNamedScript(
+    `ingest-${source}-${Date.now()}`,
+    INGEST_SCRIPT(config, limit),
+  );
+  const result = await egoRun(scriptPath);
+  const parsed = parseEgoPayload<IngestCollectResult>(result.stdout, result.stderr);
+  if (parsed) return { ...parsed, proxy: result.proxy };
+  return {
+    ok: false,
+    skipped: true,
+    proxy: result.proxy,
+    reason:
+      `ego lite 没有返回入库结果（exit ${result.code}）：` +
+      `${result.stderr || result.stdout}`.slice(0, 240),
+  };
+}
 
 /* ---------------- 结构模板：只读样本采集（ADR-091） ---------------- */
 
@@ -4343,7 +4545,7 @@ ${structureExtractSource()}
   }
   emit({ ok: true, items });
 } catch (error) {
-  if (task) await th.handOff().catch(() => {});
+  if (task && th) await th.handOff().catch(() => {});
   emit({ ok: false, skipped: true, reason: "读取公开页面失败：" + String(error).slice(0, 200) });
   process.exit(0);
 }
@@ -5043,6 +5245,8 @@ async function main(): Promise<void> {
           modelCostReadOnly: true,
           modelCostSource: DEEPSEEK_USAGE_PAGE.url,
           wechatArticleCapture: true,
+          ingestReadOnly: true,
+          ingestSources: ["github_trending", "hf_papers"],
           radarReadOnly: true,
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
@@ -5270,6 +5474,8 @@ await th.handOff();
           modelCostReadOnly: true,
           modelCostSource: DEEPSEEK_USAGE_PAGE.url,
           wechatArticleCapture: true,
+          ingestReadOnly: true,
+          ingestSources: ["github_trending", "hf_papers"],
           radarSources: RADAR_SOURCES.map((source) => ({
             platform: source.platform,
             public: source.publiclyAccessible,
@@ -5551,6 +5757,20 @@ await th.handOff();
           keyword: typeof body.keyword === "string" ? body.keyword : undefined,
         });
         log("选题雷达结果", body.platform, result.ok, result.skipped ?? false, result.items?.length ?? 0);
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && req.url === "/ingest/collect") {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, message: "没有 token" });
+        const body = (await readBody(req)) as { source?: unknown; limit?: unknown };
+        const source = typeof body.source === "string" ? body.source.trim() : "";
+        if (source !== "github_trending" && source !== "hf_papers") {
+          return sendJson(res, 400, { ok: false, message: "不认识的内容源" });
+        }
+        const limit = Math.max(1, Math.min(30, Number(body.limit) || 10));
+        log("收到内容入库采集", source, String(limit));
+        const result = await collectIngestSource(source, limit);
+        log("内容入库结果", source, result.ok, result.skipped ?? false, result.items?.length ?? 0);
         return sendJson(res, 200, result);
       }
 

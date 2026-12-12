@@ -3712,3 +3712,36 @@ curl -s -X PUT $BASE/api/settings/import \
 ```
 
 失败时 `renderStatus=failed`，`renderError` 写失败阶段与原因，`renderNote` 保留失败前进度，`finalVideoPath` 保持原值（不覆盖旧成片），中间产物留在 `data/exports/video-<id>/render/`。
+
+## 18. 内容入库（ADR-136）
+
+只读采集三个固定 AI 源，去重后由 AI 初判内容类型与价值；news 只进新闻池，evergreen 达到阈值才转外库资产草稿。所有接口走管理员会话；不发布、不操作发布页、不碰闲鱼。
+
+### 18.1 `GET /api/admin/ingest`
+
+权限 `system:read`。返回条目、概览、最近运行、每日开关与最近词表变更。
+
+查询参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `source` | `aihot` / `github_trending` / `hf_papers` |
+| `status` | `candidate` / `news` / `archived` / `draft` / `failed` |
+| `destination` | `asset` / `news` / `archive`（`news` 即新闻池） |
+| `limit` | 1–100，默认 60 |
+
+返回字段：`items[]`（含 `aiKind`、`aiKindReason`、`destination`、`destinationLabel`、`aiScore`、`aiReason`、`categoryCode`、`tags`、`draftObjectId`）、`summary`（含 `news`）、`lastRun`、`runs`、`vocabularyChanges`、`enabled`、`collectTime`、`minScore`。
+
+### 18.2 `POST /api/admin/ingest`
+
+权限 `settings:write`。body `{ "enabled": true | false }`。只切换每日自动调度；关闭后手工 `npm run ingest:run` 仍可跑。写 `ingest.settings` 审计。
+
+### 18.3 桥接 `POST /ingest/collect`（127.0.0.1，Bearer `MEDIA_BRIDGE_TOKEN`）
+
+只接受 `github_trending` 或 `hf_papers`，body `{ "source": "...", "limit": 1–30 }`。在独立只读 Space `read-ingest` 打开公开页，返回 `{ ok, items[], skipped?, reason?, proxy? }`；每项含 `title / url / summary / author / publishedAt / signals`。桥接未启动、页面要求登录或改版时返回 `skipped` 与原因，不伪造数据。该路径在平台暂停映射里归入 `radar` 范围。
+
+### 18.4 手工与调度
+
+- `npm run ingest:run -- --dry-run`：只抓取与统计，不写库、不调模型；`--limit N` 控制每源条数。
+- `npm run ingest:run`：真实入库、AI 初判、转草稿、入评分队列；需要主人 sub（`OPS_OWNER_SUB` 或 `--owner`）与本机桥接 / 已绑定大模型。
+- 自动调度在既有 `ops-loop` 内：本地时间过 `INGEST_COLLECT_TIME`（默认 `07:00`）且当天没跑过才跑一次；开关 `settings.ingest:daily_enabled` 默认开。不新增常驻进程。

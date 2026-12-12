@@ -3218,3 +3218,186 @@ export const loginStatusSnapshots = sqliteTable(
 
 export type LoginStatusSnapshotRow = typeof loginStatusSnapshots.$inferSelect;
 export type NewLoginStatusSnapshotRow = typeof loginStatusSnapshots.$inferInsert;
+
+/**
+ * 内容获取 → 资产化的原始条目（ADR-136）。
+ *
+ * 只存公开页面能看到的字段：来源、规范链接、标题、摘要、公开作者名、
+ * 发布时间、互动数据、抓取时间与去重键。不存 HTML、Cookie、登录态或
+ * 个人账号编号。URL 规范化后按 owner 唯一；同来源同标题 7 天内只留一条。
+ *
+ * AI 初判只写分数、一句话理由与 3–5 条要点；转草稿后回指对象，便于追溯。
+ */
+export const ingestItems = sqliteTable(
+  "ingest_items",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    source: text("source").notNull(),
+    url: text("url").notNull(),
+    /** 去掉跟踪参数后的规范链接，只用于去重与展示。 */
+    urlKey: text("url_key").notNull(),
+    title: text("title").notNull(),
+    /** NFKC + 小写 + 去空白标点后的 SHA-256，用于同来源 7 天同题去重。 */
+    titleHash: text("title_hash").notNull(),
+    summary: text("summary").notNull().default(""),
+    /** 公开正文 / 摘要的纯文本；不是 HTML，最多 20 万字符。 */
+    bodyText: text("body_text").notNull().default(""),
+    /** 公开显示名（AIHOT 来源名 / GitHub owner / HF 作者列表），不含账号编号。 */
+    author: text("author"),
+    publishedAt: text("published_at"),
+    /** 公开互动数据 JSON：star 数、点赞、趋势等。 */
+    signalsJson: text("signals_json").notNull().default("{}"),
+    /** 白名单字段的 JSON，不含整段响应或 HTML。 */
+    rawJson: text("raw_json").notNull().default("{}"),
+    fetchedAt: text("fetched_at").notNull(),
+    status: text("status").notNull().default("candidate"),
+    /** 处置去向：asset / news / archive；初判前为 NULL。 */
+    destination: text("destination"),
+    aiStatus: text("ai_status").notNull().default("pending"),
+    /** AI 判断的内容类型：news=时效新闻；evergreen=方法论/常青。 */
+    aiKind: text("ai_kind"),
+    aiKindReason: text("ai_kind_reason"),
+    aiScore: integer("ai_score"),
+    aiReason: text("ai_reason"),
+    /** AI 提炼的 3–5 条要点，JSON 字符串数组。 */
+    aiKeyPoints: text("ai_key_points").notNull().default("[]"),
+    aiModel: text("ai_model"),
+    assessedAt: text("assessed_at"),
+    categoryCode: text("category_code").references(() => categories.code),
+    /** 转草稿时实际写进对象的标签，JSON 字符串数组。 */
+    tags: text("tags").notNull().default("[]"),
+    draftObjectId: text("draft_object_id").references(() => objects.id),
+    convertedAt: text("converted_at"),
+    failReason: text("fail_reason"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "ingest_items_source_check",
+      sql`source in ('aihot', 'github_trending', 'hf_papers')`,
+    ),
+    check(
+      "ingest_items_status_check",
+      sql`status in ('candidate', 'news', 'archived', 'draft', 'failed')`,
+    ),
+    check(
+      "ingest_items_destination_check",
+      sql`destination IS NULL OR destination in ('asset', 'news', 'archive')`,
+    ),
+    check(
+      "ingest_items_ai_status_check",
+      sql`ai_status in ('pending', 'passed', 'rejected', 'news', 'failed')`,
+    ),
+    check(
+      "ingest_items_ai_kind_check",
+      sql`ai_kind IS NULL OR ai_kind in ('news', 'evergreen')`,
+    ),
+    check("ingest_items_url_check", sql`length(url) > 0 AND length(url) <= 1000`),
+    check(
+      "ingest_items_url_key_check",
+      sql`length(url_key) > 0 AND length(url_key) <= 1000`,
+    ),
+    check(
+      "ingest_items_title_check",
+      sql`length(title) >= 1 AND length(title) <= 300`,
+    ),
+    check("ingest_items_title_hash_check", sql`length(title_hash) = 64`),
+    check("ingest_items_summary_check", sql`length(summary) <= 4000`),
+    check("ingest_items_body_check", sql`length(body_text) <= 200000`),
+    check(
+      "ingest_items_author_check",
+      sql`author IS NULL OR length(author) <= 200`,
+    ),
+    check("ingest_items_signals_check", sql`length(signals_json) <= 4000`),
+    check("ingest_items_raw_check", sql`length(raw_json) <= 20000`),
+    check(
+      "ingest_items_ai_score_check",
+      sql`ai_score IS NULL OR (ai_score >= 0 AND ai_score <= 100)`,
+    ),
+    check(
+      "ingest_items_ai_reason_check",
+      sql`ai_reason IS NULL OR length(ai_reason) <= 300`,
+    ),
+    check(
+      "ingest_items_ai_kind_reason_check",
+      sql`ai_kind_reason IS NULL OR length(ai_kind_reason) <= 300`,
+    ),
+    check("ingest_items_ai_key_points_check", sql`length(ai_key_points) <= 2000`),
+    check("ingest_items_tags_check", sql`length(tags) <= 1000`),
+    check(
+      "ingest_items_fail_reason_check",
+      sql`fail_reason IS NULL OR length(fail_reason) <= 300`,
+    ),
+    uniqueIndex("ingest_items_owner_url_uq").on(table.ownerSub, table.urlKey),
+    index("ingest_items_owner_source_time_idx").on(
+      table.ownerSub,
+      table.source,
+      table.fetchedAt,
+    ),
+    index("ingest_items_owner_status_time_idx").on(
+      table.ownerSub,
+      table.status,
+      table.fetchedAt,
+    ),
+    index("ingest_items_owner_ai_status_idx").on(table.ownerSub, table.aiStatus),
+    index("ingest_items_owner_destination_idx").on(table.ownerSub, table.destination),
+    index("ingest_items_owner_title_hash_idx").on(
+      table.ownerSub,
+      table.source,
+      table.titleHash,
+    ),
+  ],
+);
+
+export type IngestItemRow = typeof ingestItems.$inferSelect;
+export type NewIngestItemRow = typeof ingestItems.$inferInsert;
+
+/**
+ * 内容获取运行记录（ADR-136）。
+ *
+ * 每次运行写一条；成功、部分成功、跳过、失败都留原因。`sources_json`
+ * 保存每个源的抓取 / 去重 / 跳过明细，页面不用再猜。条数只统计真实
+ * 处理过的条目，不写假数据。
+ */
+export const ingestRuns = sqliteTable(
+  "ingest_runs",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    trigger: text("trigger").notNull(),
+    status: text("status").notNull(),
+    sourcesJson: text("sources_json").notNull().default("[]"),
+    fetched: integer("fetched").notNull().default(0),
+    inserted: integer("inserted").notNull().default(0),
+    duplicates: integer("duplicates").notNull().default(0),
+    passed: integer("passed").notNull().default(0),
+    rejected: integer("rejected").notNull().default(0),
+    news: integer("news").notNull().default(0),
+    drafted: integer("drafted").notNull().default(0),
+    failed: integer("failed").notNull().default(0),
+    reason: text("reason"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at").notNull(),
+    durationMs: integer("duration_ms").notNull().default(0),
+  },
+  (table) => [
+    check("ingest_runs_trigger_check", sql`trigger in ('schedule', 'manual')`),
+    check(
+      "ingest_runs_status_check",
+      sql`status in ('ok', 'partial', 'skipped', 'failed')`,
+    ),
+    check("ingest_runs_sources_check", sql`length(sources_json) <= 20000`),
+    check(
+      "ingest_runs_counts_check",
+      sql`fetched >= 0 AND inserted >= 0 AND duplicates >= 0 AND passed >= 0
+          AND rejected >= 0 AND news >= 0 AND drafted >= 0 AND failed >= 0`,
+    ),
+    check("ingest_runs_reason_check", sql`reason IS NULL OR length(reason) <= 300`),
+    index("ingest_runs_owner_started_idx").on(table.ownerSub, table.startedAt),
+  ],
+);
+
+export type IngestRunRow = typeof ingestRuns.$inferSelect;
+export type NewIngestRunRow = typeof ingestRuns.$inferInsert;

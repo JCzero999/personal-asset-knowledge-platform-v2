@@ -6254,3 +6254,48 @@ ADR-128 的 780ms 同场景转场在真实录屏里仍有四个问题：进入�
 ### 不做
 
 不自动创建平台合集（公众号按原有能力创建同名合集除外）；不编造地点、作者、原创声明；不新增站外引流词；不发布视频；不碰闲鱼；不启动 bridge 或真机 dry-run（主人要求暂停）；不开始阶段 6。
+
+## ADR-136｜内容入库 P1：三源只读采集，新闻与 evergreen 分层，词表图谱可增可回溯
+
+- 状态：已采纳（2026-12-13）
+- 关联：ADR-023（分类 / 标签词表）、ADR-032（批量导入分类）、ADR-050（只读 agent-tools）、ADR-102（AIHOT 公开接口）、ADR-124 / ADR-125（平台暂停范围）、ADR-133（ego Space）、`src/modules/ingest/`、`scripts/media-bridge.mts`、`scripts/ops-loop.mts`、`src/app/admin/ingest/`、迁移 `0054_ingest_pipeline.sql`
+
+### 背景
+
+主人要求资产工作台自己运转：每天从三个固定 AI 源抓公开内容，去重后由 AI 初判值不值得成为资产，通过的自动转成外库资产草稿，再交给既有生命周期打分。三个源固定为 AI Hot（`aihot.news`）、GitHub Trending（`github.com/trending?since=daily`）、Hugging Face Papers（`huggingface.co/papers`）。不发布任何内容，公众号永远人工发表，不碰闲鱼。
+
+P1 实施中主人补了两条边界：
+
+1. **分类不是只读。** 工作台是图谱，大类与标签都能新增：先看已有词条能否覆盖；覆盖不了可以新建，但新建前先找相近词条，能合并就合并；新建分类后同步更新已有资产的分类；词表变更要可回溯、可查，至少能看见旧值。
+2. **新闻不沉淀成资产。** 抓到的内容要分层：某模型发布这类时效新闻只进新闻池存档，等自媒体流程开通后作新闻类合集素材；方法论、工作系统、可复用做法、面向小白的 AI / Agent 使用科普才沉淀成资产。AI 初判增加 `news / evergreen` 维度，只有 evergreen 才转资产草稿。
+
+### 决策
+
+1. **三个固定源，只读公开页面。** AI Hot 复用 ADR-102 的公开 JSON 客户端；GitHub Trending 与 HF Papers 走本机桥接新增的 `POST /ingest/collect`，在独立只读 Space `read-ingest` 里用 ego 浏览器打开公开页。不登录不需要登录的站点、不点赞、不关注、不评论、不私信、不下载视频。桥接未启动、页面改版或读取失败时如实 `skipped`，不伪造数据。
+2. **新增独立表，不扩 `content_items`。** `ingest_items` 存单条公开内容、AI 初判与去向；`ingest_runs` 存每次运行的每源明细与计数。URL 规范化后按 owner 唯一；同来源同标题 7 天内去重；与工作台已有对象标题相同的不再导入。只存公开标题、摘要、作者显示名、公开互动数据与 URL，不存 HTML、Cookie、登录态或账号编号。
+3. **AI 初判先分类型再打分。** 五个维度（相关度 30%、信息密度 25%、时效性 15%、可复用性 20%、原创度 10%）由服务端固定权重算总分；模型另给 `contentKind`（`news / evergreen`）与 `kindReason`。`news` 分数只用于新闻池排序，永不转资产；`evergreen` 达到阈值（默认 60）才转草稿；低分 evergreen 只存档。
+4. **去向字段显式化。** `destination` 取值 `asset / news / archive`：`asset` 已转资产草稿，`news` 进新闻池，`archive` 低分 / 不适合只存档；初判前为 NULL。新闻池当前只展示和存档，不发布、不打生命周期分。
+5. **资产草稿接入既有生命周期。** 每条 evergreen 通过项创建 `type=asset / library=external / ai_status=unscored` 的草稿，再调用既有 `enqueueUnscoredAssets` 进入评分队列；不新建评分规则、不新增人工步骤、不代替生命周期 worker。
+6. **词表可增，但先复用 / 合并。** 分类与标签都允许新增。入库调用分类模型后，先用确定性相似度（归一化、包含关系、中文按字 Jaccard、其它按二元组 Dice）把模型建议映射到现有词条；命中就复用，不重复建。一次运行最多新建 1 个分类、3 个标签（全局预算，不是每条）。新建分类后，把共享 ≥2 个标签、仍为 `uncategorized` 的本流水线外库草稿同步到新分类；只动入库草稿，不碰手写资产。
+7. **词表动作可查。** 新建 / 复用 / 合并 / 回溯改类分别写 `ingest.vocabulary` 与 `ingest.category.sync` 审计；`ingest.category.sync` 保存 `previousCategoryCode` 与撤销目标。`/admin/ingest` 展示最近词表变更；撤销走现有词表管理页的改名 / 合并 / 停用，或按审计旧值改回。没有破坏性删除。
+8. **调度复用运营循环。** `ops-loop` 每 10 分钟一轮，本地时间过 `INGEST_COLLECT_TIME`（默认 07:00）且当天没跑过才跑一次；开关存 `settings.ingest:daily_enabled`，默认开，关闭只停自动调度，手工 CLI 仍可跑。手工入口 `npm run ingest:run -- --dry-run` 只抓取与统计，不写库、不调模型。不新增常驻进程。
+9. **暂停范围照旧生效。** AI Hot 受 `news` 范围约束，GitHub / HF 受 `radar` 范围约束；`/ingest/collect` 在桥接暂停映射里归入 `radar`。范围暂停时跳过并写明原因，不绕过。
+10. **可观测页与接口。** `/admin/ingest` 展示总数 / 今日 / 草稿 / 新闻池 / 上次运行，最近条目（类型、分数、理由、去向、标签）、新闻池、词表变更与三个固定源边界；`GET/POST /api/admin/ingest` 提供只读概览与每日开关，`destination` 可筛选新闻池。
+
+### 表结构（迁移 0054）
+
+- `ingest_items`：`source / url / url_key / title / title_hash / summary / body_text / author / published_at / signals_json / raw_json / fetched_at / status / destination / ai_status / ai_kind / ai_kind_reason / ai_score / ai_reason / ai_key_points / ai_model / assessed_at / category_code / tags / draft_object_id / converted_at / fail_reason`；唯一键 `(owner_sub, url_key)`，状态、AI 状态、去向、类型与长度均有 CHECK。
+- `ingest_runs`：`trigger / status / sources_json / fetched / inserted / duplicates / passed / rejected / news / drafted / failed / reason / started_at / finished_at / duration_ms`。
+
+### 后果
+
+- 资产工作台每天自己进内容；新闻不会污染资产库，evergreen 才会进入评分生命周期。
+- 新闻池保留标题、摘要、公开互动数据、来源与 URL；等自媒体流程开通后可按新闻类合集素材使用，当前不发布、不操作发布页。
+- 相似词条复用与运行级上限抑制标签爆炸；仍可能漏掉语义相近但字面不相似的词，需在词表管理页人工合并。
+- 分类同步只覆盖仍为 `uncategorized` 的入库草稿，不会批量改动已分类资产或手写资产；改动均有审计旧值。
+- AI 类型判断可能有误：`kindReason` 与 `aiReason` 都落库并在页面展示，人工可复核；P1 不自动改判，也不因新闻自动发布。
+- 模型未配置或不可用时，条目保留在待初判 / 失败状态并记录原因，运行记为部分成功，不丢内容。
+
+### 不做
+
+不发布任何内容；公众号永远人工发表；不操作自媒体发布页、不碰闲鱼；不改首页入口与既有评分 / 发布链路；不删数据；不把密钥、Cookie 或账号信息写进代码、日志、文档；不存个人身份信息；不新增常驻进程；不做 P2 的动态关键词与五个搜索渠道；不开始阶段 6。
