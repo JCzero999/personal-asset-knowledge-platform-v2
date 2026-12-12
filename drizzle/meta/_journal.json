@@ -372,6 +372,13 @@
       "when": 1797994800000,
       "tag": "0052_publish_divergence",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1798081200000,
+      "tag": "0053_content_management",
+      "breakpoints": true
     }
   ]
 }

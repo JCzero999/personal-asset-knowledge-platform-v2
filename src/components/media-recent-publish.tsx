@@ -12,6 +12,7 @@ import {
 } from "@/lib/media";
 import type {
   AssetRepublishResult,
+  ContentManagementResult,
   PublishOutcome,
   RecentAssetPublish,
 } from "@/modules/media";
@@ -94,6 +95,36 @@ function ErrorNote({ text }: { text: string }) {
         >
           {expanded ? "收起" : "展开"}
         </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 发布记录里的内容管理摘要：合集选中没有、补了哪些、哪些留空（ADR-135）。 */
+function ContentManagementNote({ result }: { result: ContentManagementResult }) {
+  const collection = result.collectionSelected && result.collectionName
+    ? `合集：${result.collectionName}`
+    : result.collectionName
+      ? `合集未选中：${result.collectionName}`
+      : "合集缺失";
+  const filled = result.filledFields.filter((field) => field !== "合集");
+  return (
+    <div className="media-publish-cm">
+      <span
+        className={`media-publish-sub${
+          result.collectionSelected ? "" : " is-warn"
+        }`}
+      >
+        {collection}
+      </span>
+      {filled.length > 0 ? (
+        <span className="media-publish-sub">已补：{filled.join("、")}</span>
+      ) : null}
+      {result.topicCount ? (
+        <span className="media-publish-sub">话题 {result.topicCount} 个</span>
+      ) : null}
+      {result.missingFields.length > 0 ? (
+        <span className="media-publish-sub">留空：{result.missingFields.join("、")}</span>
       ) : null}
     </div>
   );
@@ -326,6 +357,7 @@ export function MediaRecentPublishPanel({
                 <th scope="col">平台</th>
                 <th scope="col">发散度</th>
                 <th scope="col">状态</th>
+                <th scope="col">内容管理</th>
                 <th scope="col">链接</th>
                 <th scope="col">最近更新</th>
                 <th scope="col">操作</th>
@@ -359,6 +391,13 @@ export function MediaRecentPublishPanel({
                         {statusLabel(item.status)}
                       </span>
                       {item.error ? <ErrorNote text={item.error} /> : null}
+                    </td>
+                    <td className="media-publish-cm-cell" data-label="内容管理">
+                      {item.contentManagement ? (
+                        <ContentManagementNote result={item.contentManagement} />
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="media-publish-link" data-label="链接">
                       {item.externalUrl ? (

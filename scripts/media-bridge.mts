@@ -78,6 +78,7 @@ import {
   publishAgentSource,
   PUBLISH_UNKNOWN_PREFIX,
 } from "../src/modules/media/logic/publish-agent";
+import type { ContentManagementResult } from "../src/modules/media/logic/content-management";
 import {
   createEgoQueue,
   EgoQueueTimeoutError,
@@ -229,6 +230,8 @@ interface PublishResult {
   snapshotPath?: string | null;
   /** 这次 ego 调用实际走的网络：system / direct / none / unavailable / unknown。 */
   proxy?: ProxyMode;
+  /** 发布前内容管理：合集是否选中、补了哪些字段、哪些留空（ADR-135）。 */
+  contentManagement?: ContentManagementResult;
 }
 
 /** 成片草稿箱工单（ADR-100）：只带本机 mp4 路径与要填写的文字，不点发布。 */
@@ -718,9 +721,9 @@ try {
     });
   }
 
-  const bodyText = job.tags.length > 0
-    ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
-    : job.body;
+  // 话题不再直接拼进正文：先用正文填好内容，再逐条在编辑器里选中真实话题，
+  // 平台才会把它们记成话题而不是普通文字（ADR-135）。
+  const bodyText = job.body;
   const bodyStep = await paStep(page, {
     step: "填写正文",
     kind: "fill",
@@ -741,8 +744,56 @@ try {
     });
   }
 
-  if (!job.autoClick) {
-    // 草稿模式：把内容全部填好，滚到最终发布按钮可见处，但不点击（ADR-131）。
+  // 内容管理：话题按 copy.tags 逐条选中；合集按登记名选中。
+  // 两项都以页面读回状态为准，选不上就停在发布按钮前，不冒充填好（ADR-135）。
+  const topicStep = await paSelectTopics(page, job.tags);
+  const collectionStep = job.collectionName
+    ? await paSelectCollection(page, job.collectionName)
+    : { ok: false, skipped: true, reason: "没有登记合集" };
+  const pageState = await paReadContentState(page, {
+    collectionName: job.collectionName || "",
+    tags: job.tags,
+  });
+  const collectionSelected = collectionStep.ok === true && pageState.collectionSelected === true;
+  const topicMissing = job.tags.length > 0 && topicStep.missing.length > 0;
+  const filledFields = ["标题", "正文", "图片"];
+  if (job.tags.length > 0 && !topicMissing) filledFields.push("话题");
+  if (collectionSelected) filledFields.push("合集");
+  const missingFields = [];
+  if (job.tags.length > 0 && topicMissing) missingFields.push("话题");
+  if (job.collectionName && !collectionSelected) missingFields.push("合集");
+  missingFields.push("地点");
+  const contentManagement = {
+    collectionName: job.collectionName || null,
+    collectionSelected,
+    filledFields,
+    missingFields,
+    notes: [
+      collectionSelected
+        ? "合集已选：" + job.collectionName
+        : job.collectionName
+          ? "合集未选中：" + job.collectionName + "（" + (collectionStep.reason || "页面没有找到可选项") + "）"
+          : "合集缺失：这条文案没有可用的已登记合集",
+      job.tags.length > 0
+        ? "话题已选 " + (pageState.topicCount || topicStep.count || 0) + " / " + job.tags.length + " 个"
+        : "没有话题需要选择",
+      "地点：素材里没有真实地点，留空不编造",
+    ],
+    topicCount: pageState.topicCount || topicStep.count || 0,
+    topics: pageState.topics || topicStep.topics || [],
+    pageConfirmation:
+      "合集：" + (pageState.collectionText || (collectionSelected ? job.collectionName : "未选")) +
+      "；话题 " + (pageState.topicCount || topicStep.count || 0) + " 个",
+  };
+  const cmHint = collectionSelected
+    ? "合集已选：" + job.collectionName + "；已补：" + filledFields.join("、")
+    : job.collectionName
+      ? "合集未选中：" + job.collectionName
+      : "合集缺失";
+
+  if (!job.autoClick || (job.collectionName && !collectionSelected) || topicMissing) {
+    // 草稿模式或内容管理没做完：把内容全部填好，滚到最终发布按钮可见处，
+    // 但不点击；合集 / 话题没选上时明确写进提示（ADR-131 / ADR-135）。
     let scrolled = false;
     try {
       scrolled = await paEval(
@@ -750,12 +801,22 @@ try {
         "(() => { const nodes = [...document.querySelectorAll('button, [role=button]')]; const texts = ['发布', '发布笔记', '发表']; const target = nodes.find((node) => { const text = (node.textContent || '').trim(); return texts.indexOf(text) >= 0 && !node.disabled && node.getBoundingClientRect().width > 0; }); if (target) { target.scrollIntoView({ block: 'center' }); return true; } window.scrollTo(0, document.body.scrollHeight); return false; })()",
       );
     } catch (error) {}
+    const problems = [];
+    if (job.collectionName && !collectionSelected) {
+      problems.push("合集没选上（" + (collectionStep.reason || "页面没有找到可选项") + "）");
+    }
+    if (topicMissing) problems.push("话题没选上：" + topicStep.missing.join("、"));
+    const cmSummary = cmHint + (missingFields.length > 0 ? "；留空：" + missingFields.join("、") : "");
+    const problemText = problems.length > 0 ? "；注意：" + problems.join("；") : "";
     await finish({
       ok: true,
       manual: true,
       draft: true,
       scrollToPublish: scrolled === true,
-      message: "已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接。",
+      contentManagement,
+      message:
+        "已填好标题、正文和 " + job.images.length + " 张图；" + cmSummary + problemText +
+        "。停在发布按钮前，请你在页面里点发布；发完回来点「登记已发布」填链接。",
     });
   }
 
@@ -765,6 +826,7 @@ try {
     await finish({
       ok: false,
       snapshotPath: capture.snapshotPath,
+      contentManagement,
       message: (clicked.reason || "发布按钮没点下去") + "；页面快照：" + (capture.snapshotPath || "未落盘"),
     });
   }
@@ -779,6 +841,7 @@ try {
       ok: true,
       externalUrl: null,
       publishState: "published",
+      contentManagement,
       message: signal.toast
         ? "已点击发布，页面出现成功提示"
         : "已点击发布，页面已到内容管理/成功页并出现同标题笔记",
@@ -789,6 +852,7 @@ try {
     await finish({
       ok: false,
       snapshotPath: capture.snapshotPath,
+      contentManagement,
       message: "小红书返回失败文案：" + (signal.text || "").slice(0, 160) + "；页面快照：" + (capture.snapshotPath || "未落盘"),
     });
   }
@@ -800,6 +864,7 @@ try {
     manual: true,
     publishState: "unknown",
     snapshotPath: capture.snapshotPath,
+    contentManagement,
     message:
       "${PUBLISH_UNKNOWN_PREFIX}：已提交发布，但 60 秒内没看到成功提示、成功页或同标题笔记。" +
       "下次按渠道重发会先查笔记管理里是否已有同标题笔记。页面摘要：" +
@@ -981,9 +1046,8 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
     });
   }
 
-  const bodyText = job.tags.length > 0
-    ? job.body + "\\n\\n" + job.tags.map((tag) => "#" + tag).join(" ")
-    : job.body;
+  // 话题交给发布页的真实话题选择，不直接拼进作品描述（ADR-135）。
+  const bodyText = job.body;
   const bodyStep = await paStep(page, {
     step: "填写作品描述",
     kind: "fill",
@@ -1004,8 +1068,55 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
     });
   }
 
-  if (!job.autoClick) {
-    // 草稿模式：把内容全部填好，滚到最终发布按钮可见处，但不点击（ADR-131）。
+  // 内容管理：合集 + 话题。选不上就停在发布按钮前，不冒充填好（ADR-135）。
+  const topicStep = await paSelectTopics(page, job.tags);
+  const collectionStep = job.collectionName
+    ? await paSelectCollection(page, job.collectionName)
+    : { ok: false, skipped: true, reason: "没有登记合集" };
+  const pageState = await paReadContentState(page, {
+    collectionName: job.collectionName || "",
+    tags: job.tags,
+  });
+  const collectionSelected = collectionStep.ok === true && pageState.collectionSelected === true;
+  const topicMissing = job.tags.length > 0 && topicStep.missing.length > 0;
+  const filledFields = ["作品标题", "作品描述", "图片"];
+  if (job.tags.length > 0 && !topicMissing) filledFields.push("话题");
+  if (collectionSelected) filledFields.push("合集");
+  const missingFields = [];
+  if (job.tags.length > 0 && topicMissing) missingFields.push("话题");
+  if (job.collectionName && !collectionSelected) missingFields.push("合集");
+  missingFields.push("地点");
+  const contentManagement = {
+    collectionName: job.collectionName || null,
+    collectionSelected,
+    filledFields,
+    missingFields,
+    notes: [
+      collectionSelected
+        ? "合集已选：" + job.collectionName
+        : job.collectionName
+          ? "合集未选中：" + job.collectionName + "（" + (collectionStep.reason || "页面没有找到可选项") + "）"
+          : "合集缺失：这条文案没有可用的已登记合集",
+      job.tags.length > 0
+        ? "话题已选 " + (pageState.topicCount || topicStep.count || 0) + " / " + job.tags.length + " 个"
+        : "没有话题需要选择",
+      "地点：素材里没有真实地点，留空不编造",
+    ],
+    topicCount: pageState.topicCount || topicStep.count || 0,
+    topics: pageState.topics || topicStep.topics || [],
+    pageConfirmation:
+      "合集：" + (pageState.collectionText || (collectionSelected ? job.collectionName : "未选")) +
+      "；话题 " + (pageState.topicCount || topicStep.count || 0) + " 个",
+  };
+  const cmHint = collectionSelected
+    ? "合集已选：" + job.collectionName + "；已补：" + filledFields.join("、")
+    : job.collectionName
+      ? "合集未选中：" + job.collectionName
+      : "合集缺失";
+
+  if (!job.autoClick || (job.collectionName && !collectionSelected) || topicMissing) {
+    // 草稿模式或内容管理没做完：把内容全部填好，滚到最终发布按钮可见处，
+    // 但不点击；合集 / 话题没选上时明确写进提示（ADR-131 / ADR-135）。
     let scrolled = false;
     try {
       scrolled = await paEval(
@@ -1013,12 +1124,22 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
         "(() => { const nodes = [...document.querySelectorAll('button, [role=button]')]; const texts = ['发布', '发布笔记', '发表']; const target = nodes.find((node) => { const text = (node.textContent || '').trim(); return texts.indexOf(text) >= 0 && !node.disabled && node.getBoundingClientRect().width > 0; }); if (target) { target.scrollIntoView({ block: 'center' }); return true; } window.scrollTo(0, document.body.scrollHeight); return false; })()",
       );
     } catch (error) {}
+    const problems = [];
+    if (job.collectionName && !collectionSelected) {
+      problems.push("合集没选上（" + (collectionStep.reason || "页面没有找到可选项") + "）");
+    }
+    if (topicMissing) problems.push("话题没选上：" + topicStep.missing.join("、"));
+    const cmSummary = cmHint + (missingFields.length > 0 ? "；留空：" + missingFields.join("、") : "");
+    const problemText = problems.length > 0 ? "；注意：" + problems.join("；") : "";
     await finish({
       ok: true,
       manual: true,
       draft: true,
       scrollToPublish: scrolled === true,
-      message: "已填好，停在发布按钮前，请在页面里点发布；发完回来点「登记已发布」填链接。",
+      contentManagement,
+      message:
+        "已填好作品标题、描述和 " + job.images.length + " 张图；" + cmSummary + problemText +
+        "。停在发布按钮前，请你在页面里点发布；发完回来点「登记已发布」填链接。",
     });
   }
 
@@ -1028,6 +1149,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
     await finish({
       ok: false,
       snapshotPath: capture.snapshotPath,
+      contentManagement,
       message: (clicked.reason || "没找到可点的「发布」按钮") + "；页面快照：" + (capture.snapshotPath || "未落盘"),
     });
   }
@@ -1044,6 +1166,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
       ok: true,
       externalUrl: null,
       publishState: "published",
+      contentManagement,
       message: signal.toast
         ? "已点击发布，页面出现成功提示"
         : "已点击发布，已到内容管理并看到同标题作品",
@@ -1054,6 +1177,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
     await finish({
       ok: false,
       snapshotPath: capture.snapshotPath,
+      contentManagement,
       message: "抖音返回失败文案：" + (signal.text || "").slice(0, 160) + "；页面快照：" + (capture.snapshotPath || "未落盘"),
     });
   }
@@ -1064,6 +1188,7 @@ ${publishAgentSource({ errorDir: PUBLISH_ERROR_DIR, jobId: job.jobId })}
     manual: true,
     publishState: "unknown",
     snapshotPath: capture.snapshotPath,
+    contentManagement,
     message:
       "${PUBLISH_UNKNOWN_PREFIX}：已提交发布，但 60 秒内没看到成功提示、内容管理页或同标题作品。" +
       "下次按渠道重发会先查内容管理里是否已有同标题作品。页面摘要：" +
@@ -1501,6 +1626,7 @@ const job = ${JSON.stringify({
     expectedImages,
     collectionName: job.collectionName,
     collectionDescription: job.collectionDescription,
+    author: process.env.WECHAT_MP_AUTHOR || "",
   })};
 const emit = (payload) => console.log("MEDIA_RESULT:" + JSON.stringify(payload));
 ${wechatPageHelperSource()}
@@ -1735,6 +1861,40 @@ ${egoTabsSource({
       await editor.waitForTimeout(900);
     } else {
       await insertBodyImage(block);
+    }
+  }
+
+  // 作者：只在配置了 WECHAT_MP_AUTHOR 且页面作者框为空时填；不猜、不覆盖。
+  let authorDone = false;
+  if (job.author) {
+    try {
+      authorDone = await editor.evaluate((author) => {
+        const visible = (el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 1 && rect.height > 1 && style.visibility !== "hidden" && style.display !== "none";
+        };
+        const inputs = [...document.querySelectorAll("input")].filter(visible);
+        const input = inputs.find((el) => /作者/.test(el.placeholder || "") || /作者/.test(el.getAttribute("aria-label") || ""));
+        if (!input) return false;
+        if ((input.value || "").trim()) return true;
+        const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+        if (descriptor && descriptor.set) descriptor.set.call(input, author);
+        else input.value = author;
+        try {
+          input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: author }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        } catch (error) {}
+        return true;
+      }, job.author);
+      if (authorDone) {
+        authorDone = await editor.evaluate((author) => {
+          const input = [...document.querySelectorAll("input")].find((el) => /作者/.test(el.placeholder || "") || /作者/.test(el.getAttribute("aria-label") || ""));
+          return Boolean(input && (input.value || "").includes(author));
+        }, job.author);
+      }
+    } catch (error) {
+      authorDone = false;
     }
   }
 
@@ -2247,21 +2407,68 @@ ${egoTabsSource({
     };
   }, job.collectionName);
 
+  // 内容管理结果：合集以右侧合集的读回状态为准；作者只认实际写进页面的值。
+  const collectionSelected = collectionName.length > 0 && collectionDone && filled.collection === true;
+  const coverFilled = coverDone && filled.cover === true;
+  const filledFields = ["标题", "正文"];
+  if (job.expectedImages > 0 && filled.bodyImages > 0) filledFields.push("正文配图");
+  if (coverFilled) filledFields.push("封面");
+  if (collectionSelected) filledFields.push("合集");
+  if (authorDone) filledFields.push("作者");
+  const missingFields = [];
+  if (!coverFilled) missingFields.push("封面");
+  if (collectionName.length > 0 && !collectionSelected) missingFields.push("合集");
+  if (!authorDone) missingFields.push("作者");
+  missingFields.push("原创声明");
+  const contentManagement = {
+    collectionName: collectionSelected ? collectionName : job.collectionName || null,
+    collectionSelected,
+    filledFields,
+    missingFields,
+    notes: [
+      collectionSelected
+        ? "合集已选：" + collectionName
+        : collectionName
+          ? "合集未选中：" + collectionName + "（可能没有合集权限或需要先声明原创）"
+          : "合集缺失：这条文案没有可用的已登记合集",
+      authorDone
+        ? "作者已填：" + job.author
+        : job.author
+          ? "作者未填：页面里没有找到可写的作者框"
+          : "作者：素材 / 设置里没有作者，留空",
+      "原创声明：需要你本人确认，未自动勾选",
+      "摘要：由公众号平台自动生成，未手填",
+    ],
+    topicCount: 0,
+    topics: [],
+    pageConfirmation:
+      "合集：" + (collectionSelected ? collectionName : "未选") +
+      "；作者：" + (authorDone ? job.author : "未填") +
+      "；正文配图 " + filled.bodyImages + " / " + job.expectedImages +
+      "；封面：" + (coverFilled ? "已设置" : "未设置"),
+  };
+  const cmHint = collectionSelected
+    ? "合集已选：" + collectionName + "；已补：" + filledFields.join("、")
+    : collectionName
+      ? "合集未选中：" + collectionName
+      : "合集缺失";
+  const cmNote = cmHint + (missingFields.length > 0 ? "；留空：" + missingFields.join("、") : "");
+
   await th.handOff();
   if (filled.titleLength < 1 || filled.bodyLength < 10) {
-    emit({ ok: false, manual: true, message: "标题或正文没填上（标题 " + filled.titleLength + " 字，正文 " + filled.bodyLength + " 字），请手动补一下。" });
+    emit({ ok: false, manual: true, contentManagement, message: "标题或正文没填上（标题 " + filled.titleLength + " 字，正文 " + filled.bodyLength + " 字），请手动补一下。" });
   } else if (filled.markdownResidue || filled.markdownChip) {
-    emit({ ok: false, manual: true, message: "正文里还有 Markdown 残留或编辑器弹出了「检测到 Markdown 语法」，先别点替换格式，请手动检查这一篇。" });
+    emit({ ok: false, manual: true, contentManagement, message: "正文里还有 Markdown 残留或编辑器弹出了「检测到 Markdown 语法」，先别点替换格式，请手动检查这一篇。" });
   } else if (filled.bodyImages < job.expectedImages) {
-    emit({ ok: false, manual: true, message: "正文图只插入了 " + filled.bodyImages + " / " + job.expectedImages + " 张，请手动补齐再发。" });
-  } else if (!coverDone || !filled.cover) {
-    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文和 " + filled.bodyImages + " 张图已填好，封面没设置成功；请手动选封面后点发表。" });
-  } else if (!collectionDone || !filled.collection) {
-    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文、" + filled.bodyImages + " 张图和封面已填好，但合集「" + job.collectionName + "」没选上（可能没有合集权限或需要先声明原创）；请手动加入合集后再发。" });
+    emit({ ok: false, manual: true, contentManagement, message: "正文图只插入了 " + filled.bodyImages + " / " + job.expectedImages + " 张，请手动补齐再发。" });
+  } else if (!coverFilled) {
+    emit({ ok: true, manual: true, externalUrl: null, contentManagement, message: "标题、正文和 " + filled.bodyImages + " 张图已填好，封面没设置成功；" + cmNote + "。请手动选封面后点发表。" });
+  } else if (collectionName.length > 0 && !collectionSelected) {
+    emit({ ok: true, manual: true, externalUrl: null, contentManagement, message: "标题、正文、" + filled.bodyImages + " 张图和封面已填好，但合集「" + collectionName + "」没选上（可能没有合集权限或需要先声明原创）；" + cmNote + "。请手动加入合集后再发。" });
   } else if (!filled.publishButton) {
-    emit({ ok: true, manual: true, externalUrl: null, message: "标题、正文、" + filled.bodyImages + " 张图" + (job.collectionName ? "和合集「" + job.collectionName + "」" : "") + "已填好，封面已设置，但没找到可点的「发表」按钮，请手动检查页面。" });
+    emit({ ok: true, manual: true, externalUrl: null, contentManagement, message: "标题、正文、" + filled.bodyImages + " 张图" + (collectionSelected ? "和合集「" + collectionName + "」" : "") + "已填好，封面已设置；" + cmNote + "。但没找到可点的「发表」按钮，请手动检查页面。" });
   } else {
-    emit({ ok: true, manual: true, externalUrl: null, message: "已填好标题 / 正文（" + filled.bodyImages + " 张图，小标题 " + filled.headings + " 个，正文无 Markdown 残留）/ 封面" + (job.collectionName ? " / 合集「" + job.collectionName + "」" : "") + "，发表按钮可点，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
+    emit({ ok: true, manual: true, externalUrl: null, contentManagement, message: "已填好标题 / 正文（" + filled.bodyImages + " 张图，小标题 " + filled.headings + " 个，正文无 Markdown 残留）/ 封面" + (collectionSelected ? " / 合集「" + collectionName + "」" : "") + "；" + cmNote + "。发表按钮可点，停在「发表」按钮前，请你在页面里点发表；发完回来点「登记已发布」填链接。" });
   }
 } catch (error) {
   if (task) await th.handOff().catch(() => {});

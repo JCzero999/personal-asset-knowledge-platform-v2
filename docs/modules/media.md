@@ -57,8 +57,9 @@ Tab 只切换阶段。阶段内一次一块，锚点（`#media-structures`、`#m
 - 按平台规则生成文案：小红书截断标题、去 Markdown、抽标签；公众号正文先由已配置模型按真人语气改写，保留全部步骤、自查项和数字，失败退回原稿，再渲染成内联样式 HTML。抖音图文走同一套去 AI 味规则，改成口语化正文、短标题和 3–5 个话题，模型不可用或输出不合格时退回纯文本。全篇最多 2 个色条小标题，多出来的标题并进自然段；列表、自查项、引用块和分隔线都不画符号与方框。公众号默认带 1 张 6 步流程图和至少 1 张重点图：生成侧自动补 `{{flow}}` / `{{data}}` 占位，并由仓库内配图管线生成本地图片、替换成真实路径；图片由发布侧上传到编辑器，不在正文里留占位词。重新生成沿用这一期已有文案的平台，不把未选的平台建出来。
 - 排期进入队列：有 `publishAt` 的期，文案状态为 `queued`（排队中）、期为 `scheduled`（已排期）；没有排期时文案为 `draft`（文案已备）、期为 `ready`（待发布）。手动点「发布」或运营循环 auto 调度都从这份队列走。
 - 内容自动排期（默认开启，ADR-081）：新一期生成后，把 `publishAt` 为空且状态为 `draft` / `ready` 的期排到下一个可用本地发布日的指定时间（默认 20:00）。当天时间已过排次日；每天最多排 1 期，已有 `publishAt` 不覆盖，已有排期的本地日期会占位、积压按天顺延。排期后文案从 `draft` 转 `queued`、期转 `scheduled`，之后仍走既有到期发布；关闭开关时行为回到「人工设发布时间」。
-- 一期可带多张轮播图（小红书最多 18 张，抖音图文最多 12 张、至少 1 张），按顺序保存和发布；合集 / 系列单独登记，文案可挂到某个合集。公众号已接入同一套合集：新文案默认继承本期其它平台的同名合集，没有同名且该平台只有一个合集时直接用它，多个合集又不撞名时留给人选；已发布登记会把合集名写进审计。
-- 排期与发布：`manual` 默认推送到草稿（`draft`），`auto` 才交给本机桥接自动提交，自动模式按平台每日上限限流；草稿不提交、不占发布额度。小红书和抖音图文在 draft 下把图片、标题、正文、标签、封面填好并停在发布按钮前，缺封面或正文图时停在 `manual`；公众号 draft 只走页面填写，即使配置了官方 API 凭据也不调 `freepublish`，仍算 `manual`。发布前若公众号文案还没有合集、而该平台只有一个合集，会先补写回文案再下发工单。
+- 一期可带多张轮播图（小红书最多 18 张，抖音图文最多 12 张、至少 1 张），按顺序保存和发布；合集 / 系列单独登记，文案可挂到某个合集。发布前统一做内容管理（ADR-135）：按文案标题、一期主题、话题与已登记合集的名称 / 简介做词面匹配，匹配到一个才下发；文案已手动挂合集时直接用。平台没有合集、没有匹配或两个候选同分时不硬选，文案停在发布按钮前并提示先在平台创建合集、再 `POST /api/admin/media/collections` 登记。已发布登记会把合集名写进审计。
+- 内容管理字段（ADR-135）：小红书 / 抖音在正文填完后逐条在页面选中真实话题（`copy.tags`），并按「合集」入口选同名合集；公众号补 `WECHAT_MP_AUTHOR` 配置的作者（页面为空时），原创声明不自动勾选。标题、正文 / 作品描述、图片 / 封面、话题、合集、作者只在素材能提供时填；地点、原创声明等留空并记录。桥接返回页面读回的合集名 / 话题数，结果写入 `media_copies.content_management`，最近发布记录显示「合集 / 已补 / 留空」，草稿提示带「合集已选：X；已补：Y」。
+- 排期与发布：`manual` 默认推送到草稿（`draft`），`auto` 才交给本机桥接自动提交，自动模式按平台每日上限限流；草稿不提交、不占发布额度。小红书和抖音图文在 draft 下把图片、标题、正文、话题、封面、合集填好并停在发布按钮前，缺封面或正文图时停在 `manual`；合集缺失时即使策略是 `auto` 也只推草稿、不点发布。公众号 draft 只走页面填写，即使配置了官方 API 凭据也不调 `freepublish`，仍算 `manual`。
 - 手动登记作品数据：选已发布作品与日期（默认今天，不能填未来），填阅读 / 播放、点赞、收藏、评论、分享、涨粉和备注；同一条作品同一天再记会覆盖当天值。人工登记来源记 `manual`。
 - 作品数据自动采集（默认开启，ADR-084）：运营循环每天固定窗口（默认本地 `05:20` 后）只读自己已发布、有公开链接的小红书作品公开页，每次最多 5 个，每个作品每天最多一次；读点赞 / 收藏 / 评论数，浏览能读就读、读不到不猜。写进同一张 `media_metrics`，来源记 `auto`；当天已有人工登记时不覆盖。失败 / 跳过写运行记录与 `status.json`，页面可见。
 - 查看近 7 天记录与合计；已发布作品今天还没登记时，`/admin/media` 顶部与工作台「今日运营」卡会提示还差几条，并跳到登记区。
@@ -203,7 +204,7 @@ Tab 只切换阶段。阶段内一次一块，锚点（`#media-structures`、`#m
 
 ## 数据表
 
-`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`、`login_status_snapshots`。`media_copies.divergence` 记录内容发散度（`0052`）。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql`、`drizzle/0032_metrics_auto.sql`、`drizzle/0038_douyin_metrics.sql`、`drizzle/0050_login_status.sql` 与 `drizzle/0052_publish_divergence.sql`。
+`media_episodes`、`media_copies`、`media_metrics`、`media_metric_collect_runs`、`media_leads`、`media_settings`、`media_collections`、`media_comment_syncs`、`demand_assembly_runs`、`media_lead_demand_runs`、`login_status_snapshots`。`media_copies.divergence` 记录内容发散度（`0052`），`media_copies.content_management` 记录发布前合集 / 已补字段 / 留空项（`0053`）。迁移见 `drizzle/0025_media_operations.sql`、`drizzle/0026_media_copy_images.sql`、`drizzle/0027_media_comment_inbox.sql`、`drizzle/0028_demand_assembly.sql`、`drizzle/0029_lead_auto_demand.sql`、`drizzle/0030_auto_schedule.sql`、`drizzle/0031_radar.sql`、`drizzle/0032_metrics_auto.sql`、`drizzle/0038_douyin_metrics.sql`、`drizzle/0050_login_status.sql`、`drizzle/0052_publish_divergence.sql` 与 `drizzle/0053_content_management.sql`。
 
 ## 相关
 

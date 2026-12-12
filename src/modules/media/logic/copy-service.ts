@@ -25,6 +25,10 @@ import {
   getCollectionOwned,
   resolveCollectionForPlatform,
 } from "./collection-service";
+import {
+  parseContentManagement,
+  type ContentManagementResult,
+} from "./content-management";
 import { getEpisode } from "./episode-service";
 import { generateDouyinCopy, type DouyinCopyInput } from "./douyin-copy";
 import { isRecord, readBodyMarkdown, readTitle } from "./fields";
@@ -66,6 +70,8 @@ export interface CopyView {
   /** 实际使用的发散度；旧记录或非资产发布路径可以是 null（ADR-119）。 */
   divergence: MediaDivergence | null;
   collectionId: string | null;
+  /** 发布前内容管理结果（ADR-135）；没执行过为 null。 */
+  contentManagement: ContentManagementResult | null;
   coverPath: string | null;
   mediaPath: string | null;
   status: MediaCopyStatus;
@@ -130,6 +136,7 @@ function toView(row: typeof mediaCopies.$inferSelect): CopyView {
     structureTemplateIds: parseTags(row.structureTemplateIds),
     divergence: (row.divergence ?? null) as MediaDivergence | null,
     collectionId: row.collectionId,
+    contentManagement: parseContentManagement(row.contentManagement),
     coverPath: row.coverPath,
     mediaPath: row.mediaPath,
     status: row.status as MediaCopyStatus,

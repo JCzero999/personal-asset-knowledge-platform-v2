@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   MEDIA_PLATFORMS,
+  createCollection,
   createEpisode,
   dispatchDueEpisodes,
   listCopies,
@@ -52,8 +53,31 @@ class FakeBridge implements MediaBridge {
 
   async publish(job: PublishJob): Promise<PublishResult> {
     this.calls.push(job);
-    return this.result;
+    const contentManagement = {
+      collectionName: job.collectionName,
+      collectionId: job.collectionId,
+      collectionSelected: Boolean(job.collectionName),
+      filledFields: job.collectionName ? ["合集"] : [],
+      missingFields: [],
+      notes: [],
+    };
+    return { ...this.result, contentManagement: this.result.contentManagement ?? contentManagement };
   }
+}
+
+/** 这些用例关注抖音发布链路；给账号登记能覆盖测试主题的合集，避免内容管理拦发布。 */
+function seedCollections(db: DatabaseHandle["db"]): void {
+  createCollection(db, actor, {
+    platform: "douyin",
+    name: "简历与求职",
+    description: "简历写法与求职记录",
+  });
+}
+
+function openSeeded(): DatabaseHandle {
+  const handle = openDatabase({ file: ":memory:" });
+  seedCollections(handle.db);
+  return handle;
 }
 
 async function seedEpisode(
@@ -89,7 +113,7 @@ describe("抖音图文平台", () => {
   });
 
   it("生成短标题、口语正文和 3–5 个话题", async () => {
-    const handle = openDatabase({ file: ":memory:" });
+    const handle = openSeeded();
     try {
       const episode = await createEpisode(handle.db, actor, {
         sourceKind: "free",
@@ -113,7 +137,7 @@ describe("抖音图文平台", () => {
   });
 
   it("模型多给标签时截到 5 个，超过限制的标题 / 正文 / 图片 / 标签被拒绝", async () => {
-    const handle = openDatabase({ file: ":memory:" });
+    const handle = openSeeded();
     try {
       const episode = await createEpisode(handle.db, actor, {
         sourceKind: "free",
@@ -158,7 +182,7 @@ describe("抖音图文平台", () => {
   });
 
   it("缺图时停在 manual，不把没图的内容交给桥接", async () => {
-    const handle = openDatabase({ file: ":memory:" });
+    const handle = openSeeded();
     try {
       const episodeId = await seedEpisode(handle.db);
       const bridge = new FakeBridge();
@@ -195,7 +219,7 @@ describe("抖音图文平台", () => {
   });
 
   it("桥接返回 manual 时记等你点发布，不写假链接", async () => {
-    const handle = openDatabase({ file: ":memory:" });
+    const handle = openSeeded();
     try {
       const episodeId = await seedEpisode(handle.db);
       const bridge = new FakeBridge();
@@ -222,7 +246,7 @@ describe("抖音图文平台", () => {
   });
 
   it("停在 manual 后不会被下一轮 tick 反复重发", async () => {
-    const handle = openDatabase({ file: ":memory:" });
+    const handle = openSeeded();
     try {
       const episodeId = await seedEpisode(handle.db);
       saveMediaSettings(handle.db, actor, { publishMode: "auto", dailyLimit: 20 });
@@ -244,7 +268,7 @@ describe("抖音图文平台", () => {
   });
 
   it("与自动排期串联：到点后用假桥接发出抖音图文工单", async () => {
-    const handle = openDatabase({ file: ":memory:" });
+    const handle = openSeeded();
     try {
       const episode = await createEpisode(handle.db, actor, {
         sourceKind: "free",

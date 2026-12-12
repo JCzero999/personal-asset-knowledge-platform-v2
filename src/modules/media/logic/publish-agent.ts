@@ -508,6 +508,259 @@ function browserExistingSource(): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* 内容管理：合集 / 话题（ADR-135）                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 找发布页里的「合集」入口。
+ *
+ * 不认死组件名：按可见文案找「合集 / 选择合集 / 添加合集」这类短标签，
+ * 排除「合集管理 / 全部合集 / 帮助」等链接，返回坐标交给 Node 侧点击。
+ * 平台改版后找不到就返回空列表，由调用方记「合集未选中」，不硬造。
+ */
+function browserCollectionTriggersSource(): string {
+  return `() => {
+  const normalize = (value) => String(value || "").normalize("NFKC").replace(/[\\s　：:，,。.、；;！!？?（）()【】\\[\\]「」『』·\\-—_/\\\\|]/g, "").toLowerCase();
+  const textOf = (el) => String((el && (el.innerText || el.textContent)) || "").replace(/\\s+/g, " ").trim();
+  const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 1 && rect.height > 1 && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity || "1") > 0;
+  };
+  const inPopup = (el) => Boolean(el.closest && el.closest('[role="dialog"],[role="listbox"],[role="menu"],[class*="dialog"],[class*="popover"],[class*="dropdown"]'));
+  const pool = [...document.querySelectorAll("button,[role=button],a,label,span,div")].filter(visible).slice(0, 900);
+  const rows = [];
+  for (const el of pool) {
+    const text = textOf(el);
+    if (!text || text.length > 14) continue;
+    if (!/合集/.test(text)) continue;
+    if (/管理|全部|更多|帮助|说明|权限/.test(text)) continue;
+    if (inPopup(el)) continue;
+    // 只取最内层的叶子节点，避免点到整块表单。
+    const children = [...el.querySelectorAll("*")];
+    if (children.some((child) => visible(child) && /合集/.test(textOf(child)))) continue;
+    el.scrollIntoView({ block: "center", inline: "center" });
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) continue;
+    rows.push({ text, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+  }
+  rows.sort((a, b) => a.text.length - b.text.length);
+  return { triggers: rows.slice(0, 6) };
+}`;
+}
+
+/** 在已经打开的合集弹层里找与目标同名的选项，返回可点击坐标。 */
+function browserCollectionOptionSource(): string {
+  return `(input) => {
+  const wanted = String((input && input.name) || "").normalize("NFKC").replace(/[\\s　：:，,。.、；;！!？?（）()【】\\[\\]「」『』·\\-—_/\\\\|]/g, "").toLowerCase();
+  const normalize = (value) => String(value || "").normalize("NFKC").replace(/[\\s　：:，,。.、；;！!？?（）()【】\\[\\]「」『』·\\-—_/\\\\|]/g, "").toLowerCase();
+  const textOf = (el) => String((el && (el.innerText || el.textContent)) || "").replace(/\\s+/g, " ").trim();
+  const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 1 && rect.height > 1 && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity || "1") > 0;
+  };
+  const containers = [...document.querySelectorAll('[role="listbox"],[role="menu"],[role="dialog"],[class*="popover"],[class*="dropdown"],[class*="select"],[class*="modal"],[class*="popper"],[class*="picker"],[class*="option"]')].filter(visible);
+  const candidates = [];
+  for (const container of containers) {
+    for (const el of container.querySelectorAll("li,[role=option],[role=menuitem],label,button,div,span")) {
+      if (!visible(el)) continue;
+      const text = textOf(el);
+      if (!text || text.length > 60) continue;
+      if ([...el.querySelectorAll("*")].some((child) => visible(child) && textOf(child) === text)) continue;
+      const normalized = normalize(text);
+      let score = 0;
+      if (normalized === wanted) score = 1;
+      else if (normalized.includes(wanted) && wanted.length >= 2) score = 0.95;
+      else if (wanted.includes(normalized) && normalized.length >= 2) score = 0.8;
+      else if (wanted.length >= 2 && normalized.length >= 2) {
+        let hits = 0;
+        for (let index = 0; index <= wanted.length - 2; index += 1) {
+          if (normalized.includes(wanted.slice(index, index + 2))) hits += 1;
+        }
+        score = hits / Math.max(1, wanted.length - 1) * 0.6;
+      }
+      if (score <= 0) continue;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8) continue;
+      candidates.push({ text, score, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  return {
+    found: Boolean(best && best.score >= 0.75),
+    option: best && best.score >= 0.75 ? { text: best.text, score: best.score, x: best.x, y: best.y } : null,
+    options: candidates.slice(0, 8).map((item) => item.text),
+  };
+}`;
+}
+
+/** 弹层里可能还有「确定 / 完成」需要点，找到就返回坐标。 */
+function browserCollectionConfirmSource(): string {
+  return `() => {
+  const textOf = (el) => String((el && (el.innerText || el.textContent)) || "").replace(/\\s+/g, " ").trim();
+  const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 1 && rect.height > 1 && style.visibility !== "hidden" && style.display !== "none";
+  };
+  const wants = ["确定", "完成", "保存", "选择", "确认"];
+  const buttons = [...document.querySelectorAll("button,[role=button]")].filter(visible).filter((el) => !el.disabled);
+  for (const label of wants) {
+    const button = buttons.find((el) => textOf(el) === label);
+    if (!button) continue;
+    button.scrollIntoView({ block: "center", inline: "center" });
+    const rect = button.getBoundingClientRect();
+    return { found: true, text: label, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  }
+  return { found: false };
+}`;
+}
+
+/** 把光标放到正文末尾并输入 #话题，触发平台的话题联想。 */
+function browserTopicInsertSource(): string {
+  return `(input) => {
+  const tag = String((input && input.tag) || "").replace(/^#+/, "");
+  const textOf = (el) => String((el && (el.innerText || el.textContent)) || "").trim();
+  const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 1 && rect.height > 1 && style.visibility !== "hidden" && style.display !== "none";
+  };
+  const editors = [...document.querySelectorAll('div.tiptap.ProseMirror,[contenteditable="true"]')].filter(visible);
+  const editor = editors.sort((a, b) => {
+    const area = (el) => { const rect = el.getBoundingClientRect(); return rect.width * rect.height; };
+    return area(b) - area(a);
+  })[0];
+  if (!editor) return { ok: false, reason: "找不到正文编辑框" };
+  editor.scrollIntoView({ block: "center" });
+  editor.focus();
+  try {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  } catch (error) {}
+  const text = "#" + tag + " ";
+  let inserted = false;
+  try { inserted = document.execCommand("insertText", false, text); } catch (error) {}
+  if (!inserted) {
+    try {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand("insertText", false, text);
+    } catch (error) {}
+  }
+  try {
+    editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    editor.dispatchEvent(new Event("change", { bubbles: true }));
+  } catch (error) {}
+  return { ok: true, text: textOf(editor).slice(-80) };
+}`;
+}
+
+/** 在话题联想弹层里点与 tag 同名的选项。 */
+function browserTopicPickSource(): string {
+  return `(input) => {
+  const tag = String((input && input.tag) || "").replace(/^#+/, "");
+  const wanted = tag.normalize("NFKC").replace(/[\\s　：:，,。.、；;！!？?（）()【】\\[\\]「」『』·\\-—_/\\\\|]/g, "").toLowerCase();
+  const normalize = (value) => String(value || "").normalize("NFKC").replace(/[\\s　：:，,。.、；;！!？?（）()【】\\[\\]「」『』·\\-—_/\\\\|]/g, "").toLowerCase();
+  const textOf = (el) => String((el && (el.innerText || el.textContent)) || "").replace(/\\s+/g, " ").trim();
+  const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 1 && rect.height > 1 && style.visibility !== "hidden" && style.display !== "none";
+  };
+  const containers = [...document.querySelectorAll('[role="listbox"],[role="menu"],[role="dialog"],[class*="popover"],[class*="dropdown"],[class*="suggest"],[class*="topic"],[class*="popper"]')].filter(visible);
+  const candidates = [];
+  for (const container of containers) {
+    for (const el of container.querySelectorAll("li,[role=option],[role=menuitem],label,button,div,span")) {
+      if (!visible(el)) continue;
+      const text = textOf(el).replace(/^#/, "");
+      if (!text || text.length > 40) continue;
+      if ([...el.querySelectorAll("*")].some((child) => visible(child) && textOf(child).replace(/^#/, "") === text)) continue;
+      const normalized = normalize(text);
+      if (!normalized) continue;
+      let score = 0;
+      if (normalized === wanted) score = 1;
+      else if (normalized.includes(wanted) && wanted.length >= 1) score = 0.92;
+      else if (wanted.includes(normalized) && normalized.length >= 2) score = 0.75;
+      if (score <= 0) continue;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8) continue;
+      candidates.push({ text, score, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  return {
+    found: Boolean(best && best.score >= 0.75),
+    option: best && best.score >= 0.75 ? best : null,
+    options: candidates.slice(0, 8).map((item) => item.text),
+  };
+}`;
+}
+
+/** 读回页面上真正选中的合集与话题，供结果确认。 */
+function browserContentStateSource(): string {
+  return `(input) => {
+  const collectionName = String((input && input.collectionName) || "").trim();
+  const tags = Array.isArray(input && input.tags) ? input.tags.map(String) : [];
+  const normalize = (value) => String(value || "").normalize("NFKC").replace(/[\\s　：:，,。.、；;！!？?（）()【】\\[\\]「」『』·\\-—_/\\\\|]/g, "").toLowerCase();
+  const textOf = (el) => String((el && (el.innerText || el.textContent)) || "").replace(/\\s+/g, " ").trim();
+  const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 1 && rect.height > 1 && style.visibility !== "hidden" && style.display !== "none";
+  };
+  const editors = [...document.querySelectorAll('div.tiptap.ProseMirror,[contenteditable="true"]')].filter(visible);
+  const editor = editors.sort((a, b) => {
+    const area = (el) => { const rect = el.getBoundingClientRect(); return rect.width * rect.height; };
+    return area(b) - area(a);
+  })[0];
+  const text = editor ? (editor.innerText || "") : (document.body ? document.body.innerText || "" : "");
+  const normalizedText = normalize(text);
+  const topicNodes = editor
+    ? [...editor.querySelectorAll('a,[class*="topic"],[class*="hash"],[data-topic]')].filter(visible).map(textOf)
+    : [];
+  const topicTexts = [...new Set(topicNodes.map((item) => item.replace(/^#/, "")).filter(Boolean))];
+  const foundTags = tags.filter((tag) => normalizedText.includes(normalize("#" + tag)) || topicTexts.some((item) => normalize(item).includes(normalize(tag))));
+  let collectionText = "";
+  if (collectionName) {
+    const normalizedName = normalize(collectionName);
+    const nodes = [...document.querySelectorAll("span,div,label,a")].filter(visible).slice(0, 1200);
+    const hit = nodes.find((el) => normalize(textOf(el)) === normalizedName && el.children.length === 0);
+    if (hit) {
+      const row = hit.closest("div,label,li,form") || hit.parentElement || hit;
+      collectionText = textOf(row).slice(0, 160);
+    }
+  }
+  return {
+    collectionSelected: collectionName.length > 0 && (collectionText.length > 0 || normalizedText.includes(normalize(collectionName))),
+    collectionText,
+    topicCount: foundTags.length,
+    topics: foundTags,
+    editorExcerpt: text.slice(-240),
+  };
+}`;
+}
+
+/* ------------------------------------------------------------------ */
 /* 生成脚本里的 Node 侧运行时                                           */
 /* ------------------------------------------------------------------ */
 
@@ -543,6 +796,12 @@ const PA_SIGNAL_SOURCE = ${JSON.stringify(browserSignalSource())};
 const PA_STATE_SOURCE = ${JSON.stringify(browserPageStateSource())};
 const PA_LOGIN_SOURCE = ${JSON.stringify(browserLoginSource())};
 const PA_EXISTING_SOURCE = ${JSON.stringify(browserExistingSource())};
+const PA_COLLECTION_TRIGGERS_SOURCE = ${JSON.stringify(browserCollectionTriggersSource())};
+const PA_COLLECTION_OPTION_SOURCE = ${JSON.stringify(browserCollectionOptionSource())};
+const PA_COLLECTION_CONFIRM_SOURCE = ${JSON.stringify(browserCollectionConfirmSource())};
+const PA_TOPIC_INSERT_SOURCE = ${JSON.stringify(browserTopicInsertSource())};
+const PA_TOPIC_PICK_SOURCE = ${JSON.stringify(browserTopicPickSource())};
+const PA_CONTENT_STATE_SOURCE = ${JSON.stringify(browserContentStateSource())};
 const PA_XHS_PUBLISH_SOURCE = ${JSON.stringify(browserPublishClickSource("xiaohongshu"))};
 const PA_DOUYIN_PUBLISH_SOURCE = ${JSON.stringify(browserPublishClickSource("douyin"))};
 const describeStepFailure = ${describeStepFailure.toString()};
@@ -820,5 +1079,124 @@ async function paPageLog(platform, page, reused) {
     const url = await page.url();
     console.log("MEDIA_PAGES:" + JSON.stringify([{ platform, url, page: page.label, reused: reused === true }]));
   } catch (error) {}
+}
+async function paReadContentState(page, options) {
+  try {
+    return await paEval(page, "(" + PA_CONTENT_STATE_SOURCE + ")(" + JSON.stringify(options || {}) + ")");
+  } catch (error) {
+    return { collectionSelected: false, collectionText: "", topicCount: 0, topics: [], editorExcerpt: "", error: String(error).slice(0, 140) };
+  }
+}
+async function paSelectCollection(page, name) {
+  const wanted = String(name || "").trim();
+  if (!wanted) return { ok: false, skipped: true, reason: "没有指定合集" };
+  const attempts = [];
+  let triggers = { triggers: [] };
+  try { triggers = await paEval(page, "(" + PA_COLLECTION_TRIGGERS_SOURCE + ")()"); } catch (error) {
+    return { ok: false, reason: "找合集入口失败：" + String(error).slice(0, 120), attempts };
+  }
+  for (const trigger of (triggers.triggers || []).slice(0, 4)) {
+    if (paLeft() < 4000) break;
+    try { await page.mouse.click(trigger.x, trigger.y, { label: "打开合集选择" }); } catch (error) {
+      attempts.push({ trigger: trigger.text, reason: "点不开：" + String(error).slice(0, 80) });
+      continue;
+    }
+    await paSleep(900);
+    let found = null;
+    try { found = await paEval(page, "(" + PA_COLLECTION_OPTION_SOURCE + ")(" + JSON.stringify({ name: wanted }) + ")"); } catch (error) {
+      found = { found: false, options: [], error: String(error).slice(0, 100) };
+    }
+    if (!found || found.found !== true || !found.option) {
+      attempts.push({ trigger: trigger.text, reason: "弹层里没有同名合集", options: (found && found.options) || [] });
+      try { await page.keyboard.press("Escape"); } catch (error) {}
+      await paSleep(300);
+      continue;
+    }
+    try { await page.mouse.click(found.option.x, found.option.y, { label: "选中合集" }); } catch (error) {
+      attempts.push({ trigger: trigger.text, reason: "选项点不中：" + String(error).slice(0, 80) });
+      continue;
+    }
+    await paSleep(700);
+    try {
+      const confirm = await paEval(page, "(" + PA_COLLECTION_CONFIRM_SOURCE + ")()");
+      if (confirm && confirm.found) {
+        await page.mouse.click(confirm.x, confirm.y, { label: "确认合集" });
+        await paSleep(600);
+      }
+    } catch (error) {}
+    let state = await paReadContentState(page, { collectionName: wanted, tags: [] });
+    if (state.collectionSelected !== true) {
+      try { await page.keyboard.press("Escape"); } catch (error) {}
+      await paSleep(300);
+      state = await paReadContentState(page, { collectionName: wanted, tags: [] });
+    }
+    if (state.collectionSelected === true) {
+      return { ok: true, selectedText: state.collectionText || wanted, option: found.option.text, trigger: trigger.text, attempts };
+    }
+    attempts.push({ trigger: trigger.text, option: found.option.text, reason: "点了选项但页面没显示已选" });
+    await paSleep(300);
+  }
+  const last = attempts[attempts.length - 1];
+  return {
+    ok: false,
+    reason: "合集没有选上" + (last ? "：" + (last.reason || "未知原因") : "（页面上没有找到合集入口）"),
+    attempts,
+  };
+}
+async function paSelectTopics(page, tags) {
+  const wanted = (Array.isArray(tags) ? tags : [])
+    .map((tag) => String(tag || "").trim().replace(/^#+/, ""))
+    .filter(Boolean)
+    .slice(0, 10);
+  if (wanted.length === 0) return { ok: true, count: 0, topics: [], inserted: [], missing: [], attempts: [] };
+  const inserted = [];
+  const missing = [];
+  const attempts = [];
+  for (const tag of wanted) {
+    if (paLeft() < 5000) {
+      missing.push(tag);
+      attempts.push({ tag, reason: "渠道预算快用完" });
+      continue;
+    }
+    let added = null;
+    try { added = await paEval(page, "(" + PA_TOPIC_INSERT_SOURCE + ")(" + JSON.stringify({ tag }) + ")"); } catch (error) {
+      added = { ok: false, reason: String(error).slice(0, 100) };
+    }
+    if (!added || added.ok !== true) {
+      missing.push(tag);
+      attempts.push({ tag, reason: (added && added.reason) || "正文里插入话题失败" });
+      continue;
+    }
+    await paSleep(1000);
+    let pick = null;
+    try { pick = await paEval(page, "(" + PA_TOPIC_PICK_SOURCE + ")(" + JSON.stringify({ tag }) + ")"); } catch (error) {
+      pick = { found: false, options: [], error: String(error).slice(0, 100) };
+    }
+    if (pick && pick.found === true && pick.option) {
+      try {
+        await page.mouse.click(pick.option.x, pick.option.y, { label: "选中话题" });
+        await paSleep(700);
+        inserted.push(tag);
+      } catch (error) {
+        missing.push(tag);
+        attempts.push({ tag, reason: "话题选项点不中：" + String(error).slice(0, 80) });
+      }
+      continue;
+    }
+    missing.push(tag);
+    attempts.push({ tag, reason: "联想里没有同名话题", options: (pick && pick.options) || [] });
+    try { await page.keyboard.press("Escape"); } catch (error) {}
+    await paSleep(200);
+  }
+  const state = await paReadContentState(page, { collectionName: "", tags: wanted });
+  return {
+    ok: missing.length === 0,
+    count: state.topicCount || 0,
+    topics: state.topics || [],
+    inserted,
+    missing,
+    attempts,
+    editorExcerpt: state.editorExcerpt || "",
+  };
 }`;
 }
