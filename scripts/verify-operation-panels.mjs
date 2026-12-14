@@ -33,7 +33,7 @@ const BASE = `http://localhost:${APP_PORT}`;
 const SHOTS = path.resolve(ROOT, process.env.SHOT_DIR || "docs/screenshots");
 const SOURCE_DB =
   process.env.SOURCE_DB ||
-  "D:/projects/Personal Asset & Knowledge PlatformV2/data/app.db";
+  path.join(ROOT, "data", "app.db");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const facts = {};

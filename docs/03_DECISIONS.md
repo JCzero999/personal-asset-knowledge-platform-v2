@@ -6311,3 +6311,35 @@ P1 实施中主人补了两条边界：
 ### 不做
 
 不发布任何内容；公众号永远人工发表；不操作自媒体发布页、不碰闲鱼；不改首页入口与既有评分 / 发布链路；不删数据；不把密钥、Cookie 或账号信息写进代码、日志、文档；不存个人身份信息；不新增常驻进程；不做 P2 的动态关键词与五个搜索渠道；不开始阶段 6。
+
+## ADR-137｜新电脑一键自举：`bootstrap.ps1` + 幂等检查 / 干跑
+
+- 状态：已采纳（2026-12-14）
+- 关联：ADR-003（Logto 自托管）、ADR-010（LightRAG 本机服务）、ADR-048（阶段 5 之后的增强轨道）、ADR-132（ops 自恢复）、`package.json`、`scripts/bootstrap.ps1`、`scripts/bootstrap-db-check.mjs`、`infra/lightrag/start.ps1`、`docs/ONBOARDING_AGENT.md`
+
+### 背景
+
+主人计划换一台 Windows 电脑：把仓库推到远程，在新机器 `git clone` 后，由 Agent 或脚本一次性准备好依赖、配置、Docker、LightRAG、数据库迁移与服务，并完整跑起来。旧机器之后可能不再使用，因此操作脚本不能依赖固定盘符或个人目录。
+
+现有 `scripts/autostart.ps1` 只负责“拉起已在的依赖”，不装依赖、不生成配置、不等待 Docker healthy、不检查 Node / Docker / 端口，也没有只读或干跑模式。
+
+### 决策
+
+1. **新增 `scripts/bootstrap.ps1` 作为唯一入口**，覆盖：前置检查（Node >=20.9、npm、git、PowerShell 执行策略、Docker Desktop、Python、端口占用）→ npm 依赖 → `.env.local` → `infra/*/.env` → Docker（Logto / RAGFlow）→ LightRAG venv / embedding 模型 → 数据库自检 → dev server / 媒体桥 / 运营循环 / 看门狗 → 自检汇总。
+2. **幂等优先。** 已在监听的服务不重复启动；已有 `.env.local` / `infra/*/.env` 不覆盖；`node_modules` 不存在才 `npm ci`，存在但缺包用 `npm install`；`docker compose up -d` 可重复执行；LightRAG 端口在就跳过。另提供 `-Check`（只读）与 `-DryRun`（只打印计划），两者都不写文件、不起进程。
+3. **失败不拖垮系统。** Node / npm / git 缺失是硬失败；Docker、LightRAG、RAGFlow、Logto 缺失或超时只降级并继续启动应用，符合既有降级契约。任何情况下都不杀已有进程、不删 `node_modules` / `data/`、不执行 `docker compose down` 或 `-v`。
+4. **密钥只由主人提供。** bootstrap 只从 `.env.example` 复制占位符，不写真实 API Key、token、账号密码或 Cookie；缺哪些必需键在汇总里点名，说明指向 `docs/ONBOARDING_AGENT.md` §2.2。
+5. **闲鱼永久停用。** bootstrap 不启动 9000、不起闲鱼容器、不调用闲鱼接口；恢复只能按 ADR-125 与事故记录的流程由主人明确同意。
+6. **数据库迁移仍由应用负责。** 新增 `scripts/bootstrap-db-check.mjs` 只读检查迁移条数、journal、关键表与 `quick_check`，不迁移、不写库；应用第一次访问时自动迁移并备份 `data/app.db.bak-*`。
+7. **LightRAG 启动脚本收敛。** `infra/lightrag/start.ps1` 增加端口幂等、`PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` 与 `data/ops/` 日志；新增 `infra/lightrag/requirements.txt` 记录 `lightrag-hku[api]==1.5.7` 等依赖。缺 venv / 模型时提示或让 bootstrap 重建，不因单个可选依赖中止整条链路。
+8. **文档即 playbook。** `docs/ONBOARDING_AGENT.md` 新增 §0 一键初始化、§8 换机器不在仓库里的东西、§9 本机绝对路径与历史文档；§2 保留手动路径作为对照。README 的本地运行段同步给出 bootstrap 入口。
+
+### 后果
+
+- 新机器的主路径变成 `git clone` → `npm run bootstrap`；人工只需填密钥、登录平台、按需搬数据与 Docker 卷。
+- `bootstrap:check` / `bootstrap:dry-run` 可用于验收与排障，不会与正在运行的服务打架。
+- 历史文档里的旧机器路径不改写，只在 §9 声明为历史值；可执行脚本统一从自身位置推导仓库根目录。
+
+### 不做
+
+不改产品功能；不改媒体发布逻辑；不启动闲鱼；不提交 `.env.local`、`infra/*/.env`、`data/`、`node_modules`、模型或数据库文件；不引入新的常驻进程；不开始阶段 6。

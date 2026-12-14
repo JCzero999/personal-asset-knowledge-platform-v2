@@ -83,6 +83,7 @@
 
 ### 已完成
 
+- [x] 2026-12-14（后续工作，新电脑自举）：新增 `scripts/bootstrap.ps1` 一键初始化（前置检查 / 依赖 / 配置模板 / Docker / LightRAG / 数据库自检 / 服务 / 汇总），支持 `-Check`、`-DryRun` 与各 `-Skip*`，重复执行安全；新增 `scripts/bootstrap-db-check.mjs` 与 `bootstrap*` npm 脚本；重写 `infra/lightrag/start.ps1`（UTF-8、端口幂等、`data/ops/` 日志）并补 `requirements.txt`；补全 `docs/ONBOARDING_AGENT.md` 的 §0 / §8 / §9 与 README。不改产品功能、不启动闲鱼。见 ADR-137。
 - [x] 写明完整后续蓝图：`docs/20_FOLLOWUP_BLUEPRINT.md`。语音里说定的目标、原则、渠道、流水线、闲鱼、收入看板、销售反馈、自循环和首页，都在这一份里。
 - [x] 根目录 `HANDOFF_PROMPT.md` 可原样复制给 Claude、T3 Code、OpenMouseBot。
 - [x] 需求主题的最小记录框架：只存题目和来源说明，不存评论者；待审核可以点通过或拒绝；每天 04:10 之后从抖音开放平台热点词和 X 官方近期搜索收一次。没配密钥就跳过，手工补录和审核仍可用。入口在「系统 → 需求主题」，不改首页左侧四项和右侧三张卡。见 ADR-054。

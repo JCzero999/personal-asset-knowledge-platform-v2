@@ -1,3 +1,12 @@
+## 2026-12-14（新电脑一键自举：`npm run bootstrap` / ADR-137）
+
+- 新增 `scripts/bootstrap.ps1`：在全新 Windows 机器上按「前置检查 → npm 依赖 → `.env.local` → `infra/*/.env` → Docker(Logto/RAGFlow) → LightRAG venv/模型 → 数据库 → dev server / 媒体桥 / 运营循环 / 看门狗 → 自检」一条命令完成。支持 `-Check` / `-DryRun` / 各 `-Skip*`；端口已在监听时跳过，不重复起进程。
+- 新增 `scripts/bootstrap-db-check.mjs` 与 `npm run bootstrap:db-check`：只读检查迁移条数、drizzle journal、关键表与 `quick_check`；不迁移、不写库。`package.json` 补 `engines`（Node >=20.9、npm >=10）和 bootstrap 三个 npm 脚本。
+- 重写 `infra/lightrag/start.ps1`：端口已监听时跳过；设置 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`；日志统一写 `data/ops/`；缺 venv / 模型时给出明确提示而不是整段中止。新增 `infra/lightrag/requirements.txt`（`lightrag-hku[api]==1.5.7`、fastapi、uvicorn、sentence-transformers、numpy）。
+- 重写 / 补全 `docs/ONBOARDING_AGENT.md`：新增 §0 新电脑一键初始化（系统软件下载入口、bootstrap 行为、三种模式、安全边界）、§8 换电脑时不在仓库里的东西、§9 本机绝对路径与历史文档；§2 保留手动路径并补 bootstrap 对照，§4 新增 §4.10–4.12（bootstrap 失败、GBK 编码、Docker 引擎）。README 的本地运行段同步更新。
+- 清理可执行脚本里的本机绝对路径：`scripts/verify-operation-panels.mjs` 的 `SOURCE_DB` 默认改为仓库内 `data/app.db`；`HANDOFF_PROMPT.md` 与 `agents/README.md` 不再写死 `D:\projects\...`；测试夹具里的旧路径改为占位符。历史实录文档中的旧路径不改写，已在 §9 注明。
+- 验证：见本条目对应的 PR / 交接说明（PowerShell 语法检查、全量 typecheck / lint / Vitest、临时目录模拟新机的 check / dry-run / 幂等复跑）。不改产品功能、不改媒体发布逻辑、不启动闲鱼、不执行 `docker compose down -v`、不提交任何密钥或数据库文件。
+
 ## 2026-12-13（内容入库：历史草稿受审计修复 `--repair-drafts`）
 
 - 问题：新分类 / 标签规则上线前已落库的草稿留有旧值——GitHub 赞助位标题仍是 `Sponsor`、HF 论文分类仍是 `article`、部分标签为空。直接改库不可回溯，也不符合「只动入库草稿」的边界。
