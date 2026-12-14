@@ -57,7 +57,7 @@
 npm run bootstrap
 ```
 
-它会检查系统工具与端口、安装依赖、生成 `.env.local` / `infra/*/.env` 模板、启动 Docker（Logto / RAGFlow）、创建 LightRAG venv、启动 dev server / 媒体桥 / 运营循环 / 看门狗，并做自检汇总。重复执行安全；不覆盖已有配置、不删数据、不启动闲鱼。
+它会检查系统工具与端口、安装依赖、生成 `.env.local` / `infra/*/.env` 模板、启动 Docker（Logto / RAGFlow）、创建 LightRAG venv，然后按**生产模式**先 `next build`、再 `next start`，最后启动媒体桥 / 运营循环 / 看门狗并做自检汇总。已有 `.next` 且源码未变时会跳过构建；重复执行安全；不覆盖已有配置、不删数据、不启动闲鱼。
 
 只检查或只看计划：
 
@@ -66,14 +66,25 @@ npm run bootstrap:check
 npm run bootstrap:dry-run
 ```
 
+改代码时才用开发模式（不构建，直接 `next dev`）：
+
+```powershell
+npm run bootstrap:dev
+```
+
+日常不要用 dev 长跑：Next dev 的渲染子进程在长时间运行后可能反复崩溃（`/workspace` 500、Jest worker child exceptions + EPIPE）。生产模式不会。
+
 手动路径：
 
 ```bash
 npm ci --ignore-scripts
 # 首次运行且没有 .env.local 时，从模板复制；已有 .env.local 请勿覆盖
 cp .env.example .env.local   # Windows PowerShell: Copy-Item .env.example .env.local
-npm run dev
+npm run build
+npm run start
 ```
+
+只在改代码时用 `npm run dev`（开发服务器），不要把它当成日常运行方式。
 
 完整的新机器步骤、需要主人填写的键、验证清单和换机要搬的东西见 [docs/ONBOARDING_AGENT.md](docs/ONBOARDING_AGENT.md)。
 

@@ -14,6 +14,7 @@
     "bootstrap": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bootstrap.ps1",
     "bootstrap:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bootstrap.ps1 -Check",
     "bootstrap:dry-run": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bootstrap.ps1 -DryRun",
+    "bootstrap:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bootstrap.ps1 -Dev",
     "bootstrap:db-check": "node scripts/bootstrap-db-check.mjs",
     "lint": "node node_modules/eslint/bin/eslint.js .",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",

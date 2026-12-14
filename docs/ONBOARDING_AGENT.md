@@ -4,7 +4,7 @@
 > 目标：30 分钟内判断「这台机器能不能把整个流程跑起来」；跑不起来时，按症状找到原因。
 > 先跑 `npm run doctor`。它是本手册的自动版；每一项的建议都指向下面的章节。
 
-- 手册版本：2026-12-14（ADR-137：新电脑一键自举）
+- 手册版本：2026-12-14（ADR-138：bootstrap 默认生产模式）
 - 权威状态：`plan.md` 的「后续工作」、`docs/22_TODO.md`、`docs/03_DECISIONS.md`
 - 事故记录：`docs/INCIDENTS.md`（重大失误只追加、不删历史；平台账号处罚事件见第一条）
 - 工作约束：`AGENTS.md`、`skills/ai-native-philosophy/SKILL.md`
@@ -46,16 +46,19 @@ npm run bootstrap
 5. 引擎没起时自动探测并启动 Docker Desktop，等待就绪；然后对 Logto / RAGFlow 执行 `docker compose -f <file> up -d` 并等待容器 healthy；
 6. 没有 `infra/lightrag/.venv` 时用 Python 3.12 创建，安装 `infra/lightrag/requirements.txt`；缺 embedding 模型时下载 `BAAI/bge-large-zh-v1.5`；用 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` 启动 embedding(9381) 与 lightrag(9621)；
 7. 数据库迁移交给应用自动执行；启动前后各做一次只读自检，确认迁移条数与关键表；
-8. 启动 dev server(3000)，再调用 `scripts/ops-autostart.ps1` 幂等拉起媒体桥(9400)、运营循环、看门狗；日志统一写 `data/ops/`；
+8. **生产模式**启动应用：先 `next build`（`.next/BUILD_ID` 存在且 `src/`、`public/`、`drizzle/`、根配置未变时跳过），再 `next start`；构建失败只报错、不启动新进程，也不动已在运行的服务。随后调用 `scripts/ops-autostart.ps1` 幂等拉起媒体桥(9400)、运营循环、看门狗；日志统一写 `data/ops/`；
 9. 自检各端口 `/health`、页面 200、`npm run doctor`，最后打印「下一步要做什么」。
 
-### 0.3 三种模式
+### 0.3 三种模式与开发开关
 
 ```powershell
-npm run bootstrap          # 执行；重复执行安全
+npm run bootstrap          # 执行（默认生产模式：next build + next start）；重复执行安全
 npm run bootstrap:check    # 只检查，不改文件、不启动进程
 npm run bootstrap:dry-run  # 检查并打印“将会做什么”，不改文件、不启动进程
+npm run bootstrap:dev      # 开发模式：不构建，直接 next dev；只在改代码时用
 ```
+
+开发模式也可以写成 `npm run bootstrap -- -Dev`。生产模式下，已有 `.next/BUILD_ID` 且源码未变时会跳过构建；需要强制使用现有产物时加 `-SkipBuild`（没有 `.next` 会直接失败，不会启动空服务）。换端口验证可加 `-AppPort 3005`。
 
 也可以单独跑数据库自检：
 
@@ -66,7 +69,8 @@ node scripts/bootstrap-db-check.mjs --expect-ready
 
 ### 0.4 幂等与安全边界
 
-- 已在监听的服务不会重复启动；已有 `.env.local` / `infra/*/.env` 不会被覆盖。
+- 已在监听的服务不会重复启动；重复执行不会重复构建；已有 `.env.local` / `infra/*/.env` 不会被覆盖。
+- 构建失败时只报错并跳过启动，**不会停掉已在运行的服务**。
 - 不删 `node_modules`、不删 `data/`、不杀进程；`npm ci` 只在 `node_modules` 不存在时运行。
 - 不执行 `docker compose down`，更不会带 `-v`。
 - **闲鱼永久停用**：bootstrap 不启动 9000、不起闲鱼容器、不调用闲鱼接口。
@@ -111,7 +115,7 @@ node scripts/bootstrap-db-check.mjs --expect-ready
 
 | 服务 | 端口 | 作用 | 启动 | 不可用时 |
 |------|------|------|------|----------|
-| Next.js 应用 | 3000 | 页面、API、管理员后台 | `npm run dev`，或 `npm run build` 后 `npm run start` | 全站不可用；`GET /api/health` 可判活 |
+| Next.js 应用 | 3000 | 页面、API、管理员后台 | `npm run bootstrap`（默认生产模式：`next build` + `next start`）；改代码时才用 `npm run dev` | 全站不可用；`GET /api/health` 可判活 |
 | 媒体桥 | 9400 | 本机 ego 浏览器代发小红书 / 抖音、填公众号、只读采集 | `npm run media:bridge` | 自动发布与自动采集记 `skipped` / `manual`，人工流程不受影响 |
 | 闲鱼本机工具 | 9000 | 真实上架、商品列表、订单、擦亮 | 按该工具自己的 README / Docker 启动，端口必须是 9000 | 订单同步、商品读取、工具侧发布不可用；收入可手工记 |
 | RAGFlow | 9380（Web 18080） | 内容底座：上传、解析、检索、下载 | `docker compose -f infra/ragflow/docker-compose.yml up -d` | 上传 / 解析 / 检索降级，资产与工作流仍可用 |
@@ -141,9 +145,10 @@ powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
 
 | 命令 | 用途 |
 |------|------|
-| `npm run bootstrap` | 新电脑一键初始化；幂等，重复执行安全 |
+| `npm run bootstrap` | 新电脑一键初始化；默认生产模式（`next build` + `next start`）；幂等，重复执行安全 |
 | `npm run bootstrap:check` | 只检查依赖 / 配置 / 端口 / 服务，不改文件、不启动进程 |
 | `npm run bootstrap:dry-run` | 打印 bootstrap 会做什么，不改文件、不启动进程 |
+| `npm run bootstrap:dev` | 开发模式：不构建，直接 `next dev`；只在改代码时用 |
 | `npm run bootstrap:db-check` | 只读检查 SQLite 迁移条数与关键表 |
 | `npm run doctor` | 一键体检；失败项退出码 1 |
 | `npm run dev` / `npm run build` / `npm run start` | 应用开发 / 构建 / 生产启动 |
@@ -311,11 +316,12 @@ Copy-Item .env.example .env.local
    ```bash
    npm run ops:watchdog
    ```
-9. 应用：
+9. 应用（默认生产模式）：
    ```bash
-   npm run dev
+   npm run build
+   npm run start
    ```
-   生产：`npm run build` → `npm run start`。
+   只在改代码时用开发模式：`npm run dev`。新机器直接用 `npm run bootstrap` 会自动判断是否需要构建，已有可用 `.next` 时跳过。
 
 为什么是这个顺序：应用启动会迁移数据库；运营循环会调媒体桥；看门狗只检查运营循环心跳，放最后。闲鱼工具独立，只要在运营循环第一轮之前起来即可。
 
@@ -508,7 +514,7 @@ npm run ops:autostart:stop     # 停掉三条服务
 
 ## §4 故障手册（症状 → 原因 → 修复）
 
-### 4.1 dev 编译 worker 崩溃
+### 4.1 dev 编译 worker 崩溃（日常运行请用生产模式）
 
 **症状**
 
@@ -519,15 +525,16 @@ npm run ops:autostart:stop     # 停掉三条服务
 
 **原因**
 
-Next dev 的渲染 worker 子进程崩了。常见触发是页面代码查询了当前数据库没有的表 / 列（迁移落后，见 §4.2），也可能是原生模块、Node 版本或内存问题。worker 重试两次后放弃，后续请求继续 500。
+Next dev 的渲染 worker 子进程崩了。常见触发是页面代码查询了当前数据库没有的表 / 列（迁移落后，见 §4.2），也可能是原生模块、Node 版本或内存问题。worker 重试两次后放弃，后续请求继续 500。2026-12-14 生产事故即为此类：dev 进程运行 1~2 小时后反复崩溃，切到 `next build` + `next start` 后稳定。
 
 **修复**
 
-1. 在日志里往上找第一条 `页面渲染失败`，看是不是 `no such table` / `no such column`。是 → 先按 §4.2 处理。
-2. 不是迁移问题：停掉 dev（Ctrl+C），只删 `.next` 缓存，再 `npm run dev`。不要删 `data/` 或 `node_modules`。
-3. 仍然复现：核对 Node 版本（§2.1）与 better-sqlite3（§4.7）。
+1. 日常运行改用生产模式：`npm run bootstrap`（或 `npm run build` 后 `npm run start`）。开发模式只用于改代码。
+2. 在日志里往上找第一条 `页面渲染失败`，看是不是 `no such table` / `no such column`。是 → 先按 §4.2 处理。
+3. 不是迁移问题：停掉 dev（Ctrl+C），只删 `.next` 缓存，再用生产模式重建。不要删 `data/` 或 `node_modules`。
+4. 仍然复现：核对 Node 版本（§2.1）与 better-sqlite3（§4.7）。
 
-### 4.2 迁移落后于 dev server
+### 4.2 迁移落后于正在运行的应用
 
 **症状**
 
@@ -537,11 +544,11 @@ Next dev 的渲染 worker 子进程崩了。常见触发是页面代码查询了
 
 **原因**
 
-代码里已经有新迁移，但当前数据库还没应用。dev server 在启动时已经建过数据库单例；新迁移文件是在它运行期间加进来的，这个进程不会自动重新迁移。也可能是另一个旧进程 / 脚本先打开了数据库。
+代码里已经有新迁移，但当前数据库还没应用。应用（dev 或 next start）在启动时已经建过数据库单例；新迁移文件是在它运行期间加进来的，这个进程不会自动重新迁移。也可能是另一个旧进程 / 脚本先打开了数据库。
 
 **修复**
 
-1. 停掉所有会碰数据库的进程：dev、运营循环、看门狗、临时脚本。确保只有一个写者。
+1. 停掉所有会碰数据库的进程：应用、运营循环、看门狗、临时脚本。确保只有一个写者。
 2. 重新启动应用或运营循环，让 `openDatabase` 执行迁移；迁移前会自动备份 `data/app.db.bak-*`。
 3. 再跑 `npm run doctor` 确认「迁移版本」到最新。
 4. 迁移失败：不要手改表；用最近的 `.bak` 恢复，再查失败原因。
@@ -796,6 +803,25 @@ Docker Desktop 没安装、装在了非默认路径、没启动、WSL2 后端没
 4. Docker 不可用时系统按降级契约继续：RAGFlow / Logto 相关功能不可用，工作台、SQLite、人工流程不受影响。
 5. **不要用 `docker compose down -v` 清场。** `-v` 会删命名卷，RAGFlow / Logto 的数据一起没；需要重试就再跑一次 `up -d`。
 
+### 4.13 生产构建失败（bootstrap 报「生产构建 FAIL」）
+
+**症状**
+
+- bootstrap 在「生产构建」行报 FAIL，退出码 1，没有启动新的应用进程。
+- `data/ops/next-build.log` 末尾有 TypeScript、ESLint、模块解析或内存错误。
+
+**原因**
+
+源码有类型 / 导入错误，依赖不完整，或构建时内存不足。构建失败时 bootstrap 不会执行 `next start`，也不会停掉已经在运行的服务。
+
+**修复**
+
+1. 看 `data/ops/next-build.log` 最后 30 行，先修第一条真实错误。
+2. 手动复跑：`npm run build`，确认退出码 0。
+3. 再跑 `npm run bootstrap`；源码已变，会自动重新构建。
+4. 只有确认 `.next/BUILD_ID` 存在且产物可用时，才用 `-SkipBuild` 跳过构建；没有产物的 `-SkipBuild` 会直接失败，不会启动空服务。
+5. 不要在构建失败后杀正在跑的应用；旧进程仍可继续服务，修好源码后由下一次 bootstrap 或人工重启切换。
+
 ---
 
 ## §5 铁律
@@ -899,6 +925,7 @@ Docker Desktop 没安装、装在了非默认路径、没启动、WSL2 后端没
 | `infra/lightrag/.env` | 本机 LightRAG 配置 | bootstrap 会从 `.env.example` 复制，但真实 key 要重填 |
 | `infra/logto/.env`、`infra/ragflow/.env` | Docker 数据库密码等 | bootstrap 会复制模板；已有数据卷时密码必须与旧值一致 |
 | `node_modules/` | 依赖 | bootstrap 会 `npm ci`；不要从不同 Node 大版本直接搬 |
+| `.next/` | 生产构建产物 | 不要搬；bootstrap 会在新机器重新 `next build`，旧产物可能含旧路径与旧源码 |
 
 复制运行中的 SQLite 时，先停应用、桥接、运营循环、看门狗，再连同 `-wal` / `-shm` 一起复制；或者用 `VACUUM INTO` / 应用自己的迁移备份。一次只让一个进程迁移数据库。
 
