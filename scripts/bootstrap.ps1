@@ -5,7 +5,11 @@
 .DESCRIPTION
   在 git clone 之后运行一次，按顺序检查并准备：
     前置工具 → 依赖 → .env.local → infra/*/.env → Docker → LightRAG → 数据库
-    → dev server / 媒体桥 / 运营循环 / 看门狗 → 自检汇总。
+    → 生产构建 / next start / 媒体桥 / 运营循环 / 看门狗 → 自检汇总。
+
+  默认生产模式：先 next build（源码未变且 .next 可用时跳过），再 next start。
+  开发时用 -Dev 启动 next dev。生产模式避免 Next dev 渲染子进程长时间运行后
+  崩溃、EPIPE 与 /workspace 500。
 
   幂等：已在运行的服务不会重复启动；已有配置不会被覆盖；不删 node_modules、
   不删 data/、不杀进程、不执行 docker compose down / -v。
@@ -30,7 +34,18 @@
   LightRAG venv 存在但 embedding 模型缺失时，不自动下载，只给出命令。
 
 .PARAMETER SkipApp
-  跳过 dev server（3000）的检查与启动。
+  跳过应用服务（默认 3000）的检查、构建与启动。
+
+.PARAMETER Dev
+  开发模式：不构建，直接 next dev。只在改代码时使用；日常运行请用默认生产模式。
+
+.PARAMETER SkipBuild
+  生产模式下跳过 next build，直接使用现有 .next。没有 .next/BUILD_ID 时会失败，
+  不会启动一个没有构建产物的 next start。
+
+.PARAMETER ListenPort
+  可选（别名 -AppPort）：覆盖应用端口（默认取 APP_URL 的端口，通常是 3000）。
+  仅用于换端口验证或临时并存，不会修改 .env.local。
 
 .PARAMETER SkipOps
   跳过媒体桥 / 运营循环 / 看门狗的检查与启动。
@@ -67,6 +82,10 @@ param(
   [switch]$SkipApp,
   [switch]$SkipOps,
   [switch]$SkipDoctor,
+  [switch]$Dev,
+  [switch]$SkipBuild,
+  [Alias("AppPort")]
+  [int]$ListenPort = 0,
   [int]$WaitSeconds = 300,
   [int]$DockerWaitSeconds = 600,
   [string]$Python = ""
@@ -255,6 +274,61 @@ function Get-EnvValue {
   param($Map, [string]$Key)
   if ($null -ne $Map -and $Map.ContainsKey($Key)) { return [string]$Map[$Key] }
   return ""
+}
+
+function Get-NewestSourceTime {
+  # 影响 next build 产物的源码目录与根配置。测试、脚本、data 不参与判断，
+  # 避免改测试或写日志触发无意义的重建。
+  $roots = @("src", "public", "drizzle")
+  $newest = [datetime]::MinValue
+  foreach ($rel in $roots) {
+    $dir = Join-Path $script:Root $rel
+    if (-not (Test-Path $dir)) { continue }
+    $items = Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue
+    foreach ($item in $items) {
+      if ($item.LastWriteTimeUtc -gt $newest) { $newest = $item.LastWriteTimeUtc }
+    }
+  }
+  $configs = @(
+    "package.json", "package-lock.json", "next.config.js", "next.config.mjs",
+    "next.config.ts", "tsconfig.json", "middleware.ts", "middleware.js",
+    "instrumentation.ts", "instrumentation.js", ".env.local"
+  )
+  foreach ($rel in $configs) {
+    $file = Join-Path $script:Root $rel
+    if (-not (Test-Path $file)) { continue }
+    $item = Get-Item -LiteralPath $file -ErrorAction SilentlyContinue
+    if ($item -and $item.LastWriteTimeUtc -gt $newest) { $newest = $item.LastWriteTimeUtc }
+  }
+  return $newest
+}
+
+function Get-BuildState {
+  $buildIdPath = Join-Path $script:Root ".next\BUILD_ID"
+  if (-not (Test-Path $buildIdPath)) {
+    return [pscustomobject]@{
+      Exists = $false
+      Stale = $true
+      Reason = "缺少 .next\BUILD_ID"
+      BuildTime = $null
+    }
+  }
+  $buildTime = (Get-Item -LiteralPath $buildIdPath).LastWriteTimeUtc
+  $newest = Get-NewestSourceTime
+  if ($newest -ne [datetime]::MinValue -and $newest -gt $buildTime) {
+    return [pscustomobject]@{
+      Exists = $true
+      Stale = $true
+      Reason = ("源码 {0:yyyy-MM-dd HH:mm:ss} 晚于构建 {1:yyyy-MM-dd HH:mm:ss}" -f $newest.ToLocalTime(), $buildTime.ToLocalTime())
+      BuildTime = $buildTime
+    }
+  }
+  return [pscustomobject]@{
+    Exists = $true
+    Stale = $false
+    Reason = ("构建时间 {0:yyyy-MM-dd HH:mm:ss}" -f $buildTime.ToLocalTime())
+    BuildTime = $buildTime
+  }
 }
 
 function Convert-ToVersion {
@@ -1105,43 +1179,111 @@ Write-Section "8/9 服务启动"
 $appUrl = Get-EnvValue $script:Env "APP_URL"
 if (-not $appUrl) { $appUrl = "http://localhost:3000" }
 $appUrl = $appUrl.TrimEnd("/")
-# 健康探测走 127.0.0.1，避免 localhost 的 IPv6 / 代理差异；浏览器仍用 APP_URL。
-$appHealthUrl = $appUrl -replace "//localhost(?=[:/])", "//127.0.0.1"
 $appPort = 3000
 try {
   $uri = [Uri]$appUrl
   if ($uri.Port -gt 0) { $appPort = $uri.Port }
 } catch {}
+if ($ListenPort -gt 0) {
+  $appPort = $ListenPort
+  try {
+    $builder = New-Object System.UriBuilder($appUrl)
+    $builder.Port = $ListenPort
+    $appUrl = $builder.Uri.AbsoluteUri.TrimEnd("/")
+  } catch {
+    $appUrl = ("http://localhost:{0}" -f $ListenPort)
+  }
+}
+# 健康探测走 127.0.0.1，避免 localhost 的 IPv6 / 代理差异；浏览器仍用 APP_URL。
+$appHealthUrl = $appUrl -replace "//localhost(?=[:/])", "//127.0.0.1"
+
+$runModeLabel = "生产模式"
+if ($Dev) { $runModeLabel = "开发模式" }
+$appLabel = ("应用 {0}" -f $appPort)
 
 if ($SkipApp) {
-  Add-Result "应用 3000" "SKIP" "已指定 -SkipApp"
+  Add-Result $appLabel "SKIP" "已指定 -SkipApp"
 } elseif (Test-Port $appPort) {
   $health = Get-AppHealth $appHealthUrl
   if ($health.Ok) {
-    Add-Result "应用 3000" "OK" ("已在运行，不重复启动（AUTH_MODE={0}）" -f $(if ($authMode) { $authMode } else { "未知" }))
+    Add-Result $appLabel "OK" ("已在运行，不重复构建、不重复启动（{0}，AUTH_MODE={1}）" -f $runModeLabel, $(if ($authMode) { $authMode } else { "未知" }))
   } else {
-    Add-Result "应用 3000" "FAIL" ("端口 {0} 被占用，但 /api/health 不是 ok；bootstrap 不会杀进程。确认占用者：{1}" -f $appPort, (Get-PortOwner $appPort))
+    Add-Result $appLabel "FAIL" ("端口 {0} 被占用，但 /api/health 不是 ok；bootstrap 不会杀进程。确认占用者：{1}" -f $appPort, (Get-PortOwner $appPort))
   }
 } elseif ($script:Mode -eq "check") {
-  Add-Result "应用 3000" "WARN" "未运行；运行 npm run bootstrap 启动 dev server"
+  if ($Dev) {
+    Add-Result $appLabel "WARN" "未运行；apply 会以开发模式启动 next dev（不构建）"
+  } else {
+    $buildState = Get-BuildState
+    if ($buildState.Stale) {
+      Add-Result $appLabel "WARN" ("未运行；apply 会先 next build（{0}），再 next start" -f $buildState.Reason)
+    } else {
+      Add-Result $appLabel "WARN" ("未运行；已有可用构建（{0}），apply 会直接 next start" -f $buildState.Reason)
+    }
+  }
 } elseif ($script:Mode -eq "dry-run") {
-  Write-Plan "应用 3000" "将启动 node node_modules/next/dist/bin/next dev，日志写 data\ops\dev.*.log"
+  if ($Dev) {
+    Write-Plan $appLabel ("将启动 next dev -p {0}，日志写 data\ops\dev.*.log" -f $appPort)
+  } else {
+    $buildState = Get-BuildState
+    if ($SkipBuild -and -not $buildState.Exists) {
+      Write-Plan $appLabel "指定 -SkipBuild，但没有 .next\BUILD_ID；apply 会报错且不启动 next start"
+    } elseif ($SkipBuild) {
+      Write-Plan $appLabel ("指定 -SkipBuild：跳过构建（{0}），直接 next start -p {1}" -f $buildState.Reason, $appPort)
+    } elseif ($buildState.Stale) {
+      Write-Plan $appLabel ("先 next build（{0}），再 next start -p {1}；日志写 data\ops\prod.*.log" -f $buildState.Reason, $appPort)
+    } else {
+      Write-Plan $appLabel ("源码未变（{0}），跳过构建，直接 next start -p {1}" -f $buildState.Reason, $appPort)
+    }
+  }
 } else {
   $nextBin = Join-Path $script:Root "node_modules\next\dist\bin\next"
   if (-not (Test-Path $nextBin)) {
-    Add-Result "应用 3000" "FAIL" "缺少 node_modules\next；先安装依赖"
+    Add-Result $appLabel "FAIL" "缺少 node_modules\next；先安装依赖"
   } elseif (-not $script:NodeExe) {
-    Add-Result "应用 3000" "FAIL" "node 不可用"
+    Add-Result $appLabel "FAIL" "node 不可用"
   } else {
-    $process = Start-Background -FilePath $script:NodeExe -Arguments @("node_modules/next/dist/bin/next", "dev") -OutLog "dev.out.log" -ErrLog "dev.err.log"
-    if (-not $process) {
-      Add-Result "应用 3000" "FAIL" "启动 dev server 失败；日志 data\ops\dev.err.log"
-    } else {
-      $health = Wait-ForApp -BaseUrl $appHealthUrl -Seconds 180
-      if ($health.Ok) {
-        Add-Result "应用 3000" "OK" ("dev server 已启动（pid {0}，日志 data\ops\dev.*.log）" -f $process.Id)
+    $canStart = $true
+    if (-not $Dev) {
+      $buildState = Get-BuildState
+      if ($SkipBuild) {
+        if (-not $buildState.Exists) {
+          Add-Result "生产构建" "FAIL" "指定 -SkipBuild，但没有 .next\BUILD_ID；不会启动 next start"
+          $canStart = $false
+        } else {
+          Add-Result "生产构建" "SKIP" ("-SkipBuild：使用现有构建（{0}）" -f $buildState.Reason)
+        }
+      } elseif (-not $buildState.Stale) {
+        Add-Result "生产构建" "SKIP" ("源码未变，复用现有构建（{0}）" -f $buildState.Reason)
       } else {
-        Add-Result "应用 3000" "FAIL" ("180 秒内 /api/health 未就绪；日志 data\ops\dev.err.log，常见原因见 §4.1 / §4.2")
+        Write-Host ("  > next build（{0}）" -f $buildState.Reason) -ForegroundColor DarkGray
+        $buildCode = Invoke-Logged -FilePath $script:NodeExe -Arguments @("node_modules/next/dist/bin/next", "build") -LogName "next-build.log"
+        if ($buildCode -ne 0) {
+          Add-Result "生产构建" "FAIL" ("next build 退出码 {0}；日志 data\ops\next-build.log。未启动新进程，已在运行的服务不受影响" -f $buildCode)
+          $canStart = $false
+        } else {
+          Add-Result "生产构建" "OK" "next build 完成"
+        }
+      }
+    }
+
+    if (-not $canStart) {
+      Add-Result $appLabel "FAIL" "构建未成功，不启动新进程；已在运行的服务保持不动"
+    } else {
+      $nextCommand = "start"
+      $logPrefix = "prod"
+      if ($Dev) { $nextCommand = "dev"; $logPrefix = "dev" }
+      $nextArgs = @("node_modules/next/dist/bin/next", $nextCommand, "-p", [string]$appPort)
+      $process = Start-Background -FilePath $script:NodeExe -Arguments $nextArgs -OutLog "$logPrefix.out.log" -ErrLog "$logPrefix.err.log"
+      if (-not $process) {
+        Add-Result $appLabel "FAIL" ("启动 next {0} 失败；日志 data\ops\{1}.err.log" -f $nextCommand, $logPrefix)
+      } else {
+        $health = Wait-ForApp -BaseUrl $appHealthUrl -Seconds 180
+        if ($health.Ok) {
+          Add-Result $appLabel "OK" ("{0} 已启动（next {1}，pid {2}，端口 {3}，日志 data\ops\{4}.*.log）" -f $runModeLabel, $nextCommand, $process.Id, $appPort, $logPrefix)
+        } else {
+          Add-Result $appLabel "FAIL" ("180 秒内 /api/health 未就绪；日志 data\ops\{0}.err.log，常见原因见 §4.1 / §4.2" -f $logPrefix)
+        }
       }
     }
   }
@@ -1190,7 +1332,7 @@ if ($script:NodeExe -and $hasSqlite -and (Test-Path (Join-Path $script:Root "scr
   if ($dbCheck.Code -eq 0) {
     Add-Result "数据库自检" "OK" "迁移条数与关键表已就绪"
   } elseif ($dbCheck.Code -eq 2) {
-    Add-Result "数据库自检" "FAIL" "数据库仍未创建；应用第一次访问应自动建库，检查 dev server 日志"
+    Add-Result "数据库自检" "FAIL" "数据库仍未创建；应用第一次访问应自动建库，检查应用日志 data\ops\prod.err.log 或 dev.err.log"
   } else {
     Add-Result "数据库自检" "FAIL" "迁移或表结构不完整；见 data\ops\db-check.log"
   }
@@ -1284,8 +1426,9 @@ if ($missingRecommended.Count -gt 0) {
 }
 Write-Host ("  2. 打开 {0}，用管理员账号登录；AUTH_MODE=mock 时直接可用。" -f $appUrl)
 Write-Host "  3. 跑一次 npm run doctor；发布前再跑 npm run verify 与测试。"
-Write-Host "  4. 换机器时还要手动搬：.env.local、data\、infra\lightrag\.venv 与 models、Docker 卷；见 docs\ONBOARDING_AGENT.md §8。"
-Write-Host "  5. 闲鱼保持永久停用：bootstrap 不启动 9000，也不起闲鱼容器。" -ForegroundColor Yellow
+Write-Host "  4. 改代码才用开发模式：npm run bootstrap -- -Dev；日常运行保持生产模式（next build + next start）。"
+Write-Host "  5. 换机器时还要手动搬：.env.local、data\、infra\lightrag\.venv 与 models、Docker 卷；见 docs\ONBOARDING_AGENT.md §8。"
+Write-Host "  6. 闲鱼保持永久停用：bootstrap 不启动 9000，也不起闲鱼容器。" -ForegroundColor Yellow
 if ($script:Mode -eq "check") {
   Write-Host ""
   Write-Host "这是 -Check 只读模式：没有修改文件、没有启动进程。" -ForegroundColor Cyan

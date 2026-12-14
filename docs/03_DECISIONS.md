@@ -6343,3 +6343,34 @@ P1 实施中主人补了两条边界：
 ### 不做
 
 不改产品功能；不改媒体发布逻辑；不启动闲鱼；不提交 `.env.local`、`infra/*/.env`、`data/`、`node_modules`、模型或数据库文件；不引入新的常驻进程；不开始阶段 6。
+
+## ADR-138｜bootstrap 默认生产模式：先 `next build` 再 `next start`
+
+- 状态：已采纳（2026-12-14）
+- 关联：ADR-137（新电脑一键自举）、`scripts/bootstrap.ps1`、`package.json`、`docs/ONBOARDING_AGENT.md`、`README.md`
+
+### 背景
+
+2026-12-14 生产事故：Next dev 模式长跑 1~2 小时后，渲染子进程反复崩溃，`/workspace` 返回 500，日志出现 `Jest worker encountered 2 child process exceptions` 与 EPIPE；重启只能短暂缓解。临时改为 `next build` + `next start` 后，页面响应从 700~1800ms 降到 5~80ms，并保持稳定。
+
+ADR-137 的 bootstrap 仍以 next dev 启动应用，新电脑按手册跑起来会重新落入同一个长跑风险。
+
+### 决策
+
+1. **bootstrap 默认生产模式。** 应用步骤先建后启：需要时执行 `next build`，成功后再 `next start`；默认端口仍取 `APP_URL`（通常 3000）。
+2. **构建可跳过，但不猜。** `.next/BUILD_ID` 存在且 `src/`、`public/`、`drizzle/`、根配置与 `.env.local` 都没有比构建更新时，跳过构建；`-SkipBuild` 可强制复用现有产物。没有 `.next/BUILD_ID` 时 `-SkipBuild` 直接失败，不启动没有产物的服务。
+3. **幂等优先。** 应用端口已在监听且 `/api/health` 正常时，不构建、不启动第二个进程；第二次执行只做检查与汇总。
+4. **构建失败不动运行中的服务。** 构建失败只记录 FAIL、跳过本次启动；不杀进程、不执行 `next start`、不影响已经在跑的应用。
+5. **保留开发开关。** `-Dev`（或 `npm run bootstrap:dev`）跳过构建，直接 `next dev`，仅用于改代码；日常运行与开机自启仍走生产模式。
+6. **验收可换端口。** `-AppPort` 可覆盖监听端口（不写 `.env.local`），用于在不抢占 3000 的前提下验证真实 build + start。
+7. **文档同步。** README 与 ONBOARDING 明确“生产模式是默认，dev 只用于改代码”，§4.1 补记本次事故作为长跑证据。
+
+### 后果
+
+- 新电脑 `npm run bootstrap` 首次会多一次构建时间，之后源码未变时直接复用；生产服务不再受 dev 渲染 worker 长跑崩溃影响。
+- 改代码需要显式 `npm run bootstrap:dev` 或 `npm run dev`；改完要回到生产模式需重新跑 `npm run bootstrap`（源码变化会自动触发构建）。
+- 构建日志写 `data/ops/next-build.log`，生产服务日志写 `data/ops/prod.out.log` / `prod.err.log`，便于排障。
+
+### 不做
+
+不改产品功能；不改媒体发布逻辑；不启动闲鱼；不执行 `docker compose down` 或 `-v`；不在构建失败时停掉已有服务；不提交 `.next`、`.env.local`、数据库或密钥。

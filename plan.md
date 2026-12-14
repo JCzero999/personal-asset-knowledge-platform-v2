@@ -83,6 +83,7 @@
 
 ### 已完成
 
+- [x] 2026-12-14（后续工作，bootstrap 默认生产模式）：bootstrap 应用步骤改为先 `next build`（源码未变且 `.next/BUILD_ID` 存在时跳过）再 `next start`，构建失败只报错、不启动新进程、不停已有服务；新增 `-Dev` / `npm run bootstrap:dev`（改代码用）与 `-SkipBuild`、`-AppPort`；README、ONBOARDING、CHANGELOG 同步，§4.1 记录 2026-12-14 dev 长跑崩溃事故。见 ADR-138。
 - [x] 2026-12-14（后续工作，新电脑自举）：新增 `scripts/bootstrap.ps1` 一键初始化（前置检查 / 依赖 / 配置模板 / Docker / LightRAG / 数据库自检 / 服务 / 汇总），支持 `-Check`、`-DryRun` 与各 `-Skip*`，重复执行安全；新增 `scripts/bootstrap-db-check.mjs` 与 `bootstrap*` npm 脚本；重写 `infra/lightrag/start.ps1`（UTF-8、端口幂等、`data/ops/` 日志）并补 `requirements.txt`；补全 `docs/ONBOARDING_AGENT.md` 的 §0 / §8 / §9 与 README。不改产品功能、不启动闲鱼。见 ADR-137。
 - [x] 写明完整后续蓝图：`docs/20_FOLLOWUP_BLUEPRINT.md`。语音里说定的目标、原则、渠道、流水线、闲鱼、收入看板、销售反馈、自循环和首页，都在这一份里。
 - [x] 根目录 `HANDOFF_PROMPT.md` 可原样复制给 Claude、T3 Code、OpenMouseBot。

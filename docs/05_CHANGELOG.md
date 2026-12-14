@@ -1,3 +1,12 @@
+## 2026-12-14（bootstrap 默认生产模式：`next build` + `next start` / ADR-138）
+
+- 事故驱动：Next dev 长跑 1~2 小时后渲染子进程反复崩溃，`/workspace` 500，日志出现 `Jest worker encountered 2 child process exceptions` 与 EPIPE；临时切到 `next build` + `next start` 后页面从 700~1800ms 降到 5~80ms 并保持稳定。
+- `scripts/bootstrap.ps1` 应用步骤改为生产模式：先 `next build`，成功后再 `next start -p <端口>`；`.next/BUILD_ID` 存在且 `src/`、`public/`、`drizzle/`、根配置与 `.env.local` 未更新时跳过构建。新增 `-Dev`（不构建、直接 `next dev`，仅改代码用）、`-SkipBuild`（复用现有产物，没有 `.next` 会直接失败）、`-AppPort`（换端口验证，不写 `.env.local`）。构建失败只记录 FAIL、不启动新进程、不停已在运行的服务。
+- 幂等：应用端口已在监听且 `/api/health` 正常时，不构建、不重复启动；重复执行只做检查与汇总。构建日志写 `data/ops/next-build.log`，生产服务日志写 `data/ops/prod.*.log`。
+- `package.json` 新增 `npm run bootstrap:dev`；README 与 `docs/ONBOARDING_AGENT.md` 同步“生产模式是默认，dev 只用于改代码”，§4.1 补记本次事故，新增 §4.13 生产构建失败排障。
+- 真机验收：`-AppPort 3005` 跑通一次完整 `next build` + `next start`，`/api/health` 200、`GET /` 200；第二次执行显示「源码未变，复用现有构建」并复用同一 pid；注入临时 TypeScript 语法错误后构建失败、无新进程，:3000 生产服务保持 200；删除探针后重新构建并启动成功。验证结束已停掉 3005 测试进程，:3000 未动。
+- 验证：`npm run typecheck` 通过；`npm run lint` 0 error / 21 条既有 warning；全量 Vitest 167 文件通过 / 3 跳过（1828 条通过 / 5 跳过）。不改产品功能、不碰媒体发布、不启动闲鱼、不删数据。
+
 ## 2026-12-14（新电脑一键自举：`npm run bootstrap` / ADR-137）
 
 - 新增 `scripts/bootstrap.ps1`：在全新 Windows 机器上按「前置检查 → npm 依赖 → `.env.local` → `infra/*/.env` → Docker(Logto/RAGFlow) → LightRAG venv/模型 → 数据库 → dev server / 媒体桥 / 运营循环 / 看门狗 → 自检」一条命令完成。支持 `-Check` / `-DryRun` / 各 `-Skip*`；端口已在监听时跳过，不重复起进程。
