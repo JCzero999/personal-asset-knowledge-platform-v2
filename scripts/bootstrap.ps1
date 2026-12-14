@@ -626,7 +626,7 @@ if ($script:DockerDesktop) {
 
 $lightragVenvPython = Join-Path $script:Root "infra\lightrag\.venv\Scripts\python.exe"
 $lightragServerExe = Join-Path $script:Root "infra\lightrag\.venv\Scripts\lightrag-server.exe"
-if (Test-Path $lightragVenvPython -and (Test-Path $lightragServerExe)) {
+if ((Test-Path $lightragVenvPython) -and (Test-Path $lightragServerExe)) {
   Add-Result "Python / LightRAG venv" "OK" ("已存在：{0}" -f $lightragVenvPython)
 } else {
   $pythonInfo = Find-LightRagPython

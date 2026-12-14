@@ -15,8 +15,7 @@ import re
 
 from crewai.tools import tool
 
-# 项目根目录 = .../Personal Asset & Knowledge PlatformV2
-# 本文件位于 agents/tools/docs_tools.py，向上三级即项目根
+# 项目根目录 = 仓库根（本文件位于 agents/tools/docs_tools.py，向上三级即仓库根）
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS_DIR = PROJECT_ROOT / "docs"
 BACKUP_DIR = PROJECT_ROOT / "agents" / "backups"
