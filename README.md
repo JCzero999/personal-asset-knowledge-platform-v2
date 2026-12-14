@@ -51,12 +51,31 @@
 
 要求 Node.js **20.9 或更高**（Next.js 16 要求）。
 
+**新电脑一键初始化（推荐）**，在 `git clone` 之后：
+
+```powershell
+npm run bootstrap
+```
+
+它会检查系统工具与端口、安装依赖、生成 `.env.local` / `infra/*/.env` 模板、启动 Docker（Logto / RAGFlow）、创建 LightRAG venv、启动 dev server / 媒体桥 / 运营循环 / 看门狗，并做自检汇总。重复执行安全；不覆盖已有配置、不删数据、不启动闲鱼。
+
+只检查或只看计划：
+
+```powershell
+npm run bootstrap:check
+npm run bootstrap:dry-run
+```
+
+手动路径：
+
 ```bash
-npm install
+npm ci --ignore-scripts
 # 首次运行且没有 .env.local 时，从模板复制；已有 .env.local 请勿覆盖
 cp .env.example .env.local   # Windows PowerShell: Copy-Item .env.example .env.local
 npm run dev
 ```
+
+完整的新机器步骤、需要主人填写的键、验证清单和换机要搬的东西见 [docs/ONBOARDING_AGENT.md](docs/ONBOARDING_AGENT.md)。
 
 打开 `http://localhost:3000`。
 

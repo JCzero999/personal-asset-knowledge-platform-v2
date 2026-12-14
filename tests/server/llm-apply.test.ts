@@ -84,7 +84,7 @@ function harness(healthOk: boolean) {
           ProcessId: 4321,
           Name: "python.exe",
           CommandLine:
-            '"D:\\projects\\Personal Asset & Knowledge PlatformV2\\infra\\lightrag\\.venv\\Scripts\\lightrag-server.exe"',
+            '"<repo>\\infra\\lightrag\\.venv\\Scripts\\lightrag-server.exe"',
         },
         {
           ProcessId: 9876,

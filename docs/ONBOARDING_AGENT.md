@@ -4,11 +4,89 @@
 > 目标：30 分钟内判断「这台机器能不能把整个流程跑起来」；跑不起来时，按症状找到原因。
 > 先跑 `npm run doctor`。它是本手册的自动版；每一项的建议都指向下面的章节。
 
-- 手册版本：2026-12-11（ADR-118 / ADR-124 / ADR-132）
+- 手册版本：2026-12-14（ADR-137：新电脑一键自举）
 - 权威状态：`plan.md` 的「后续工作」、`docs/22_TODO.md`、`docs/03_DECISIONS.md`
 - 事故记录：`docs/INCIDENTS.md`（重大失误只追加、不删历史；平台账号处罚事件见第一条）
 - 工作约束：`AGENTS.md`、`skills/ai-native-philosophy/SKILL.md`
 - 本文只写操作，不写真实密钥、token、账号密码、Cookie、平台会话。
+
+---
+
+## §0 新电脑一键初始化（推荐）
+
+这一节是给「刚 `git clone` 下来、什么依赖都没有」的机器用的。目标是先让平台本体、Docker 依赖、LightRAG 和三条 ops 服务都就位；密钥和平台登录态仍然要主人自己填。
+
+### 0.1 先装这四样系统软件
+
+| 软件 | 版本 / 说明 | 下载入口 |
+|------|-------------|----------|
+| Node.js | **20.9 或更高**；本机实测 Node 24 可用。装 LTS 64 位 | <https://nodejs.org/en/download> |
+| Git for Windows | 任意近期版本，自带 Git Bash | <https://git-scm.com/download/win> |
+| Docker Desktop | 需要 Logto / RAGFlow 时安装；首次启动要等引擎就绪 | <https://www.docker.com/products/docker-desktop/> |
+| Python | **3.10–3.12**，LightRAG 用；本机用 3.12。不要用 3.14（部分 wheel 缺失） | <https://www.python.org/downloads/windows/> |
+
+可选：`ffmpeg`（视频合成）、`edge-tts`（配音，缺失回退 SAPI）、ego lite（发布与采集）、cua-driver（可选 GUI 自动化）。这些不装也能启动平台，只是对应功能降级。
+
+### 0.2 从 clone 到跑起来
+
+```powershell
+git clone <仓库地址> pakp
+cd pakp
+npm run bootstrap
+```
+
+`git clone` 的地址由仓库托管方提供；本项目当前远程是 `origin`，用 `git remote -v` 看。
+
+`npm run bootstrap` 会按顺序做：
+
+1. 检查 Node / npm / git / PowerShell 执行策略 / Docker Desktop / Python / 端口占用；
+2. 安装 npm 依赖：`node_modules` 不存在时用 `npm ci --ignore-scripts`，已存在但缺关键包时用 `npm install --ignore-scripts`（不删目录、不编译原生模块）；
+3. 没有 `.env.local` 时从 `.env.example` 复制（只含占位符，**不写真实密钥**、不覆盖已有文件）；
+4. 没有 `infra/logto/.env`、`infra/ragflow/.env`、`infra/lightrag/.env` 时从各自 `.env.example` 复制；
+5. 引擎没起时自动探测并启动 Docker Desktop，等待就绪；然后对 Logto / RAGFlow 执行 `docker compose -f <file> up -d` 并等待容器 healthy；
+6. 没有 `infra/lightrag/.venv` 时用 Python 3.12 创建，安装 `infra/lightrag/requirements.txt`；缺 embedding 模型时下载 `BAAI/bge-large-zh-v1.5`；用 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` 启动 embedding(9381) 与 lightrag(9621)；
+7. 数据库迁移交给应用自动执行；启动前后各做一次只读自检，确认迁移条数与关键表；
+8. 启动 dev server(3000)，再调用 `scripts/ops-autostart.ps1` 幂等拉起媒体桥(9400)、运营循环、看门狗；日志统一写 `data/ops/`；
+9. 自检各端口 `/health`、页面 200、`npm run doctor`，最后打印「下一步要做什么」。
+
+### 0.3 三种模式
+
+```powershell
+npm run bootstrap          # 执行；重复执行安全
+npm run bootstrap:check    # 只检查，不改文件、不启动进程
+npm run bootstrap:dry-run  # 检查并打印“将会做什么”，不改文件、不启动进程
+```
+
+也可以单独跑数据库自检：
+
+```powershell
+npm run bootstrap:db-check
+node scripts/bootstrap-db-check.mjs --expect-ready
+```
+
+### 0.4 幂等与安全边界
+
+- 已在监听的服务不会重复启动；已有 `.env.local` / `infra/*/.env` 不会被覆盖。
+- 不删 `node_modules`、不删 `data/`、不杀进程；`npm ci` 只在 `node_modules` 不存在时运行。
+- 不执行 `docker compose down`，更不会带 `-v`。
+- **闲鱼永久停用**：bootstrap 不启动 9000、不起闲鱼容器、不调用闲鱼接口。
+- 不写入任何真实密钥；`.env.local` 里的必需键会列出来，由主人填。
+- 不改产品功能、不改媒体发布逻辑。
+
+### 0.5 跑完以后
+
+1. 按 §2.2 填 `.env.local` 里缺的键（至少 `SETTINGS_ENC_KEY`、`MEDIA_BRIDGE_TOKEN`；用 Logto 时还有四个 `LOGTO_*`）。
+2. 打开 `http://localhost:3000`，用管理员账号登录；`AUTH_MODE=mock` 时可直接用。
+3. 跑 `npm run doctor`，按失败项修。
+4. 需要把旧机器的数据带过来时，按 §8 搬 `data/`、`.env.local`、LightRAG 模型与 Docker 卷。
+5. 需要发布能力时，再按 §3.3 安装 ego lite 并让主人扫码登录。
+
+### 0.6 一键脚本覆盖不到的事
+
+- 真实模型 API Key、Logto 应用密钥、公众号 / 抖音 / X 的开放平台密钥、闲鱼凭据：只能主人提供。
+- 平台登录态：小红书 / 抖音 / 公众号 / 视频号 / DeepSeek 需要主人在 ego 里扫码或输密码。
+- 旧机器的 `data/app.db` 历史数据、`data/xianyu-auth.json`、Docker 命名卷：不在仓库里，要单独搬。
+- 公众号最后点「发表」：永远人工。
 
 ---
 
@@ -63,6 +141,10 @@ powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
 
 | 命令 | 用途 |
 |------|------|
+| `npm run bootstrap` | 新电脑一键初始化；幂等，重复执行安全 |
+| `npm run bootstrap:check` | 只检查依赖 / 配置 / 端口 / 服务，不改文件、不启动进程 |
+| `npm run bootstrap:dry-run` | 打印 bootstrap 会做什么，不改文件、不启动进程 |
+| `npm run bootstrap:db-check` | 只读检查 SQLite 迁移条数与关键表 |
 | `npm run doctor` | 一键体检；失败项退出码 1 |
 | `npm run dev` / `npm run build` / `npm run start` | 应用开发 / 构建 / 生产启动 |
 | `npm run media:bridge` | 启动 9400 媒体桥 |
@@ -95,21 +177,26 @@ powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
 
 ## §2 从零启动路线（30 分钟内可检查）
 
+> 新电脑优先直接跑 §0 的 `npm run bootstrap`。本节是手动路径，也是 bootstrap 失败时逐项排查的详细说明。
+
 ### 2.1 装依赖与系统工具
 
-1. Node.js **20.9 或更高**（Next.js 16 要求）。本机实测 Node 24 可用。
-2. npm 自带即可。
-3. 需要内容底座时：Docker Desktop。
-4. 需要 LightRAG 时：Python 虚拟环境（`infra/lightrag/.venv` 随项目目录一起迁移）。
-5. 可选：`ffmpeg`（视频合成 / 录屏分析）、`edge-tts`（视频配音，缺失回退 Windows SAPI）、ego lite（发布与采集必需）、cua-driver（可选 GUI 自动化）。
+1. Node.js **20.9 或更高**（Next.js 16 要求）。本机实测 Node 24 可用。下载：<https://nodejs.org/en/download>
+2. npm 自带即可；本仓库要求 npm 10 或更高（`package.json` 的 `engines`）。
+3. Git for Windows：<https://git-scm.com/download/win>
+4. 需要内容底座时：Docker Desktop，<https://www.docker.com/products/docker-desktop/>
+5. 需要 LightRAG 时：Python **3.10–3.12**（本机用 3.12），<https://www.python.org/downloads/windows/>；虚拟环境是 `infra/lightrag/.venv`，**不在仓库里**，新机器由 bootstrap 创建。
+6. 可选：`ffmpeg`（视频合成 / 录屏分析）、`edge-tts`（视频配音，缺失回退 Windows SAPI）、ego lite（发布与采集必需）、cua-driver（可选 GUI 自动化）。
 
-安装依赖：
+安装依赖（新机器）：
 
-```bash
-npm install
+```powershell
+npm ci --ignore-scripts
 ```
 
-**不要先删 `node_modules`。** 从旧机器复制过来时，同操作系统、同 Node 大版本通常可直接用；版本不一致时先 `npm install`，失败再按 §4.7 处理。
+`--ignore-scripts` 是这台机器的硬要求：`better-sqlite3` 13.0.3 自带 `prebuilds/win32-x64.node`，跳过安装脚本就不会触发 node-gyp 编译；本机没有 Visual Studio C++ 工具链，一旦编译就失败。
+
+已有 `node_modules`、只是补装时用 `npm install --ignore-scripts`。**不要先删 `node_modules`。** 从旧机器复制过来时，同操作系统、同 Node 大版本通常可直接用；版本不一致时先 `npm install --ignore-scripts`，失败再按 §4.7 处理。不要执行 `npm rebuild better-sqlite3`。
 
 验证：
 
@@ -121,7 +208,7 @@ npm run doctor
 
 ### 2.2 配置 `.env.local`
 
-`.env.example` 只有键名和占位符，可以直接复制成 `.env.local`：
+`.env.example` 只有键名和占位符。`npm run bootstrap` 会在文件不存在时自动复制；手动路径是：
 
 ```bash
 cp .env.example .env.local
@@ -133,7 +220,7 @@ Windows PowerShell 用：
 Copy-Item .env.example .env.local
 ```
 
-已有 `.env.local` 时**不要覆盖**。迁移时它属于要单独安全搬运的本机文件。
+已有 `.env.local` 时**不要覆盖**。迁移时它属于要单独安全搬运的本机文件。bootstrap 只复制占位符，**不写真实密钥**；必需键缺哪些会在汇总里列出。
 
 最少要理解的键：
 
@@ -194,7 +281,7 @@ Copy-Item .env.example .env.local
 
 ### 2.4 启动顺序
 
-先起依赖，再起应用，最后起自动化：
+先起依赖，再起应用，最后起自动化。新机器可以直接用 `npm run bootstrap` 走完 1–9；它会跳过已在监听的端口，不会重复起进程。
 
 1. Docker Desktop 正常运行。
 2. Logto：
@@ -209,6 +296,7 @@ Copy-Item .env.example .env.local
    ```bash
    powershell -ExecutionPolicy Bypass -File infra/lightrag/start.ps1
    ```
+   `start.ps1` 会设置 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`，日志写 `data/ops/embedding.*.log`、`data/ops/lightrag.*.log`；端口已在监听时跳过。模型缺失时先按 §4.11 准备 `infra/lightrag/models/bge-large-zh-v1.5`。
 5. 闲鱼工具 9000：按该工具自己的说明启动，确认端口是 9000。
 6. 媒体桥：
    ```bash
@@ -231,7 +319,7 @@ Copy-Item .env.example .env.local
 
 为什么是这个顺序：应用启动会迁移数据库；运营循环会调媒体桥；看门狗只检查运营循环心跳，放最后。闲鱼工具独立，只要在运营循环第一轮之前起来即可。
 
-上面 4–9 步每条命令都会占用当前终端；实际启动时每步单独开一个终端，或者直接用 `scripts/autostart.ps1` 在后台拉起。首次使用 Docker 服务前，先按 `infra/logto/README.md` 与 `infra/ragflow/README.md` 准备各自的 `.env`（含数据库密码），不要提交这些 `.env`。
+上面 4–9 步每条命令都会占用当前终端；实际启动时每步单独开一个终端，或者直接用 `npm run bootstrap` / `scripts/autostart.ps1` 在后台拉起。首次使用 Docker 服务前，先按 `infra/logto/README.md` 与 `infra/ragflow/README.md` 准备各自的 `.env`（含数据库密码），不要提交这些 `.env`；bootstrap 会在缺失时从 `.env.example` 复制，但里面的 `change-me-*` 只适合本机，建议首次部署前改成随机值。
 
 开机自启（只负责三条 ops 服务，不碰 Docker / LightRAG / 应用）：
 
@@ -282,9 +370,11 @@ npm run ops:autostart:stop     # 停掉三条服务
    失败项必须修；警告项对应功能会降级，逐条看建议。
 2. **依赖自检**
    ```bash
+   npm run bootstrap:check
+   npm run bootstrap:dry-run
    powershell -ExecutionPolicy Bypass -File scripts/autostart.ps1 -Check
    ```
-   看每个端口的 up / down；脚本会跳过已在运行的服务，不会起第二份。
+   `bootstrap:check` 看依赖 / 配置 / 端口 / 服务是否就绪；`dry-run` 看它下一步会做什么，两者都不会改文件、不会起进程。`autostart.ps1 -Check` 看每个端口的 up / down。
 
    再跑 `npm run ops:autostart:check`，确认桥接 `/health` 能通、运营循环与看门狗进程都在、`status.json` 心跳在 5 分钟内。
 3. **桥接能力自检**
@@ -299,7 +389,19 @@ npm run ops:autostart:stop     # 停掉三条服务
    - `/admin/generated-packs` 能列出已生成知识包；
    - `/admin/delivery` 能看到订单、收入、模型成本；
    - `/admin/media` 能看到运营状态、登录状态、最近发布。
-6. **质量门**
+6. **图谱与入库 dry-run**
+   - `/graph` 能打开；LightRAG 在线时能看到实体，离线时显示「未连接」而不是崩页。
+   - 内容入库只读试跑：
+     ```bash
+     npm run ingest:run -- --dry-run
+     ```
+     它只抓取与统计，不写库、不调模型；缺桥接或登录态时记跳过，不伪造成功。
+7. **数据库自检**
+   ```bash
+   npm run bootstrap:db-check
+   ```
+   看迁移条数与关键表；落后时重启应用自动迁移，迁移前会备份 `data/app.db.bak-*`。
+8. **质量门**
    ```bash
    npm run verify
    npm run lint
@@ -548,17 +650,18 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 
 **修复**
 
-1. 统一用 Node 20.9+ 的 64 位版本；不要混用 32 位 Node。
-2. 优先重装依赖：
+1. 统一用 Node 20.9+ 的 64 位版本；不要混用 32 位 Node。本机实测 Node 24.19 + `better-sqlite3` 13.0.3 可用。
+2. 优先带 `--ignore-scripts` 重装依赖，让 `better-sqlite3` 使用包内 `prebuilds/win32-x64.node`，不要触发 node-gyp：
    ```bash
-   npm install
+   npm install --ignore-scripts
    ```
-3. 仍失败时重建原生模块：
+3. 确认原生模块能加载：
    ```bash
-   npm rebuild better-sqlite3
+   node -e "require('better-sqlite3'); console.log('ok')"
    ```
-4. Windows 需要编译时，安装 Visual Studio Build Tools（含「使用 C++ 的桌面开发」）和 Python 3，再重试。
-5. **不要删 `data/`。** 只有在 `node_modules` 确实损坏、且已确认可以重装时，才把它改名放到一边再 `npm install`；不要直接清空。
+4. **不要执行 `npm rebuild better-sqlite3`。** 本机没有 Visual Studio C++ 工具链，重建只会走 node-gyp 并失败。
+5. 只有确认包内预编译二进制与当前 Node / 架构不匹配时，才考虑安装 Visual Studio Build Tools（含「使用 C++ 的桌面开发」）和 Python 3 后编译；这属于最后手段。
+6. **不要删 `data/`。** 只有在 `node_modules` 确实损坏、且已确认可以重装时，才把它改名放到一边再 `npm install --ignore-scripts`；不要直接清空。
 
 ### 4.8 可选工具缺失（ffmpeg / edge-tts / ego / cua-driver）
 
@@ -623,6 +726,75 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
    ```bash
    powershell -ExecutionPolicy Bypass -File scripts/install-autostart.ps1
    ```
+
+### 4.10 bootstrap 在全新机器上失败
+
+**症状**
+
+- `npm run bootstrap` 在「前置检查」就报 FAIL：找不到 `node.exe` / `npm.cmd` / `git.exe`。
+- 或在「Node 依赖」报缺少关键包，`npm ci` 退出非 0。
+- 或 PowerShell 报「禁止运行脚本 / 无法加载文件」。
+
+**原因**
+
+系统软件没装、PATH 没刷新；Node 低于 20.9；npm 安装时网络或代理失败；PowerShell 执行策略是 Restricted / AllSigned。
+
+**修复**
+
+1. 按 §0.1 装 Node 20+、Git、Docker Desktop、Python 3.12；装完重开一个终端，让 PATH 生效。
+2. `node --version`、`npm --version`、`git --version` 必须都能输出。
+3. 执行策略：
+   ```powershell
+   Get-ExecutionPolicy -Scope CurrentUser
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   ```
+   不想改策略时，始终用 `npm run bootstrap`（npm 脚本里已带 `-ExecutionPolicy Bypass`）。
+4. `npm ci` 失败先看 `data/ops/npm-ci.log`；不要删 `data/`，不要删 `node_modules` 后反复重装。网络问题可先配置 npm 镜像或代理。必须带 `--ignore-scripts`：`better-sqlite3` 自带 `prebuilds/win32-x64.node`，跳过安装脚本就不会触发 node-gyp。
+5. `better-sqlite3` 不能 require：先确认安装命令带了 `--ignore-scripts`，再按 §4.7；本机不能编译原生模块，优先用包内预编译二进制。
+
+### 4.11 GBK 控制台导致 LightRAG / embedding 崩
+
+**症状**
+
+- LightRAG 或 embedding 启动后立刻退出。
+- `data/ops/lightrag.err.log` / `embedding.err.log` 出现 `UnicodeEncodeError: 'gbk' codec can't encode character`，常见于启动横幅里的 emoji。
+- 在中文 Windows 控制台手动前台运行时更容易复现。
+
+**原因**
+
+Python 的 stdout / stderr 被重定向到文件或管道时，默认按系统代码页（GBK）编码；emoji 或非 GBK 字符无法编码，进程直接退出。这不是 LightRAG 业务逻辑问题。
+
+**修复**
+
+1. `infra/lightrag/start.ps1` 已经设置：
+   ```powershell
+   $env:PYTHONUTF8 = "1"
+   $env:PYTHONIOENCODING = "utf-8"
+   ```
+   用脚本启动，不要绕过它直接裸跑 `lightrag-server.exe`。
+2. 手动前台排查时先设同一组环境变量，再启动。
+3. `embedding_server.py` 也走同一组变量；`npm run bootstrap` 在拉起整个链路前已设置。
+4. 仍然失败时看日志第一条 traceback，按 §4.8 检查 Python 版本与依赖，不要把编码错误当成模型问题。
+
+### 4.12 Docker 引擎没起来 / 找不到 Docker Desktop
+
+**症状**
+
+- bootstrap 报「Docker 引擎未就绪」或「未找到 Docker Desktop.exe」。
+- `docker info` 报 `error during connect` / `Cannot connect to the Docker daemon`。
+- Logto(3001) / RAGFlow(9380) 没起来，但应用本身能开。
+
+**原因**
+
+Docker Desktop 没安装、装在了非默认路径、没启动、WSL2 后端没就绪，或当前用户没有权限。
+
+**修复**
+
+1. 安装/启动 Docker Desktop：<https://www.docker.com/products/docker-desktop/>；等托盘图标显示引擎运行。
+2. `docker info --format '{{.ServerVersion}}'` 能输出版本才算就绪。
+3. 非默认安装路径时，bootstrap 会探测 `%ProgramFiles%\Docker\Docker`、`%LOCALAPPDATA%\Programs\DockerDesktop` 和注册表；也可以手动先启动 Docker Desktop，再跑 `npm run bootstrap`。
+4. Docker 不可用时系统按降级契约继续：RAGFlow / Logto 相关功能不可用，工作台、SQLite、人工流程不受影响。
+5. **不要用 `docker compose down -v` 清场。** `-v` 会删命名卷，RAGFlow / Logto 的数据一起没；需要重试就再跑一次 `up -d`。
 
 ---
 
@@ -704,3 +876,76 @@ access token 过期；refresh token 也过期或被吊销；工具重启后换�
 
 - 有「失败」→ `1`。先修失败项，再继续。
 - 只有「警告 / 跳过」→ `0`。对应功能降级，不影响启动。
+
+---
+
+## §8 换电脑时哪些东西不在仓库里
+
+`git clone` 只拿到代码。下面这些**要么在主机的文件系统里、要么在 Docker 卷里、要么在平台账号里**，新机器不会自动出现。bootstrap 只能重建能重建的部分（依赖、venv、模板配置），不能替你搬数据或登录。
+
+### 8.1 本机文件（按需复制，不要提交）
+
+| 路径 | 是什么 | 不搬的后果 |
+|------|--------|------------|
+| `.env.local` | 真实密钥、token、owner sub、桥接 token | 应用能启动，但模型、桥接、管理员引导会缺 |
+| `data/app.db`（以及可能的 `-wal` / `-shm`） | 全部业务数据 | 新库从零开始；旧资产、订单、运营记录都没有 |
+| `data/app.db.bak-*` | 迁移前自动备份 | 出事时没有回滚点 |
+| `data/ops/` | 运营心跳、告警、发布登记、日志 | 运营状态与排障记录丢失 |
+| `data/xianyu-auth.json` | 闲鱼登录态（本机机密） | 需要重新登录；不要提交 |
+| `data/uploads/`、`data/exports/`、`data/agent-output/` | 附件、成片、生成物 | 页面里的文件链接失效 |
+| `infra/lightrag/.venv/` | Python 虚拟环境 | bootstrap 会重建；重建更干净，建议不搬 |
+| `infra/lightrag/models/` | 本地 embedding 模型 | bootstrap 会尝试下载；也可手动搬 |
+| `infra/lightrag/data/` | 图谱存储 | 图谱要从头构建 |
+| `infra/lightrag/.env` | 本机 LightRAG 配置 | bootstrap 会从 `.env.example` 复制，但真实 key 要重填 |
+| `infra/logto/.env`、`infra/ragflow/.env` | Docker 数据库密码等 | bootstrap 会复制模板；已有数据卷时密码必须与旧值一致 |
+| `node_modules/` | 依赖 | bootstrap 会 `npm ci`；不要从不同 Node 大版本直接搬 |
+
+复制运行中的 SQLite 时，先停应用、桥接、运营循环、看门狗，再连同 `-wal` / `-shm` 一起复制；或者用 `VACUUM INTO` / 应用自己的迁移备份。一次只让一个进程迁移数据库。
+
+### 8.2 Docker 命名卷
+
+RAGFlow / Logto 的数据在 Docker 命名卷里，不在项目目录：
+
+- `logto-postgres-data`（Logto 用户与配置）
+- `ragflow` 项目下的 `mysql_data`、`minio_data`、`redis_data`、`esdata01`、`ragflow-logs`
+
+换机器二选一：
+
+1. 用 Docker 卷备份 / 恢复工具把卷搬到新机器；
+2. 或者按 `infra/logto/README.md`、`infra/ragflow/README.md` 重新初始化，再重新上传内容 / 重新配置 Logto。
+
+**永远不要用 `docker compose down -v` 清卷。**
+
+### 8.3 账号与登录态（只能主人做）
+
+| 东西 | 在哪 | 换机器后 |
+|------|------|----------|
+| Logto 账号密码 / owner sub | Logto 控制台(3002) + `users` 表 | 沿用旧库通常 sub 不变；重建 Logto 会变，需要重新登录并更新 `OPS_OWNER_SUB`、必要时 `npm run admin:grant -- <sub>` |
+| 小红书 / 抖音 / 公众号 / 视频号登录态 | ego lite 的 `media-publish` Space | 必须重新扫码 / 输密码；平台库不存 Cookie |
+| DeepSeek 登录态 | ego 浏览器里的 `platform.deepseek.com/usage` | 用量页采集要重新登录；余额接口用 API Key，不依赖浏览器 |
+| DeepSeek / OpenAI 兼容 API Key | `.env.local` 或「系统 → 大模型」 | 主人提供；余额与额度也由主人负责 |
+| 抖音开放平台 / X / 公众号官方接口密钥 | `.env.local` | 主人提供；缺失时对应采集记 `skipped`，系统不崩 |
+| 闲鱼 token / 账号 | `data/xianyu-auth.json` + `.env.local` | **闲鱼默认永久停用**；恢复必须主人明确同意，先看 `docs/INCIDENTS.md` 与 `npm run ops:pause -- --status` |
+
+### 8.4 换机器后的最短顺序
+
+1. 装 §0.1 的四样系统软件。
+2. `git clone` → `npm run bootstrap`。
+3. 按需复制 `.env.local`、`data/`、`infra/lightrag/models/`、Docker 卷。
+4. 填主人自己的密钥；用 Logto 时完成登录与 owner 引导。
+5. `npm run doctor` → `npm run bootstrap:check` → 打开页面 → 跑 §2.5 的验证清单。
+6. 需要发布时再装 ego、扫码登录；公众号仍然人工点「发表」。
+
+---
+
+## §9 本机绝对路径与历史文档
+
+这份仓库里还留着一些**历史记录**中的旧机器路径，例如 `D:\projects\Personal Asset & Knowledge PlatformV2`、`C:\Users\<用户名>`。它们出现在 `docs/03_DECISIONS.md`、`docs/05_CHANGELOG.md`、`docs/08_RUN_LOG.md`、`docs/11_LEGACY_UI_AUDIT.md`、`docs/reviews/`、`docs/screenshots/` 等审计 / 实录文件里。
+
+处理原则：
+
+- **操作脚本与当前手册不依赖固定盘符。** `scripts/bootstrap.ps1`、`scripts/ops-autostart.ps1`、`scripts/install-autostart.ps1`、`infra/lightrag/start.ps1` 都从脚本自身位置推导仓库根目录。
+- **历史文档不改写。** 它们是当时机器上的实录，改掉会失去审计价值；读到时按「历史值」理解，不要当成当前路径。
+- **可能仍需本机路径的配置**：`EGO_BROWSER_BIN`、`DATABASE_PATH`、`infra/lightrag/.env` 的模型 / 存储路径。这些应写在 `.env.local` 或 `infra/*/.env`，不要写进仓库。
+- `docs/evaluation/calibration-latest.json`、`docs/screenshots/*.json` 里的旧路径是生成产物；需要复现时用当时的环境，或重新生成。
+- 如果发现**当前可执行脚本**里还有写死的个人路径，优先改成相对仓库根目录或环境变量；不能改的，在本节补一行说明。

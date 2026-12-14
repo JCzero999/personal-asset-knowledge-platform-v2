@@ -1,0 +1,12 @@
+# LightRAG 本机运行环境（Python 3.10–3.12；本机实测 3.12）。
+# 安装：
+#   py -3.12 -m venv infra\lightrag\.venv
+#   infra\lightrag\.venv\Scripts\python.exe -m pip install -r infra\lightrag\requirements.txt
+#
+# embedding_server.py 用 sentence-transformers 加载同一份 bge-large-zh-v1.5；
+# lightrag-server 只支持 OpenAI 兼容接口，所以两者必须一起启动。
+lightrag-hku[api]==1.5.7
+fastapi
+uvicorn
+sentence-transformers
+numpy

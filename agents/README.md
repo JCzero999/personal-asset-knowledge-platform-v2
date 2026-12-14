@@ -74,7 +74,7 @@ agents/
 
 ### 如何创建并激活虚拟环境
 
-在项目根目录（`Personal Asset & Knowledge PlatformV2`）执行：
+在仓库根目录（当前工作目录，路径随机器不同）执行：
 
 **前提**：已安装 Python 3.12（或 3.11），且 `python` 命令指向该版本。
 

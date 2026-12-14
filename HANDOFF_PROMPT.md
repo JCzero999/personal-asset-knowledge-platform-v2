@@ -1,6 +1,6 @@
 # 交接提示词 · 个人资产与知识平台 V2（自媒体闭环）
 
-你是接手这个仓库的开发助手。仓库在 `D:\projects\Personal Asset & Knowledge PlatformV2`，分支 `master`，最新提交见 `git log -1`，已推送到 `origin/master`。下面的内容足够你独立开工；需要细节时再读仓库里的文件。
+你是接手这个仓库的开发助手。仓库就在当前工作目录（路径随机器不同，不要假设固定盘符），分支 `master`，最新提交见 `git log -1`，已推送到 `origin/master`。下面的内容足够你独立开工；需要细节时再读仓库里的文件。
 
 ## 0. 开工前按顺序读
 
@@ -144,7 +144,7 @@ Windows 本机弹窗提醒默认开启（保活告警与公众号待发表汇总
 - 小红书图片是追加不是替换；换图前先删旧图。发布按钮在 closed shadow DOM 里，用 `xhs-publish-btn._onPublish()`，先看 `submit-disabled`。
 - 小红书正文 1000 字是**连标签一起算**的，工单里先算 `body + 标签`。
 - 公众号官方 `freepublish/submit` 只返回 `publish_id`，不立刻给文章 URL；IP 白名单没配会报 `40164`，看起来像密钥错。
-- Next.js 已从 16.4.3 升到 16.4.6（2026-12-07 安全公告修复），`next build` 不再以 SecurityFatalError 退出；旧的安全升级 worktree `D:/projects/pakp-security-upgrade`（分支 `security-upgrade`，提交 `b62e48c`，16.5.0）未合并，已被本次升级取代。
+- Next.js 已从 16.4.3 升到 16.4.6（2026-12-07 安全公告修复），`next build` 不再以 SecurityFatalError 退出；旧的安全升级 worktree（分支 `security-upgrade`，提交 `b62e48c`，16.5.0）未合并，已被本次升级取代。
 - 运营循环的 pid 文件是 `data/ops/loop.pid`；判活要用进程号，不要只看文件存在。
 - ego-browser 调用要写脚本文件再执行，不要在命令行里塞整段代码；`setInputFiles` 之前注意系统权限弹窗。
 - 抖音创作中心的视频和图文是两个入口：桥接先找图片输入框，找不到才点「发布图文」，再找不到就按页面改版返回 `manual`，不要点视频上传。抖音真实发布前先 `npm run media:login` 扫码，登录态只留在 `media-publish` Space。
